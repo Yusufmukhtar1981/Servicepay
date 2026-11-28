@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:servicepay_app/notifications_screen.dart';
+import 'package:servicepay_app/servicepay_theme.dart';
 import 'package:servicepay_app/services/support_api_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -59,6 +61,7 @@ Future<void> _pump(
   });
   await tester.pumpWidget(
     MaterialApp(
+      theme: ServicePayTheme.customer(),
       home: NotificationsScreen(client: client, supportApi: supportApi),
     ),
   );
@@ -66,6 +69,111 @@ Future<void> _pump(
 }
 
 void main() {
+  testWidgets(
+      'light notification cards use readable dark text at large mobile scale',
+      (tester) async {
+    final client = MockClient((_) async => _listResponse([
+          _notification(),
+          _notification(id: 'read-card', title: 'Already read', isRead: true),
+        ], unread: 1));
+    await _pump(tester, client, size: const Size(360, 800));
+    await tester.pumpWidget(MaterialApp(
+      theme: ServicePayTheme.customer(),
+      builder: (_, child) => MediaQuery(
+          data: const MediaQueryData(
+              size: Size(360, 800), textScaler: TextScaler.linear(1.5)),
+          child: child!),
+      home: NotificationsScreen(client: client),
+    ));
+    await tester.pumpAndSettle();
+    for (final title in ['Transfer successful', 'Already read']) {
+      final text = tester.widget<Text>(find.text(title));
+      expect(text.style!.color, const Color(0xFF003D30));
+      expect(text.style!.fontSize, greaterThanOrEqualTo(16));
+      final card = tester.widget<Card>(find
+          .ancestor(of: find.text(title), matching: find.byType(Card))
+          .first);
+      final lighter = card.color!.computeLuminance();
+      final darker = text.style!.color!.computeLuminance();
+      expect((lighter + .05) / (darker + .05), greaterThanOrEqualTo(4.5));
+    }
+    expect(find.text('UNREAD'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('late responses cannot replace the selected category',
+      (tester) async {
+    final security = Completer<http.Response>();
+    final client = MockClient((request) async {
+      if (request.url.queryParameters['category'] == 'SECURITY') {
+        return security.future;
+      }
+      if (request.url.queryParameters['unread'] == 'true') {
+        return _listResponse([_notification(title: 'Unread result')],
+            unread: 1);
+      }
+      return _listResponse([]);
+    });
+    await _pump(tester, client, size: const Size(1024, 900));
+    await tester.tap(find.text('Security'));
+    await tester.pump();
+    await tester.tap(find.text('Unread'));
+    await tester.pumpAndSettle();
+    expect(find.text('Unread result'), findsOneWidget);
+    security.complete(
+        _listResponse([_notification(title: 'Stale security result')]));
+    await tester.pumpAndSettle();
+    expect(find.text('Unread result'), findsOneWidget);
+    expect(find.text('Stale security result'), findsNothing);
+  });
+
+  testWidgets('reading a notification removes it from Unread', (tester) async {
+    final client = MockClient((request) async {
+      if (request.method == 'PUT') {
+        return http.Response(
+            jsonEncode({'success': true, 'unreadCount': 0}), 200);
+      }
+      return _listResponse([_notification()], unread: 1);
+    });
+    await _pump(tester, client);
+    await tester.tap(find.text('Unread'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transfer successful'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.text('Transfer successful'))).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing here yet'), findsOneWidget);
+    expect(find.text('You’re all caught up'), findsOneWidget);
+  });
+
+  testWidgets('cursor pagination keeps unique notifications', (tester) async {
+    var moreCalls = 0;
+    final client = MockClient((request) async {
+      if (request.url.queryParameters.containsKey('before')) {
+        moreCalls++;
+        expect(request.url.queryParameters['before'], 'page-two');
+        return _listResponse([
+          _notification(id: 'row-19', title: 'Row 19'),
+          _notification(id: 'row-20', title: 'Last row'),
+        ]);
+      }
+      return _listResponse(
+        List.generate(20, (i) => _notification(id: 'row-$i', title: 'Row $i')),
+        hasMore: true,
+        cursor: 'page-two',
+      );
+    });
+    await _pump(tester, client);
+    await tester.scrollUntilVisible(find.text('Last row'), 500,
+        scrollable: find.descendant(
+            of: find.byType(RefreshIndicator),
+            matching: find.byType(Scrollable)));
+    await tester.pumpAndSettle();
+    expect(moreCalls, 1);
+    expect(find.text('Last row'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('loads unread activity and persists a read action',
       (WidgetTester tester) async {
     var readCalls = 0;

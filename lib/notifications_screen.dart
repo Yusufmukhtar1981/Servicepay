@@ -30,6 +30,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   static const _baseUrl = 'https://api.servicepay.ng/api';
   static const _green = ServicePayColors.brand;
   static const _ink = ServicePayColors.ink;
+  static const _cardInk = Color(0xFF003D30);
+  static const _cardSecondary = Color(0xFF365C50);
   static const _categories = <String>[
     'ALL',
     'UNREAD',
@@ -52,6 +54,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   bool _updating = false;
   String? _error;
   int _unread = 0;
+  int _loadGeneration = 0;
 
   @override
   void initState() {
@@ -84,6 +87,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (_scroll.hasClients &&
         _scroll.position.extentAfter < 360 &&
         _hasMore &&
+        !_loading &&
         !_loadingMore) {
       _load(more: true);
     }
@@ -92,12 +96,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   Future<String?> _token() => SessionStore.readToken();
 
   Future<void> _load({bool more = false}) async {
-    if (more && (_loadingMore || !_hasMore)) return;
+    if (more && (_loading || _loadingMore || !_hasMore)) return;
+    final generation = more ? _loadGeneration : ++_loadGeneration;
+    final filter = _filter;
+    final query = _query;
+    final cursor = _cursor;
     if (!more && mounted) {
       setState(() {
         _loading = true;
         _error = null;
         _cursor = null;
+        _hasMore = false;
+        _loadingMore = false;
       });
     } else if (mounted) {
       setState(() => _loadingMore = true);
@@ -106,16 +116,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       final token = await _token();
       if (token == null || token.isEmpty) throw const _SessionException();
       final params = <String, String>{'limit': '20'};
-      if (more && _cursor != null) params['before'] = _cursor!;
-      final category = _filter == 'TRANSACTION' ||
-              _filter == 'SECURITY' ||
-              _filter == 'ACCOUNT' ||
-              _filter == 'OTHER'
-          ? _filter
+      if (more && cursor != null) params['before'] = cursor;
+      final category = filter == 'TRANSACTION' ||
+              filter == 'SECURITY' ||
+              filter == 'ACCOUNT' ||
+              filter == 'OTHER'
+          ? filter
           : null;
       if (category != null) params['category'] = category;
-      if (_filter == 'UNREAD') params['unread'] = 'true';
-      if (_query.isNotEmpty) params['search'] = _query;
+      if (filter == 'UNREAD') params['unread'] = 'true';
+      if (query.isNotEmpty) params['search'] = query;
       final response = await _client.get(
           Uri.parse('$_baseUrl/notifications').replace(
             queryParameters: params,
@@ -141,9 +151,14 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       final pagination = decoded['pagination'];
       final next = pagination is Map ? pagination['nextCursor'] : null;
       final has = pagination is Map && pagination['hasMore'] == true;
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
-        _items = more ? [..._items, ...incoming] : incoming;
+        final combined = more ? [..._items, ...incoming] : incoming;
+        final seen = <String>{};
+        _items = combined.where((item) {
+          final id = item['_id']?.toString();
+          return id == null || seen.add(id);
+        }).toList();
         _cursor = next?.toString();
         _hasMore = has && _cursor != null && _cursor!.isNotEmpty;
         _unread = _number(decoded['unreadCount']);
@@ -152,7 +167,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         _error = null;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
       setState(() {
         _loading = false;
         _loadingMore = false;
@@ -176,12 +191,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     });
     try {
       final token = await _token();
-      if (token == null || token.isEmpty) return;
+      if (token == null || token.isEmpty) throw const _SessionException();
       final response = await _client
           .put(Uri.parse('$_baseUrl/notifications/read/$id'), headers: {
         'Authorization': 'Bearer $token',
         'Accept': 'application/json'
-      });
+      }).timeout(const Duration(seconds: 25));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception();
       }
@@ -189,6 +204,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       if (!mounted || decoded is! Map) return;
       setState(() {
         _unread = _number(decoded['unreadCount']);
+        if (_filter == 'UNREAD') {
+          _items.removeWhere((item) => '${item['_id']}' == id);
+        }
       });
     } catch (_) {
       if (!mounted) return;
@@ -213,14 +231,16 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           .put(Uri.parse('$_baseUrl/notifications/read-all'), headers: {
         'Authorization': 'Bearer $token',
         'Accept': 'application/json'
-      });
+      }).timeout(const Duration(seconds: 25));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw Exception();
       }
       if (!mounted) return;
       final decoded = jsonDecode(response.body);
       setState(() {
-        _items = _items.map((n) => {...n, 'isRead': true}).toList();
+        _items = _filter == 'UNREAD'
+            ? []
+            : _items.map((n) => {...n, 'isRead': true}).toList();
         _unread = decoded is Map ? _number(decoded['unreadCount']) : 0;
         _updating = false;
       });
@@ -273,7 +293,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                   n['message']?.toString() ??
                       'No additional details are available.',
                   style: const TextStyle(
-                      fontSize: 16, height: 1.45, color: ServicePayColors.muted)),
+                      fontSize: 16,
+                      height: 1.45,
+                      color: ServicePayColors.muted)),
               if ((n['reference']?.toString().trim().isNotEmpty ?? false) ||
                   (n['referenceId']?.toString().trim().isNotEmpty ??
                       false)) ...[
@@ -463,9 +485,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             final value = _categories[i];
             final selected = value == _filter;
             return ChoiceChip(
-              label: Text(value == 'ACCOUNT'
-                  ? 'Account & KYC'
-                  : value[0] + value.substring(1).toLowerCase()),
+              label: Text(value == 'TRANSACTION'
+                  ? 'Transactions'
+                  : value == 'ACCOUNT'
+                      ? 'Account'
+                      : value[0] + value.substring(1).toLowerCase()),
               selected: selected,
               onSelected: (_) {
                 setState(() => _filter = value);
@@ -528,7 +552,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       child: Card(
         margin: const EdgeInsets.only(bottom: 10),
         elevation: 0,
-        color: read ? ServicePayColors.surface : const Color(0xFFE3F3E8),
+        color: read ? const Color(0xFFF5FAF7) : const Color(0xFFE3F3E8),
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(18),
             side: BorderSide(
@@ -553,32 +577,40 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                      Row(children: [
-                        Expanded(
-                            child: Text(n['title']?.toString() ?? 'Activity',
-                                style: TextStyle(
-                                    fontWeight: read
-                                        ? FontWeight.w600
-                                        : FontWeight.w800,
-                                    color: _ink))),
+                      Text(n['title']?.toString() ?? 'Activity',
+                          style: const TextStyle(
+                              fontSize: 16,
+                              height: 1.35,
+                              fontWeight: FontWeight.w700,
+                              color: _cardInk)),
+                      const SizedBox(height: 5),
+                      Wrap(spacing: 10, runSpacing: 4, children: [
                         Text(_time(n['createdAt']),
                             style: const TextStyle(
-                                fontSize: 11, color: ServicePayColors.muted)),
+                                fontSize: 13, color: _cardSecondary)),
+                        if (!read)
+                          const Text('UNREAD',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: _cardInk,
+                                  fontWeight: FontWeight.w700)),
                       ]),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 9),
                       Text(n['message']?.toString() ?? '',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              height: 1.35, color: ServicePayColors.muted)),
+                              fontSize: 15,
+                              height: 1.45,
+                              color: _cardSecondary)),
                       if (!read) ...[
                         const SizedBox(height: 9),
                         const Text('NEW',
                             style: TextStyle(
-                                fontSize: 10,
+                                fontSize: 12,
                                 letterSpacing: 1.2,
                                 color: _green,
-                                fontWeight: FontWeight.w900))
+                                fontWeight: FontWeight.w700))
                       ],
                     ])),
               ])),
@@ -615,7 +647,9 @@ class _LoadingRow extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                     Container(
-                        height: 13, width: 170, color: ServicePayColors.brandSoft),
+                        height: 13,
+                        width: 170,
+                        color: ServicePayColors.brandSoft),
                     const SizedBox(height: 10),
                     Container(
                         height: 11,
@@ -623,7 +657,9 @@ class _LoadingRow extends StatelessWidget {
                         color: ServicePayColors.surface),
                     const SizedBox(height: 6),
                     Container(
-                        height: 11, width: 220, color: ServicePayColors.surface),
+                        height: 11,
+                        width: 220,
+                        color: ServicePayColors.surface),
                   ])),
             ])),
       );
