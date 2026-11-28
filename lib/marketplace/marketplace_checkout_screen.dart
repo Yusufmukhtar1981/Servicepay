@@ -1,19 +1,25 @@
 import '../services/session_store.dart';
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'marketplace_cart_store.dart';
+import 'marketplace_checkout_options.dart';
+import 'marketplace_checkout_request.dart';
 import '../feature_transaction_pin_dialog.dart';
 import '../services/biometric_auth_service.dart';
 import '../services/transaction_authorization_service.dart';
 import '../servicepay_theme.dart';
 
 class MarketplaceCheckoutScreen extends StatefulWidget {
-  const MarketplaceCheckoutScreen({super.key});
+  const MarketplaceCheckoutScreen({super.key, this.optionsClient, this.orderClient});
+
+  /// Test seam for the checkout-options request only; production uses the
+  /// default client. Order placement is unaffected.
+  final http.Client? optionsClient;
+  final http.Client? orderClient;
 
   @override
   State<MarketplaceCheckoutScreen> createState() =>
@@ -21,7 +27,7 @@ class MarketplaceCheckoutScreen extends StatefulWidget {
 }
 
 class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
-  static const String baseUrl = 'https://api.servicepay.ng/api';
+  static const String baseUrl = marketplaceApiBaseUrl;
 
   static const Color primary = ServicePayColors.brand;
   static const Color softGreen = ServicePayColors.brandSoft;
@@ -39,15 +45,45 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
   bool loadingProfile = true;
   bool placingOrder = false;
 
-  late final String checkoutIdempotencyKey;
+  MarketplaceCheckoutOptions? checkoutOptions;
+  bool loadingOptions = true;
+  String? optionsError;
+  FulfillmentMethod? fulfillmentMethod;
+
+  late String checkoutIdempotencyKey;
 
   @override
   void initState() {
     super.initState();
-    checkoutIdempotencyKey =
-        // A web JavaScript bit shift wraps at 32 bits, so 1 << 32 becomes zero.
-        'marketplace-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(0x100000000)}';
     _loadSavedCustomerDetails();
+    _loadCheckoutOptions();
+  }
+
+  Future<void> _loadCheckoutOptions() async {
+    setState(() {
+      loadingOptions = true;
+      optionsError = null;
+    });
+    try {
+      final token = await _getToken();
+      final options = await MarketplaceCheckoutOptions.fetch(token ?? '',
+          client: widget.optionsClient);
+      if (!mounted) return;
+      setState(() {
+        checkoutOptions = options;
+        if (fulfillmentMethod != null && !options.isAllowed(fulfillmentMethod!)) {
+          fulfillmentMethod = null;
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        checkoutOptions = null;
+        optionsError = error.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => loadingOptions = false);
+    }
   }
 
   @override
@@ -92,11 +128,7 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
   }
 
   Future<String?> _getToken() async {
-    final prefs = await SharedPreferences.getInstance();
-
-    return (await SessionStore.readToken()) ??
-        (await SessionStore.readToken()) ??
-        (await SessionStore.readToken());
+    return SessionStore.readToken();
   }
 
   String _money(num value) {
@@ -208,6 +240,7 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
       choice = 'pin';
     }
     if (choice == 'pin') {
+      if (!mounted) return null;
       final pin = await showFeatureTransactionPinDialog(
         context,
         title: 'Authorize Marketplace order',
@@ -220,6 +253,14 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
 
   Future<void> _placeOrder() async {
     if (placingOrder) return;
+
+    final methodError = MarketplaceFulfillmentValidation.method(
+        checkoutOptions, fulfillmentMethod);
+    if (methodError != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(methodError)));
+      return;
+    }
 
     if (!(formKey.currentState?.validate() ?? false)) {
       return;
@@ -283,20 +324,32 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
         'items': orderItems,
         'customerName': nameController.text.trim(),
         'customerPhone': phoneController.text.trim(),
-        'deliveryAddress': addressController.text.trim(),
-        'state': stateController.text.trim(),
-        'lga': lgaController.text.trim(),
-        'deliveryNote': noteController.text.trim(),
+        ...MarketplaceFulfillmentValidation.fulfillmentFields(
+          method: fulfillmentMethod!,
+          address: addressController.text,
+          state: stateController.text,
+          lga: lgaController.text,
+          note: noteController.text,
+        ),
         'paymentMethod': 'WALLET',
+        // Server rejects with MARKETPLACE_PRICE_CHANGED if this differs.
+        'expectedTotalAmount': checkoutOptions!.expectedTotalAmount(
+          cart.fold<double>(
+              0, (sum, item) => sum + (_price(Map<String, dynamic>.from(item)) * _quantity(Map<String, dynamic>.from(item)))),
+          fulfillmentMethod!,
+        ),
       };
+      final checkoutRequest =
+          await MarketplaceCheckoutRequest.prepare(token, requestBody);
+      checkoutIdempotencyKey = checkoutRequest.key;
       final authorization = await _authorizeCheckout(
         token: token,
         body: requestBody,
       );
       if (authorization == null) return;
       requestBody.addAll(authorization);
-      final response = await http
-          .post(
+      await checkoutRequest.ensurePersisted();
+      final response = await (widget.orderClient?.post ?? http.post)(
             Uri.parse('$baseUrl/marketplace/orders'),
             headers: {
               'Content-Type': 'application/json',
@@ -318,13 +371,19 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
 
       final success = response.statusCode >= 200 &&
           response.statusCode < 300 &&
-          (decoded is! Map ||
-              decoded['success'] == null ||
-              decoded['success'] == true);
+          decoded is Map &&
+          decoded['success'] == true &&
+          decoded['order'] is Map &&
+          RegExp(r'^[a-fA-F0-9]{24}$')
+              .hasMatch('${decoded['order']['_id'] ?? ''}');
 
       if (!mounted) return;
 
       if (!success) {
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          throw StateError(
+              'Payment result could not be confirmed. Check My Orders or retry this same checkout.');
+        }
         String message = 'Unable to place Marketplace order.';
 
         if (decoded is Map &&
@@ -345,19 +404,11 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
 
       String reference = '';
 
-      if (decoded is Map) {
-        final order = decoded['order'];
+      final order = decoded['order'] as Map;
+      reference =
+          '${order['reference'] ?? order['orderReference'] ?? order['_id'] ?? ''}';
 
-        if (order is Map) {
-          reference =
-              '${order['reference'] ?? order['orderReference'] ?? order['_id'] ?? ''}';
-        } else {
-          reference =
-              '${decoded['reference'] ?? decoded['orderReference'] ?? ''}';
-        }
-      }
-
-      await showDialog<void>(
+      final acknowledged = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (dialogContext) {
@@ -374,14 +425,16 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                 size: 38,
               ),
             ),
-            title: const Text(
-              'Order Placed Successfully',
+            title: Text(
+              decoded['duplicate'] == true
+                  ? 'Previous Order Found'
+                  : 'Order Placed Successfully',
               textAlign: TextAlign.center,
             ),
             content: Text(
               reference.trim().isEmpty
                   ? 'Your Marketplace order has been received successfully.'
-                  : 'Your Marketplace order has been received successfully.\n\nReference: $reference',
+                  : '${decoded['duplicate'] == true ? 'This retry did not create another order. Review the original order in My Orders.' : 'Your Marketplace order has been received successfully.'}\n\nReference: $reference',
               textAlign: TextAlign.center,
             ),
             actionsAlignment: MainAxisAlignment.center,
@@ -391,7 +444,7 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                   backgroundColor: ServicePayColors.accent, foregroundColor: ServicePayColors.onAccent,
                 ),
                 onPressed: () {
-                  Navigator.of(dialogContext).pop();
+                  Navigator.of(dialogContext).pop(true);
                 },
                 child: const Text('Done'),
               ),
@@ -399,6 +452,7 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
           );
         },
       );
+      if (acknowledged == true) await checkoutRequest.acknowledge();
 
       if (!mounted) return;
 
@@ -409,7 +463,9 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            error.toString().contains('TimeoutException')
+            error is StateError
+                ? error.message
+                : error.toString().contains('TimeoutException')
                 ? 'Request timed out. Please check your internet connection and try again.'
                 : 'Could not place order. Please try again.',
           ),
@@ -457,6 +513,118 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
     );
   }
 
+  Widget _fulfillmentSelector() {
+    if (loadingOptions) {
+      return Container(
+        key: const Key('marketplace-options-loading'),
+        height: 64,
+        decoration: BoxDecoration(
+          color: softGreen,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        alignment: Alignment.center,
+        child: const Text('Loading pickup and delivery options...',
+            style: TextStyle(color: ServicePayColors.muted)),
+      );
+    }
+    final options = checkoutOptions;
+    if (options == null) {
+      return Container(
+        key: const Key('marketplace-options-error'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: ServicePayColors.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: ServicePayColors.border),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.cloud_off_rounded),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(optionsError ??
+                  'Checkout options are unavailable. Checkout is paused until they load.'),
+            ),
+            TextButton(
+              onPressed: _loadCheckoutOptions,
+              child: const Text('Retry'),
+            ),
+          ],
+        ),
+      );
+    }
+    Widget tile(FulfillmentMethod method, IconData icon, String subtitle) {
+      final allowed = options.isAllowed(method);
+      final selected = fulfillmentMethod == method;
+      return Expanded(
+        child: InkWell(
+          key: Key('fulfillment-${method.wire}'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: allowed && !placingOrder
+              ? () => setState(() => fulfillmentMethod = method)
+              : null,
+          child: Opacity(
+            opacity: allowed ? 1 : 0.5,
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: selected ? softGreen : ServicePayColors.surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: selected ? primary : const Color(0xFF49668D),
+                  width: selected ? 1.8 : 1,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Icon(icon, color: ServicePayColors.accent),
+                    const Spacer(),
+                    Icon(
+                      selected
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      size: 18,
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Text(method.label,
+                      style: const TextStyle(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 2),
+                  Text(subtitle,
+                      style: const TextStyle(
+                          color: ServicePayColors.muted, fontSize: 12)),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('How do you want to receive this order?',
+            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+        const SizedBox(height: 10),
+        Row(children: [
+          tile(FulfillmentMethod.pickup, Icons.storefront_outlined,
+              options.pickupEnabled ? 'Collect from the seller' : 'Unavailable'),
+          const SizedBox(width: 10),
+          tile(
+            FulfillmentMethod.delivery,
+            Icons.local_shipping_outlined,
+            options.deliveryAvailable
+                ? 'Fee ${_money(options.deliveryFee!)}'
+                : 'Not available',
+          ),
+        ]),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -478,6 +646,18 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                   0,
                   (sum, item) => sum + (_price(item) * _quantity(item)),
                 );
+                final deliveryFee =
+                    fulfillmentMethod == FulfillmentMethod.delivery
+                        ? checkoutOptions?.deliveryFee
+                        : null;
+                final total = checkoutOptions == null
+                    ? subtotal
+                    : checkoutOptions!.buyerTotal(subtotal, fulfillmentMethod);
+                final canSubmit = !placingOrder &&
+                    cart.isNotEmpty &&
+                    MarketplaceFulfillmentValidation.method(
+                            checkoutOptions, fulfillmentMethod) ==
+                        null;
 
                 return Form(
                   key: formKey,
@@ -505,7 +685,7 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Delivery Information',
+                                    'Fulfillment Information',
                                     style: TextStyle(
                                       color: Colors.white,
                                       fontWeight: FontWeight.w800,
@@ -514,7 +694,7 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                                   ),
                                   SizedBox(height: 4),
                                   Text(
-                                    'Enter the correct details for your order delivery.',
+                                    'Choose pickup or delivery, then confirm your details.',
                                     style: TextStyle(
                                       color: Colors.white70,
                                       height: 1.3,
@@ -558,6 +738,9 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                         },
                       ),
                       const SizedBox(height: 12),
+                      _fulfillmentSelector(),
+                      const SizedBox(height: 12),
+                      if (fulfillmentMethod == FulfillmentMethod.delivery) ...[
                       TextFormField(
                         controller: addressController,
                         minLines: 2,
@@ -568,10 +751,10 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                           hint: 'Street, area, landmark...',
                         ),
                         validator: (value) {
-                          if ((value ?? '').trim().isEmpty) {
-                            return 'Delivery address is required';
-                          }
-                          return null;
+                          return MarketplaceFulfillmentValidation.deliveryField(
+                              fulfillmentMethod,
+                              value,
+                              'Delivery address is required');
                         },
                       ),
                       const SizedBox(height: 12),
@@ -586,10 +769,9 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                                 icon: Icons.map_outlined,
                               ),
                               validator: (value) {
-                                if ((value ?? '').trim().isEmpty) {
-                                  return 'State required';
-                                }
-                                return null;
+                                return MarketplaceFulfillmentValidation
+                                    .deliveryField(fulfillmentMethod, value,
+                                        'State required');
                               },
                             ),
                           ),
@@ -602,24 +784,28 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                                 icon: Icons.place_outlined,
                               ),
                               validator: (value) {
-                                if ((value ?? '').trim().isEmpty) {
-                                  return 'LGA required';
-                                }
-                                return null;
+                                return MarketplaceFulfillmentValidation
+                                    .deliveryField(fulfillmentMethod, value,
+                                        'LGA required');
                               },
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
+                      ],
                       TextFormField(
                         controller: noteController,
                         minLines: 2,
                         maxLines: 4,
                         decoration: _inputDecoration(
-                          label: 'Delivery Note (Optional)',
+                          label: fulfillmentMethod == FulfillmentMethod.delivery
+                              ? 'Delivery Instructions (Optional)'
+                              : 'Note to Seller (Optional)',
                           icon: Icons.notes_rounded,
-                          hint: 'Any special delivery instruction',
+                          hint: fulfillmentMethod == FulfillmentMethod.delivery
+                              ? 'Any special delivery instruction'
+                              : 'Pickup timing or other note',
                         ),
                       ),
                       const SizedBox(height: 20),
@@ -753,6 +939,27 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                                 ),
                               ],
                             ),
+                            if (deliveryFee != null) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      'Delivery fee',
+                                      style: TextStyle(
+                                        color: ServicePayColors.muted,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    _money(deliveryFee),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 10),
                             Row(
                               children: [
@@ -766,7 +973,7 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                                   ),
                                 ),
                                 Text(
-                                  _money(subtotal),
+                                  _money(total),
                                   style: const TextStyle(
                                     color: ServicePayColors.accent,
                                     fontWeight: FontWeight.w900,
@@ -789,7 +996,7 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                             ),
                           ),
                           onPressed:
-                              placingOrder || cart.isEmpty ? null : _placeOrder,
+                              canSubmit ? _placeOrder : null,
                           icon: placingOrder
                               ? const SizedBox(
                                   width: 20,
@@ -805,7 +1012,13 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                           label: Text(
                             placingOrder
                                 ? 'Placing Order...'
-                                : 'Place Order • ${_money(subtotal)}',
+                                : checkoutOptions == null
+                                    ? (loadingOptions
+                                        ? 'Loading checkout options...'
+                                        : 'Checkout options unavailable')
+                                    : fulfillmentMethod == null
+                                        ? 'Choose Pickup or Delivery'
+                                        : 'Place Order • ${_money(total)}',
                             style: const TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 16,

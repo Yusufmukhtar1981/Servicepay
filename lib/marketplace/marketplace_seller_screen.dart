@@ -10,6 +10,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'marketplace_seller_orders_screen.dart';
+import 'marketplace_seller_reports_screen.dart';
 
 class MarketplaceSellerScreen extends StatefulWidget {
   const MarketplaceSellerScreen({super.key});
@@ -471,6 +472,13 @@ class _MarketplaceSellerScreenState extends State<MarketplaceSellerScreen> {
         foregroundColor: ServicePayColors.accent,
         elevation: 0,
         actions: [
+          IconButton(
+            tooltip: 'Store reports',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const MarketplaceSellerReportsScreen()),
+            ),
+            icon: const Icon(Icons.insights_outlined),
+          ),
           IconButton(
             onPressed: loadSellerData,
             icon: const Icon(Icons.refresh_rounded),

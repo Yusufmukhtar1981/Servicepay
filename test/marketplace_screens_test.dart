@@ -49,7 +49,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Checkout'), findsOneWidget);
-    expect(find.text('Delivery Information'), findsOneWidget);
+    expect(find.text('Fulfillment Information'), findsOneWidget);
     expect(MarketplaceCartStore.items.value.single['title'], 'Test product');
   });
 

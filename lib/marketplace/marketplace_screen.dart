@@ -10,6 +10,7 @@ import 'marketplace_my_orders_screen.dart';
 import 'marketplace_product_details_screen.dart';
 import 'marketplace_cart_screen.dart';
 import 'marketplace_cart_store.dart';
+import 'marketplace_shops_screen.dart';
 
 class MarketplaceScreen extends StatefulWidget {
   const MarketplaceScreen({super.key});
@@ -112,6 +113,13 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
         foregroundColor: ServicePayColors.accent,
         elevation: 0,
         actions: [
+          IconButton(
+            tooltip: 'Browse shops',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const MarketplaceShopsScreen()),
+            ),
+            icon: const Icon(Icons.storefront_outlined),
+          ),
           IconButton(
             tooltip: 'My Orders',
             onPressed: () {

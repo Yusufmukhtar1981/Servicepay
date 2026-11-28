@@ -3,6 +3,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+
+import 'marketplace_checkout_options.dart';
+import 'marketplace_order_financials.dart';
+import 'marketplace_order_actions.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../servicepay_theme.dart';
@@ -17,7 +21,7 @@ class MarketplaceSellerOrdersScreen extends StatefulWidget {
 
 class _MarketplaceSellerOrdersScreenState
     extends State<MarketplaceSellerOrdersScreen> {
-  static const String baseUrl = 'https://api.servicepay.ng/api';
+  static const String baseUrl = marketplaceApiBaseUrl;
 
   bool isLoading = true;
   bool _refreshInFlight = false;
@@ -159,6 +163,66 @@ class _MarketplaceSellerOrdersScreenState
       _showMessage(
         e.toString().replaceFirst('Exception: ', ''),
       );
+    }
+  }
+
+  Future<void> _rejectOrder(String orderId) async {
+    final controller = TextEditingController();
+    final key = GlobalKey<FormState>();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Reject order'),
+        content: Form(
+          key: key,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('The buyer is refunded the full amount to their wallet. This cannot be undone.'),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: controller,
+              minLines: 2,
+              maxLines: 4,
+              maxLength: 500,
+              decoration: const InputDecoration(labelText: 'Reason (required)', border: OutlineInputBorder()),
+              validator: (v) => (v ?? '').trim().length < 5 ? 'Enter a reason for the buyer.' : null,
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Keep order')),
+          FilledButton(
+            onPressed: () {
+              if (key.currentState!.validate()) Navigator.pop(dialog, controller.text.trim());
+            },
+            child: const Text('Reject and refund'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (reason == null) return;
+    final token = await _token();
+    if (token == null || token.isEmpty) {
+      _showMessage('Please login again.');
+      return;
+    }
+    try {
+      final response = await http.post(
+        Uri.parse('$baseUrl/marketplace/seller/orders/$orderId/reject'),
+        headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
+        body: jsonEncode({'reason': reason}),
+      );
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(response.body);
+      } catch (_) {}
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception(decoded is Map && decoded['message'] != null ? '${decoded['message']}' : 'Unable to reject order.');
+      }
+      _showMessage('Order rejected. The buyer has been refunded.');
+      await _loadOrders();
+    } catch (e) {
+      _showMessage(e.toString().replaceFirst('Exception: ', ''));
     }
   }
 
@@ -366,7 +430,20 @@ class _MarketplaceSellerOrdersScreenState
                 ),
               ],
             ),
+            const SizedBox(height: 10),
+            _financialSnapshot(order),
             const SizedBox(height: 14),
+            if (MarketplaceOrderActions.sellerCanReject(order)) ...[
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: id.isEmpty ? null : () => _rejectOrder(id),
+                  icon: const Icon(Icons.block_outlined),
+                  label: const Text('Reject and refund buyer'),
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
             if (status == 'PAID' ||
                 status == 'PLACED' ||
                 status == 'CONFIRMED')
@@ -552,5 +629,28 @@ class _MarketplaceSellerOrdersScreenState
                       ),
       ),
     );
+  }
+
+  Widget _financialSnapshot(Map<String, dynamic> order) {
+    final f = MarketplaceOrderFinancials.fromOrder(order);
+    Widget line(String label, String value, {bool strong = false}) => Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(children: [
+            Expanded(
+                child: Text(label,
+                    style: const TextStyle(color: Color(0xFF667085)))),
+            Text(value,
+                style: TextStyle(
+                    fontWeight: strong ? FontWeight.w800 : FontWeight.w600)),
+          ]),
+        );
+    return Column(children: [
+      line('Fulfillment', f.fulfillmentLabel),
+      line('Commission',
+          f.commissionAmount == null ? 'Not applied' : _money(f.commissionAmount)),
+      line('Your net amount',
+          f.merchantNetAmount == null ? 'Not available' : _money(f.merchantNetAmount),
+          strong: true),
+    ]);
   }
 }

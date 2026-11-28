@@ -2,6 +2,13 @@ import '../services/session_store.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+
+import 'marketplace_checkout_options.dart';
+import 'marketplace_order_financials.dart';
+import 'marketplace_order_actions.dart';
+import '../help_support_screen.dart';
+import '../support_tickets_screen.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../servicepay_theme.dart';
@@ -15,7 +22,7 @@ class MarketplaceMyOrdersScreen extends StatefulWidget {
 }
 
 class _MarketplaceMyOrdersScreenState extends State<MarketplaceMyOrdersScreen> {
-  static const String baseUrl = 'https://api.servicepay.ng/api';
+  static const String baseUrl = marketplaceApiBaseUrl;
   static const Color primary = ServicePayColors.brand;
 
   bool loading = true;
@@ -105,6 +112,62 @@ class _MarketplaceMyOrdersScreenState extends State<MarketplaceMyOrdersScreen> {
   String _statusLabel(Map<String, dynamic> order) {
     final status = '${order['orderStatus'] ?? 'PAID'}'.trim();
     return status.isEmpty ? 'PAID' : status.replaceAll('_', ' ');
+  }
+
+  void _openHelp(Map<String, dynamic> order) {
+    final reference = MarketplaceOrderActions.reference(order);
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Report a problem', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+            const SizedBox(height: 6),
+            const Text('Include this order reference in your support request.',
+                style: TextStyle(color: ServicePayColors.muted)),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(child: SelectableText(reference, style: const TextStyle(fontWeight: FontWeight.w800, fontFamily: 'monospace'))),
+              IconButton(
+                tooltip: 'Copy reference',
+                icon: const Icon(Icons.copy_rounded),
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: reference));
+                  if (sheet.mounted) {
+                    ScaffoldMessenger.of(sheet).showSnackBar(const SnackBar(content: Text('Order reference copied.')));
+                  }
+                },
+              ),
+            ]),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheet);
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SupportTicketsScreen()));
+                },
+                icon: const Icon(Icons.confirmation_number_outlined),
+                label: const Text('Open support tickets'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheet);
+                  Navigator.of(context).push(MaterialPageRoute(builder: (_) => const HelpSupportScreen()));
+                },
+                icon: const Icon(Icons.help_outline_rounded),
+                label: const Text('Help and support'),
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   Future<void> _actOnOrder(
@@ -339,6 +402,16 @@ class _MarketplaceMyOrdersScreenState extends State<MarketplaceMyOrdersScreen> {
                                      fontSize: 12,
                                    ),
                                  ),
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: Text(
+                                    'Fulfillment: ${MarketplaceOrderFinancials.fromOrder(Map<String, dynamic>.from(order)).fulfillmentLabel}',
+                                    style: const TextStyle(
+                                      color: ServicePayColors.muted,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
                                 if ('${order['deliveryAddress']}'.trim().isNotEmpty)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 6),
@@ -369,8 +442,7 @@ class _MarketplaceMyOrdersScreenState extends State<MarketplaceMyOrdersScreen> {
                                      ),
                                    ),
                                  ],
-                                 if (status == 'SHIPPED' ||
-                                     status == 'OUT FOR DELIVERY') ...[
+                                 if (MarketplaceOrderActions.buyerCanConfirm(Map<String, dynamic>.from(order))) ...[
                                    const SizedBox(height: 14),
                                    SizedBox(
                                      width: double.infinity,
@@ -384,12 +456,23 @@ class _MarketplaceMyOrdersScreenState extends State<MarketplaceMyOrdersScreen> {
                                        icon: const Icon(Icons.verified_rounded),
                                        label: Text(
                                          isActing
-                                             ? 'Confirming delivery...'
-                                             : 'Confirm delivery and release payment',
+                                             ? 'Confirming...'
+                                             : MarketplaceOrderActions.isPickup(Map<String, dynamic>.from(order))
+                                                 ? 'Confirm collection and release payment'
+                                                 : 'Confirm delivery and release payment',
                                        ),
                                      ),
                                    ),
                                  ],
+                                 const SizedBox(height: 8),
+                                 Align(
+                                   alignment: Alignment.centerRight,
+                                   child: TextButton.icon(
+                                     onPressed: () => _openHelp(Map<String, dynamic>.from(order)),
+                                     icon: const Icon(Icons.support_agent_outlined, size: 18),
+                                     label: const Text('Help with this order'),
+                                   ),
+                                 ),
                               ],
                             ),
                           );
