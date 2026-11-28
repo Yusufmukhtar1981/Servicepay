@@ -8,6 +8,7 @@ const Transaction = require(
 const SecurewaveWebhook = require(
   "../models/securewaveWebhook.model"
 );
+const { postCredit } = require("../services/ledger.service");
 
 const getHeaderValue = (req, name) => {
   const value =
@@ -354,51 +355,29 @@ const isSuccessfulPayment = (data) => {
   ];
 
   return (
-    acceptedStatuses.includes(
-      data.notificationStatus
-    ) ||
-    acceptedStatuses.includes(
-      data.transactionStatus
-    )
+    // A generic "paid" event must not override an explicit failed/pending
+    // transaction status in the same authenticated provider notification.
+    acceptedStatuses.includes(data.transactionStatus || data.notificationStatus)
   );
 };
 
 const findCustomer = async (data) => {
-  const conditions = [];
+  // Bank account/provider identity is authoritative. Sender contact details
+  // must never route money to a different wallet when the account is unknown.
+  const identity = { role: "CUSTOMER", status: "ACTIVE" };
 
   if (data.accountNumber) {
-    conditions.push({
-      "virtualAccount.accountNumber":
-        data.accountNumber,
-    });
+    identity["virtualAccount.accountNumber"] = data.accountNumber;
   }
 
   if (data.providerCustomerId) {
-    conditions.push({
-      "virtualAccount.providerCustomerId":
-        data.providerCustomerId,
-    });
+    identity["virtualAccount.providerCustomerId"] = data.providerCustomerId;
   }
 
-  if (data.customerEmail) {
-    conditions.push({
-      email: data.customerEmail,
-    });
-  }
-
-  if (data.customerPhone) {
-    conditions.push({
-      phone: data.customerPhone,
-    });
-  }
-
-  if (conditions.length === 0) {
-    return null;
-  }
-
-  return User.findOne({
-    $or: conditions,
-  });
+  if (!data.accountNumber && !data.providerCustomerId) return null;
+  // Do not choose an arbitrary owner if legacy account associations conflict.
+  const matches = await User.find(identity).limit(2);
+  return matches.length === 1 ? matches[0] : null;
 };
 
 const markFailed = async (
@@ -620,6 +599,15 @@ exports.handleVirtualAccountWebhook =
             }).session(session);
 
           if (duplicateTransaction) {
+            if (String(duplicateTransaction.customerId) !== String(customer._id) ||
+                duplicateTransaction.serviceType !== "WALLET_FUNDING" ||
+                duplicateTransaction.provider !== "SECUREWAVENG" ||
+                duplicateTransaction.status !== "SUCCESSFUL" ||
+                Number(duplicateTransaction.amount) !== data.amount) {
+              throw Object.assign(new Error("Funding reference conflicts with an existing transaction."), {
+                statusCode: 409,
+              });
+            }
             await SecurewaveWebhook.updateOne(
               {
                 _id:
@@ -688,7 +676,7 @@ exports.handleVirtualAccountWebhook =
             );
           }
 
-          await Transaction.create(
+          const [fundingTransaction] = await Transaction.create(
             [
               {
                 reference:
@@ -734,6 +722,28 @@ exports.handleVirtualAccountWebhook =
               session,
             }
           );
+
+          // The same transaction commits the wallet, financial record and
+          // immutable ledger evidence. Existing credit-alert delivery discovers
+          // this entry only after commit; no audio is sent from a webhook.
+          const ledgerResult = await postCredit({
+            userId: updatedCustomer._id,
+            amount: data.amount,
+            openingBalance: updatedCustomer.walletBalance - data.amount,
+            closingBalance: updatedCustomer.walletBalance,
+            service: "WALLET_FUNDING",
+            reference: data.transactionId,
+            idempotencyKey: `securewave:funding:${data.transactionId}`,
+            transactionId: fundingTransaction._id,
+            narration: "Verified SecureWaveNG virtual account deposit",
+            metadata: { walletType: "MAIN", provider: "SECUREWAVENG" },
+            session,
+          });
+          if (ledgerResult.duplicate) {
+            throw Object.assign(new Error("Funding ledger identity already exists without its transaction."), {
+              statusCode: 409,
+            });
+          }
 
           await SecurewaveWebhook.updateOne(
             {

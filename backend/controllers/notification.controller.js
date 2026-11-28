@@ -178,7 +178,7 @@ exports.getMyNotifications = async (req, res) => {
     const search = clean(req.query.search, 100);
     if (search) {
       const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      filter.$and = [{
+      filter.$and = [...(filter.$and || []), {
         $or: [
           { title: { $regex: escaped, $options: "i" } },
           { message: { $regex: escaped, $options: "i" } },
@@ -195,12 +195,13 @@ exports.getMyNotifications = async (req, res) => {
       Notification.find(filter)
         .sort({ createdAt: -1, _id: -1 })
         .limit(limit + 1)
+        .maxTimeMS(4000)
         .lean(),
       Notification.countDocuments({
         ...visibleFor(req.user._id),
         isRead: false,
-      }),
-      Notification.countDocuments(filter),
+      }).maxTimeMS(4000),
+      Notification.countDocuments(filter).maxTimeMS(4000),
     ]);
     const hasMore = notifications.length > limit;
     const items = notifications.slice(0, limit);

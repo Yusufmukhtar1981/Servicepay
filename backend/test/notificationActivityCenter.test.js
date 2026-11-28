@@ -170,6 +170,28 @@ test("category filters include notification history created before categories", 
   assert.equal(result.body.notifications[0].category, "TRANSACTION");
 });
 
+test("search preserves category, unread, legacy classification and customer scope together", async () => {
+  await Notification.collection.insertMany([
+    { userId: firstUser, title: "wallet search", message: "credit", type: "TRANSFER",
+      category: "TRANSACTION", isRead: false, createdAt: new Date() },
+    { userId: firstUser, title: "wallet search", message: "security", type: "SECURITY",
+      category: "SECURITY", isRead: false, createdAt: new Date() },
+    { userId: firstUser, title: "wallet search", message: "legacy", type: "TRANSFER",
+      isRead: false, createdAt: new Date() },
+    { userId: firstUser, title: "wallet search", message: "already read", type: "TRANSFER",
+      category: "TRANSACTION", isRead: true, createdAt: new Date() },
+    { userId: secondUser, title: "wallet search", message: "other customer", type: "TRANSFER",
+      category: "TRANSACTION", isRead: false, createdAt: new Date() },
+  ]);
+  const result = await call(controller.getMyNotifications, {
+    query: { category: "TRANSACTION", unread: "true", search: "wallet search" },
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.count, 2);
+  assert.deepEqual(new Set(result.body.notifications.map(n => n.message)),
+    new Set(["credit", "legacy"]));
+});
+
 test("mark one is ownership-safe and idempotent", async () => {
   const item = await Notification.create({
     userId: firstUser,
