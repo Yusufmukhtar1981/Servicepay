@@ -12,6 +12,8 @@ const {
   enqueueReferralRewardEvent,
 } = require("../services/referralReward.service");
 const { authorizeTransaction } = require("../services/biometric.service");
+const marketplacePolicy = require("../services/marketplacePolicy.service");
+const { createInAppNotification } = require("../services/inAppNotification.service");
 const {
   MAX_MARKETPLACE_IMAGE_BYTES,
   SUPPORTED_MARKETPLACE_IMAGE_TYPES,
@@ -190,6 +192,23 @@ const getSingleMerchantId = (order) => {
 
 const marketplaceError = (message, statusCode = 409, code = "") =>
   Object.assign(new Error(message), { statusCode, code });
+
+async function verifyOriginalMarketplacePayment(order, session) {
+  const transaction = await Transaction.findOne({
+    _id: order.transaction, customerId: order.buyer, serviceType: "MARKETPLACE",
+    provider: "SERVICEPAY_WALLET", status: "SUCCESSFUL",
+    amount: order.totalAmount, reference: order.paymentReference,
+  }).session(session).lean();
+  const debit = transaction && await require("../models/ledgerEntry.model").findOne({
+    _id: order.ledgerEntry, user: order.buyer, direction: "DEBIT", status: "POSTED",
+    service: "MARKETPLACE", amount: order.totalAmount,
+    transactionId: transaction._id, reference: order.paymentReference,
+  }).session(session).lean();
+  if (!debit) throw marketplaceError(
+    "The original Marketplace wallet payment could not be verified. Support review is required.",
+    409, "MARKETPLACE_PAYMENT_EVIDENCE_REQUIRED",
+  );
+}
 
 const restoreOrderStock = async (order, session) => {
   for (const item of order.items || []) {
@@ -654,7 +673,7 @@ exports.registerMerchant = async (req, res) => {
         },
         $setOnInsert: {
           user: userId,
-          status: "ACTIVE",
+          status: "PENDING",
           verified: false,
         },
       },
@@ -667,7 +686,9 @@ exports.registerMerchant = async (req, res) => {
 
     return res.json({
       success: true,
-      message: "Marketplace seller profile saved successfully.",
+      message: merchant.status === "PENDING"
+        ? "Marketplace seller profile submitted for review."
+        : "Marketplace seller profile saved successfully.",
       merchant,
     });
   } catch (error) {
@@ -937,6 +958,15 @@ exports.createOrder = async (req, res) => {
     const state = cleanText(req.body?.state, 120);
     const lga = cleanText(req.body?.lga, 120);
     const deliveryNote = cleanText(req.body?.deliveryNote, 1000);
+    const fulfillmentMethod = req.body?.fulfillmentMethod == null
+      ? undefined : cleanText(req.body.fulfillmentMethod, 30).toUpperCase();
+    if (fulfillmentMethod !== undefined && !["PICKUP", "DELIVERY"].includes(fulfillmentMethod)) {
+      return res.status(400).json({ success: false, message: "Choose pickup or delivery." });
+    }
+    if (fulfillmentMethod &&
+        (typeof req.body.expectedTotalAmount !== "number" || !Number.isFinite(req.body.expectedTotalAmount))) {
+      return res.status(400).json({ success: false, code: "CHECKOUT_TOTAL_REQUIRED", message: "Review and confirm the checkout total before paying." });
+    }
     const cart = normalizeCartItems(req.body?.items);
 
     if (cart.error) {
@@ -946,7 +976,8 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    if (!customerName || !customerPhone || !deliveryAddress || !state || !lga) {
+    if (!customerName || !customerPhone ||
+        (fulfillmentMethod !== "PICKUP" && (!deliveryAddress || !state || !lga))) {
       return res.status(400).json({
         success: false,
         message:
@@ -992,6 +1023,17 @@ exports.createOrder = async (req, res) => {
         const orderItems = [];
         let subtotal = 0;
         let storeOwnerId = "";
+        const policy = await marketplacePolicy.readPolicy(session);
+        if (policy.enabled) await marketplacePolicy.requirePolicyStorage();
+        if (!fulfillmentMethod && policy.deliveryEnabled && policy.deliveryFee > 0) {
+          throw marketplaceError("Update ServicePay to review and choose pickup or delivery before paying.", 409, "MARKETPLACE_CHECKOUT_UPDATE_REQUIRED");
+        }
+        if (fulfillmentMethod === "DELIVERY" && !policy.deliveryEnabled) {
+          throw marketplaceError("Marketplace delivery pricing is not configured. Choose pickup.", 409, "MARKETPLACE_DELIVERY_UNAVAILABLE");
+        }
+        if (policy.deliveryEnabled && policy.deliveryFee > 0 && policy.deliveryFeeRecipient !== "MERCHANT") {
+          throw marketplaceError("Paid Marketplace delivery requires an approved fee recipient.", 409, "MARKETPLACE_DELIVERY_ALLOCATION_REQUIRED");
+        }
 
         const sortedCart = [...cart.items].sort((left, right) =>
           left.productId.localeCompare(right.productId)
@@ -1095,6 +1137,7 @@ exports.createOrder = async (req, res) => {
             product: product._id,
             merchant: product.merchant,
             title: product.title,
+            category: product.category,
             imageUrl:
               product.imageUrl ||
               product.imageUrls?.[0] ||
@@ -1105,8 +1148,15 @@ exports.createOrder = async (req, res) => {
           });
         }
 
-        const deliveryFee = 0;
+        const deliveryFee = fulfillmentMethod === "PICKUP" || !policy.deliveryEnabled
+          ? 0 : policy.deliveryFee;
+        marketplacePolicy.moneyKobo(deliveryFee);
+        const commissionSnapshot = marketplacePolicy.commissionSnapshot(policy, orderItems);
         const totalAmount = toMoney(subtotal + deliveryFee);
+        if (req.body?.expectedTotalAmount != null &&
+            req.body.expectedTotalAmount !== totalAmount) {
+          throw marketplaceError("Marketplace pricing changed. Review the updated checkout total before paying.", 409, "MARKETPLACE_PRICE_CHANGED");
+        }
 
         if (!totalAmount || totalAmount <= 0) {
           throw Object.assign(
@@ -1206,6 +1256,15 @@ exports.createOrder = async (req, res) => {
               state,
               lga,
               deliveryNote,
+              ...(fulfillmentMethod ? { fulfillmentMethod } : {}),
+              ...(deliveryFee > 0 ? {
+                deliveryFundsStatus: "HELD", deliveryFeeRecipient: storeOwnerId,
+              } : {}),
+              ...(commissionSnapshot ? {
+                commissionSnapshot,
+                commissionAmount: commissionSnapshot.amountKobo / 100,
+                merchantNetAmount: commissionSnapshot.merchantNetKobo / 100,
+              } : {}),
               subtotal,
               deliveryFee,
               totalAmount,
@@ -1232,6 +1291,14 @@ exports.createOrder = async (req, res) => {
         );
 
         createdOrder = orderDocs[0];
+        await marketplacePolicy.appendCommission(createdOrder, "RESERVED", session);
+        await createInAppNotification({
+          userId: storeOwnerId, type: "MARKETPLACE", title: "New Marketplace order",
+          message: "A new paid order is ready for your review.",
+          referenceType: "MARKETPLACE_ORDER", referenceId: createdOrder._id,
+          reference: orderReference, relatedStatus: "PAID",
+          dedupeKey: `marketplace:${createdOrder._id}:merchant-new-order`,
+        }, { session });
       });
     } finally {
       await session.endSession();
@@ -1411,7 +1478,9 @@ exports.confirmOrderDelivery = async (req, res) => {
           );
         }
 
-        if (!["SHIPPED", "OUT_FOR_DELIVERY"].includes(order.orderStatus)) {
+        const readyStatuses = order.fulfillmentMethod === "PICKUP"
+          ? ["READY"] : ["SHIPPED", "OUT_FOR_DELIVERY"];
+        if (!readyStatuses.includes(order.orderStatus)) {
           throw marketplaceError(
             "You can confirm delivery after the seller marks this order as shipped.",
             409,
@@ -1439,13 +1508,14 @@ exports.confirmOrderDelivery = async (req, res) => {
           );
         }
 
-        const settlementAmount = toMoney(order.subtotal);
+        const settlementAmount = order.commissionSnapshot
+          ? order.commissionSnapshot.merchantNetKobo / 100 : toMoney(order.subtotal);
         const deliveryFee = toMoney(order.deliveryFee || 0);
         const totalAmount = toMoney(order.totalAmount);
 
         if (
-          !settlementAmount ||
-          settlementAmount <= 0 ||
+          settlementAmount === null ||
+          settlementAmount < 0 ||
           deliveryFee === null ||
           totalAmount === null
         ) {
@@ -1456,20 +1526,31 @@ exports.confirmOrderDelivery = async (req, res) => {
           );
         }
 
-        if (deliveryFee !== 0 || totalAmount !== settlementAmount) {
+        const commissionAmount = order.commissionSnapshot
+          ? order.commissionSnapshot.amountKobo / 100 : 0;
+        if (toMoney(settlementAmount + commissionAmount + deliveryFee) !== totalAmount ||
+            (deliveryFee !== 0 && (
+              order.deliveryFundsStatus !== "HELD" ||
+              String(order.deliveryFeeRecipient || "") !== String(seller._id)
+            ))) {
           throw marketplaceError(
             "This Marketplace order requires support review before delivery settlement because its delivery fee has no configured allocation.",
             409,
             "DELIVERY_FEE_SETTLEMENT_BLOCKED"
           );
         }
+        await verifyOriginalMarketplacePayment(order, session);
 
+        // The buyer's receipt confirmation releases both product net and the
+        // separately snapshotted merchant-managed delivery charge atomically.
+        await marketplacePolicy.appendCommission(order, "EARNED", session);
         const openingBalance = toMoney(seller.walletBalance || 0);
-        const creditedSeller = await User.findByIdAndUpdate(
+        const totalSellerCredit = toMoney(settlementAmount + deliveryFee);
+        const creditedSeller = totalSellerCredit > 0 ? await User.findByIdAndUpdate(
           seller._id,
-          { $inc: { walletBalance: settlementAmount } },
+          { $inc: { walletBalance: totalSellerCredit } },
           { new: true, session }
-        );
+        ) : seller;
 
         if (!creditedSeller) {
           throw marketplaceError(
@@ -1479,11 +1560,11 @@ exports.confirmOrderDelivery = async (req, res) => {
           );
         }
 
-        const ledger = await postCredit({
+        const ledger = settlementAmount > 0 ? await postCredit({
           userId: seller._id,
           amount: settlementAmount,
           openingBalance,
-          closingBalance: toMoney(creditedSeller.walletBalance),
+          closingBalance: toMoney(openingBalance + settlementAmount),
           service: "MARKETPLACE_SETTLEMENT",
           reference: order.orderReference,
           idempotencyKey: `marketplace:${order._id}:seller-settlement:${seller._id}`,
@@ -1496,12 +1577,28 @@ exports.confirmOrderDelivery = async (req, res) => {
             settlementType: "BUYER_CONFIRMED_DELIVERY",
           },
           session,
-        });
+        }) : null;
+        const deliveryLedger = deliveryFee > 0 ? await postCredit({
+          userId: seller._id, amount: deliveryFee,
+          openingBalance: toMoney(openingBalance + settlementAmount),
+          closingBalance: toMoney(creditedSeller.walletBalance),
+          service: "MARKETPLACE_DELIVERY_SETTLEMENT",
+          reference: order.orderReference,
+          idempotencyKey: `marketplace:${order._id}:delivery-settlement:${seller._id}`,
+          transactionId: order.transaction, relatedUser: order.buyer,
+          narration: `Buyer-confirmed merchant delivery for ${order.orderReference}`,
+          metadata: { marketplace: true, orderId: String(order._id), allocation: "MERCHANT" },
+          session,
+        }) : null;
 
         const now = new Date();
         order.orderStatus = "DELIVERED";
         order.fundsStatus = "SETTLED";
-        order.settlementLedgerEntry = ledger.entry._id;
+        order.settlementLedgerEntry = ledger?.entry?._id || null;
+        if (deliveryLedger) {
+          order.deliveryFundsStatus = "SETTLED";
+          order.deliverySettlementLedgerEntry = deliveryLedger.entry._id;
+        }
         order.deliveryConfirmedBy = userId;
         order.deliveryConfirmedAt = now;
         order.deliveredAt = now;
@@ -1558,7 +1655,7 @@ exports.confirmOrderDelivery = async (req, res) => {
   }
 };
 
-exports.cancelMyOrder = async (req, res) => {
+const refundHeldOrder = async (req, res, { sellerInitiated = false } = {}) => {
   const userId = getUserId(req);
   const orderId = String(req.params?.orderId || "").trim();
 
@@ -1585,11 +1682,20 @@ exports.cancelMyOrder = async (req, res) => {
       await session.withTransaction(async () => {
         const order = await MarketplaceOrder.findOne({
           _id: orderId,
-          buyer: userId,
+          ...(sellerInitiated ? { "items.merchant": userId } : { buyer: userId }),
         }).session(session);
 
         if (!order) {
           throw marketplaceError("Marketplace order not found.", 404);
+        }
+        if (sellerInitiated) {
+          const merchant = await getMerchantForUser(userId, session);
+          if (!activeMerchant(merchant) || getSingleMerchantId(order) !== String(userId)) {
+            throw marketplaceError("Only the active seller of this order can reject it.", 403);
+          }
+          if (cleanText(req.body?.reason, 1000).length < 5) {
+            throw marketplaceError("A rejection reason of at least five characters is required.", 400);
+          }
         }
 
         if (
@@ -1615,7 +1721,7 @@ exports.cancelMyOrder = async (req, res) => {
           );
         }
 
-        const buyer = await User.findById(userId).session(session);
+        const buyer = await User.findById(order.buyer).session(session);
 
         if (!buyer || String(buyer.status || "").toUpperCase() !== "ACTIVE") {
           throw marketplaceError("Your account is not active.", 403);
@@ -1630,6 +1736,7 @@ exports.cancelMyOrder = async (req, res) => {
             "INVALID_REFUND_AMOUNT"
           );
         }
+        await verifyOriginalMarketplacePayment(order, session);
 
         const openingBalance = toMoney(buyer.walletBalance || 0);
         const creditedBuyer = await User.findByIdAndUpdate(
@@ -1651,7 +1758,7 @@ exports.cancelMyOrder = async (req, res) => {
           metadata: {
             marketplace: true,
             orderId: String(order._id),
-            refundType: "BUYER_CANCELLED_BEFORE_ACCEPTANCE",
+            refundType: sellerInitiated ? "SELLER_REJECTED_BEFORE_ACCEPTANCE" : "BUYER_CANCELLED_BEFORE_ACCEPTANCE",
           },
           session,
         });
@@ -1665,6 +1772,8 @@ exports.cancelMyOrder = async (req, res) => {
 
         const now = new Date();
         order.orderStatus = "REFUNDED";
+        await marketplacePolicy.appendCommission(order, "REVERSED", session);
+        if (order.deliveryFundsStatus === "HELD") order.deliveryFundsStatus = "REFUNDED";
         order.paymentStatus = "REFUNDED";
         order.fundsStatus = "REFUNDED";
         order.refundLedgerEntry = ledger.entry._id;
@@ -1674,7 +1783,9 @@ exports.cancelMyOrder = async (req, res) => {
           status: "REFUNDED",
           changedBy: userId,
           changedAt: now,
-          note: "Cancelled by the buyer before seller acceptance; wallet payment refunded.",
+          note: sellerInitiated
+            ? `Rejected by the seller before acceptance; wallet payment refunded. ${cleanText(req.body.reason, 1000)}`
+            : "Cancelled by the buyer before seller acceptance; wallet payment refunded.",
         });
         await order.save({ session });
         await enqueueReferralRewardEvent({
@@ -1717,6 +1828,8 @@ exports.cancelMyOrder = async (req, res) => {
     });
   }
 };
+exports.cancelMyOrder = (req, res) => refundHeldOrder(req, res);
+exports.rejectSellerOrder = (req, res) => refundHeldOrder(req, res, { sellerInitiated: true });
 
 exports.mySellerOrders = async (req, res) => {
   try {
@@ -1829,6 +1942,9 @@ exports.updateSellerOrderStatus = async (req, res) => {
     }
 
     const currentStatus = String(order.orderStatus || "").toUpperCase();
+    if (order.fulfillmentMethod === "PICKUP" && requestedStatus === "SHIPPED") {
+      return res.status(409).json({ success: false, message: "Pickup orders remain READY until the customer confirms collection." });
+    }
     const isLegacyStatus =
       Object.prototype.hasOwnProperty.call(
         LEGACY_PAID_SELLER_TRANSITIONS,
@@ -1910,3 +2026,59 @@ module.exports.PRODUCT_STATUSES = PRODUCT_STATUSES;
 module.exports.SELLER_ORDER_TRANSITIONS = SELLER_ORDER_TRANSITIONS;
 module.exports.LEGACY_PAID_SELLER_TRANSITIONS =
   LEGACY_PAID_SELLER_TRANSITIONS;
+
+exports.listShops = async (req, res) => {
+  try {
+    const filter = { status: "ACTIVE" };
+    const q = cleanText(req.query.q, 120).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (q) filter.storeName = { $regex: q, $options: "i" };
+    if (req.query.state) filter.state = cleanText(req.query.state, 120);
+    const page = Math.max(1, Math.floor(Number(req.query.page) || 1));
+    const limit = Math.min(50, Math.max(1, Math.floor(Number(req.query.limit) || 20)));
+    const [shops, total] = await Promise.all([
+      MarketplaceMerchant.find(filter).select("storeName businessName description logoUrl state lga verified")
+        .sort({ storeName: 1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean(),
+      MarketplaceMerchant.countDocuments(filter),
+    ]);
+    return res.json({ success: true, shops, pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) } });
+  } catch (_) {
+    return res.status(500).json({ success: false, message: "Marketplace shops could not be loaded." });
+  }
+};
+exports.getShop = async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ success: false, message: "Invalid shop ID." });
+    const shop = await MarketplaceMerchant.findOne({ _id: req.params.id, status: "ACTIVE" })
+      .select("user storeName businessName description logoUrl state lga verified").lean();
+    if (!shop) return res.status(404).json({ success: false, message: "Shop not found." });
+    const products = await MarketplaceProduct.find({ merchant: shop.user, status: "ACTIVE" })
+      .sort({ createdAt: -1 }).limit(100).lean();
+    delete shop.user;
+    return res.json({ success: true, shop, products: products.map(serializeProduct), limit: 100 });
+  } catch (_) {
+    return res.status(500).json({ success: false, message: "Marketplace shop could not be loaded." });
+  }
+};
+exports.sellerReports = async (req, res) => {
+  try {
+    const userId = getUserId(req);
+    if (!userId) return res.status(401).json({ success: false, message: "Authentication required." });
+    const merchant = await getMerchantForUser(userId);
+    if (!merchant) return res.status(404).json({ success: false, message: "Marketplace seller profile not found." });
+    const reporting = require("../services/marketplaceReporting.service");
+    const dates = reporting.period(req.query);
+    const merchantId = new mongoose.Types.ObjectId(String(userId));
+    const [summary, settlements] = await Promise.all([
+      reporting.merchantSummary(merchantId, dates),
+      require("../models/ledgerEntry.model").find({
+        user: userId, service: { $in: ["MARKETPLACE_SETTLEMENT", "MARKETPLACE_DELIVERY_SETTLEMENT"] }, ...dates,
+      }).select("amount reference createdAt service").sort({ createdAt: -1 }).limit(100).lean(),
+    ]);
+    return res.json({ success: true, summary, settlements, settlementLimit: 100,
+      payoutHistory: { available: false, message: "Marketplace-specific external payouts are not configured; wallet settlement entries are shown." },
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({ success: false,
+      message: error.statusCode ? error.message : "Marketplace reports could not be loaded." });
+  }
+};

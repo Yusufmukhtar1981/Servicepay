@@ -74,6 +74,8 @@ const marketplaceMerchantSchema = new mongoose.Schema(
     status: {
       type: String,
       enum: ['PENDING', 'ACTIVE', 'SUSPENDED', 'REJECTED'],
+      // Preserve historical hydration of legacy documents lacking this field.
+      // Registration explicitly inserts PENDING and cannot self-approve.
       default: 'ACTIVE',
       index: true,
     },

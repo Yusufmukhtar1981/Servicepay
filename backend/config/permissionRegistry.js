@@ -129,6 +129,7 @@ const STAFF_PERMISSION_CATALOG = Object.freeze([
   permission("RIDERS_MANAGE", "riders.manage", "DELIVERY", "Manage riders", "Create and update rider accounts.", "PRIVILEGED"),
   permission("MARKETPLACE_VIEW", "marketplace.view", "MARKETPLACE", "View marketplace", "View marketplace moderation queues."),
   permission("MARKETPLACE_MODERATE", "marketplace.moderate", "MARKETPLACE", "Moderate marketplace", "Approve, reject, or suspend marketplace products.", "PRIVILEGED"),
+  permission("MARKETPLACE_COMMISSIONS_MANAGE", "marketplace.commissions.manage", "MARKETPLACE", "Configure Marketplace commissions", "Head Office-only commission and delivery policy changes, with explicit confirmation and audit history.", "CRITICAL"),
   permission("SOLAR_VIEW", "solar.view", "SOLAR", "View Solar", "View Solar packages, applications, finance, and reports."),
   permission("SOLAR_MANAGE", "solar.manage", "SOLAR", "Manage Solar", "Manage Solar packages, applications, assignments, and recovery.", "PRIVILEGED"),
   permission("PHONE_FINANCING_VIEW", "phone_financing.view", "PHONE_FINANCING", "View phone financing", "View phone products, applications, devices, and finance."),

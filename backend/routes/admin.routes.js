@@ -367,6 +367,16 @@ router.patch("/marketplace/products/:id/status", ...marketplaceModerate, adminMa
 router.patch("/marketplace/products/:id/approve", ...marketplaceModerate, adminMarketplaceController.approveMarketplaceProduct);
 router.patch("/marketplace/products/:id/reject", ...marketplaceModerate, adminMarketplaceController.rejectMarketplaceProduct);
 router.patch("/marketplace/products/:id/suspend", ...marketplaceModerate, adminMarketplaceController.suspendMarketplaceProduct);
+const marketplaceManagement = require("../controllers/marketplaceManagement.controller");
+router.get("/marketplace/merchants", ...marketplaceView, marketplaceManagement.merchants);
+router.get("/marketplace/merchants/:id", ...marketplaceView, marketplaceManagement.merchant);
+router.patch("/marketplace/merchants/:id/status", ...marketplaceModerate, marketplaceManagement.merchantStatus);
+router.get("/marketplace/orders", ...marketplaceView, marketplaceManagement.orders);
+router.get("/marketplace/orders/:id", ...marketplaceView, marketplaceManagement.order);
+router.patch("/marketplace/orders/:id/status", ...marketplaceModerate, marketplaceManagement.orderStatus);
+router.get("/marketplace/settings", ...marketplaceView, marketplaceManagement.settings);
+router.put("/marketplace/settings", ...marketplaceModerate, marketplaceManagement.updateSettings);
+router.get("/marketplace/analytics", ...marketplaceView, marketplaceManagement.analytics);
 
 router.get("/customer360/directory", protect, loadStaffRole, requirePermission(P.CUSTOMER360_VIEW),
   require("../controllers/adminCustomer360.controller").directory);

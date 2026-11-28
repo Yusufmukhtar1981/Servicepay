@@ -13,6 +13,12 @@ const Transaction = require("../models/transaction.model");
 const LedgerEntry = require("../models/ledgerEntry.model");
 const marketplace = require("../controllers/marketplace.controller");
 const marketplaceRoutes = require("../routes/marketplace.routes");
+const Policy = require("../models/marketplacePolicy.model");
+const Commission = require("../models/marketplaceCommission.model");
+const Notification = require("../models/notification.model");
+const Audit = require("../models/adminAuditLog.model");
+const management = require("../controllers/marketplaceManagement.controller");
+const policyService = require("../services/marketplacePolicy.service");
 
 let mongo;
 let sequence = 0;
@@ -24,6 +30,7 @@ const models = [
   MarketplaceOrder,
   Transaction,
   LedgerEntry,
+  Policy, Commission, Notification, Audit,
 ];
 
 const makeRequest = ({
@@ -33,12 +40,16 @@ const makeRequest = ({
   query = {},
   headers = {},
   file = null,
+  staffAccess,
+  staffRole,
 } = {}) => ({
   user,
   body,
   params,
   query,
   file,
+  staffAccess,
+  staffRole,
   get(name) {
     return headers[String(name).toLowerCase()];
   },
@@ -62,14 +73,14 @@ const call = async (handler, options) => {
   return result;
 };
 
-const createUser = async ({ walletBalance = 0 } = {}) => {
+const createUser = async ({ walletBalance = 0, role = "CUSTOMER" } = {}) => {
   sequence += 1;
   return User.create({
     fullName: `Marketplace Test ${sequence}`,
     phone: `080700${String(sequence).padStart(5, "0")}`,
     email: `marketplace-${sequence}@example.test`,
     password: "Password123!",
-    role: "CUSTOMER",
+    role,
     status: "ACTIVE",
     walletBalance,
     transactionPin: "1234",
@@ -123,6 +134,11 @@ test.before(async () => {
   await mongoose.connect(mongo.getUri(), {
     dbName: "marketplace-controller-tests",
   });
+  assert.match(mongo.getUri(), /^mongodb:\/\/127\.0\.0\.1:/);
+  // Explicit isolated test provisioning only; normal application startup must
+  // never auto-create the new financial collections.
+  await Policy.createCollection();
+  await Commission.createCollection();
   await Promise.all(models.map((model) => model.init()));
 });
 
@@ -137,6 +153,360 @@ test.beforeEach(async () => {
   await Promise.all(
     models.map((model) => model.collection.deleteMany({}))
   );
+});
+
+const configurePolicy = async (extra = {}) => Policy.create({
+  _id: "marketplace", version: 1, enabled: true, defaultRateBps: 300,
+  deliveryEnabled: false, deliveryFee: null,
+  deliveryFeeRecipient: "MERCHANT",
+  merchantOverrides: [], categoryOverrides: [],
+  updatedBy: new mongoose.Types.ObjectId(), ...extra,
+});
+const pickupBody = (product, extra = {}) => ({
+  ...checkoutBody(product), fulfillmentMethod: "PICKUP",
+  deliveryAddress: "", state: "", lga: "", expectedTotalAmount: product.price,
+  ...extra,
+});
+
+test("approved default is configurable 3%, inactive until explicit policy activation", () => {
+  assert.equal(policyService.absentPolicy().defaultRateBps, 300);
+  assert.equal(policyService.absentPolicy().enabled, false);
+  const policy = policyService.validatePolicy({
+    enabled: true, defaultRateBps: 300, merchantOverrides: [], categoryOverrides: [],
+    deliveryEnabled: false, deliveryFee: null,
+  });
+  assert.equal(policy.defaultRateBps, 300);
+  assert.throws(() => policyService.validatePolicy({ ...policy, defaultRateBps: null }), /explicit default/);
+  assert.throws(() => policyService.validatePolicy({ ...policy, defaultRateBps: 300.5 }), /basis points/);
+  assert.throws(() => policyService.validatePolicy({ ...policy, enabled: "true" }), /booleans/);
+  assert.throws(() => policyService.validatePolicy({ ...policy, deliveryEnabled: true }), /delivery fee/);
+  assert.throws(() => policyService.validatePolicy({
+    ...policy, deliveryEnabled: true, deliveryFee: 250,
+  }), /select merchant-managed/);
+});
+
+test("merchant overrides precede category overrides; commission uses integer kobo and excludes delivery", () => {
+  const merchant = new mongoose.Types.ObjectId();
+  const item = { product: new mongoose.Types.ObjectId(), merchant, category: "Books", lineTotal: 123.45 };
+  const policy = {
+    enabled: true, version: 7, defaultRateBps: 300,
+    merchantOverrides: [{ merchantId: merchant, rateBps: 400 }],
+    categoryOverrides: [{ category: "books", rateBps: 500 }],
+  };
+  assert.equal(policyService.commissionSnapshot(policy, [item]).amountKobo, 494);
+  assert.equal(policyService.commissionSnapshot({ ...policy, merchantOverrides: [] }, [item]).amountKobo, 617);
+  assert.equal(policyService.commissionSnapshot({ ...policy, merchantOverrides: [], categoryOverrides: [] }, [item]).amountKobo, 370);
+  assert.equal(policyService.commissionSnapshot({ ...policy, enabled: false }, [item]), null);
+  assert.throws(() => policyService.moneyKobo(1.001), /two decimal/);
+  assert.throws(() => policyService.moneyKobo(Infinity), /Invalid/);
+});
+
+test("pickup payment snapshots 3% without crediting seller and confirms collection exactly once", async () => {
+  await configurePolicy();
+  const { seller, product } = await createStoreWithProduct({ price: 1000 });
+  const buyer = await createUser({ walletBalance: 3000 });
+  const placed = await call(marketplace.createOrder, {
+    user: buyer, body: pickupBody(product), headers: { "idempotency-key": "pickup-commission" },
+  });
+  assert.equal(placed.status, 201);
+  const orderId = placed.body.order._id;
+  assert.equal(placed.body.order.commissionAmount, 30);
+  assert.equal(placed.body.order.merchantNetAmount, 970);
+  assert.equal(placed.body.order.totalAmount, 1000);
+  assert.equal((await User.findById(seller._id)).walletBalance, 0);
+  assert.equal(await Commission.countDocuments({ order: orderId, event: "RESERVED" }), 1);
+  assert.equal(await Notification.countDocuments({ userId: seller._id, type: "MARKETPLACE" }), 1);
+  for (const status of ["ACCEPTED", "PROCESSING", "READY"]) {
+    assert.equal((await call(marketplace.updateSellerOrderStatus, { user: seller, params: { orderId }, body: { status } })).status, 200);
+  }
+  assert.equal((await call(marketplace.updateSellerOrderStatus, { user: seller, params: { orderId }, body: { status: "SHIPPED" } })).status, 409);
+  // Changing future prices cannot reprice an already admitted order.
+  await Policy.updateOne({ _id: "marketplace" }, { $set: { defaultRateBps: 900, version: 2 } });
+  const results = await Promise.all([1, 2].map(() => call(marketplace.confirmOrderDelivery, {
+    user: buyer, params: { orderId },
+  })));
+  assert.deepEqual(results.map((r) => r.status), [200, 200]);
+  assert.equal((await User.findById(seller._id)).walletBalance, 970);
+  assert.equal(await Commission.countDocuments({ order: orderId, event: "EARNED" }), 1);
+  assert.equal(await LedgerEntry.countDocuments({ service: "MARKETPLACE_SETTLEMENT", user: seller._id }), 1);
+  assert.equal((await User.findById(buyer._id)).walletBalance, 2000);
+});
+
+test("delivery fee is server-controlled, commission-exempt and released to the explicitly configured merchant", async () => {
+  await configurePolicy({ deliveryEnabled: true, deliveryFee: 250 });
+  const { seller, product } = await createStoreWithProduct({ price: 1000 });
+  const buyer = await createUser({ walletBalance: 3000 });
+  const body = { ...checkoutBody(product), fulfillmentMethod: "DELIVERY", expectedTotalAmount: 1250, deliveryFee: 1, commissionAmount: 0 };
+  const result = await call(marketplace.createOrder, {
+    user: buyer, body, headers: { "idempotency-key": "delivery-commission" },
+  });
+  assert.equal(result.status, 201);
+  const order = result.body.order;
+  assert.equal(order.totalAmount, 1250);
+  assert.equal(order.deliveryFee, 250);
+  assert.equal(order.commissionAmount, 30);
+  assert.equal((await User.findById(buyer._id)).walletBalance, 1750);
+  for (const status of ["ACCEPTED", "PROCESSING", "READY", "SHIPPED"]) {
+    assert.equal((await call(marketplace.updateSellerOrderStatus, { user: seller, params: { orderId: order._id }, body: { status } })).status, 200);
+  }
+  const settled = await call(marketplace.confirmOrderDelivery, { user: buyer, params: { orderId: order._id } });
+  assert.equal(settled.status, 200);
+  assert.equal(settled.body.order.deliveryFundsStatus, "SETTLED");
+  assert.equal((await User.findById(seller._id)).walletBalance, 1220);
+  assert.equal(await LedgerEntry.countDocuments({ user: seller._id, service: "MARKETPLACE_DELIVERY_SETTLEMENT", amount: 250 }), 1);
+  const report = await call(marketplace.sellerReports, { user: seller });
+  assert.equal(report.body.summary.settledEarnings, 970);
+  assert.equal(report.body.summary.deliveryEarnings, 250);
+});
+
+test("stale checkout prices, unconfigured delivery and invalid selection never debit wallet", async () => {
+  await configurePolicy();
+  const { product } = await createStoreWithProduct({ price: 1000 });
+  const buyer = await createUser({ walletBalance: 3000 });
+  for (const [key, body, expected] of [
+    ["stale", pickupBody(product, { expectedTotalAmount: 1 }), 409],
+    ["no-total", pickupBody(product, { expectedTotalAmount: undefined }), 400],
+    ["disabled-delivery", { ...checkoutBody(product), fulfillmentMethod: "DELIVERY", expectedTotalAmount: 1000 }, 409],
+    ["bad-method", pickupBody(product, { fulfillmentMethod: "FREE" }), 400],
+  ]) {
+    const result = await call(marketplace.createOrder, { user: buyer, body, headers: { "idempotency-key": key } });
+    assert.equal(result.status, expected, key);
+  }
+  assert.equal((await User.findById(buyer._id)).walletBalance, 3000);
+  assert.equal(await OrderCount(), 0);
+  assert.equal((await MarketplaceProduct.findById(product._id)).stock, 4);
+});
+const OrderCount = () => MarketplaceOrder.countDocuments();
+
+test("seller rejection refunds original buyer and reverses reserved commission exactly once", async () => {
+  await configurePolicy({ deliveryEnabled: true, deliveryFee: 200 });
+  const { seller, product } = await createStoreWithProduct({ price: 1000 });
+  const buyer = await createUser({ walletBalance: 3000 });
+  const placed = await call(marketplace.createOrder, {
+    user: buyer, body: { ...checkoutBody(product), fulfillmentMethod: "DELIVERY", expectedTotalAmount: 1200 },
+    headers: { "idempotency-key": "rejection-refund" },
+  });
+  assert.equal(placed.status, 201);
+  const orderId = placed.body.order._id;
+  const stranger = await createUser();
+  assert.equal((await call(marketplace.rejectSellerOrder, {
+    user: stranger, params: { orderId }, body: { reason: "Not my order" },
+  })).status, 404);
+  const results = await Promise.all([1, 2].map(() => call(marketplace.rejectSellerOrder, {
+    user: seller, params: { orderId }, body: { reason: "Cannot fulfill this item" },
+  })));
+  assert.deepEqual(results.map((r) => r.status), [200, 200]);
+  assert.equal((await User.findById(buyer._id)).walletBalance, 3000);
+  assert.equal((await User.findById(seller._id)).walletBalance, 0);
+  assert.equal(await Commission.countDocuments({ order: orderId, event: "REVERSED" }), 1);
+  assert.equal(await LedgerEntry.countDocuments({ service: "MARKETPLACE_REFUND" }), 1);
+  assert.equal((await MarketplaceOrder.findById(orderId)).deliveryFundsStatus, "REFUNDED");
+  assert.equal((await MarketplaceProduct.findById(product._id)).stock, 4);
+  await assert.rejects(Commission.updateOne({ order: orderId }, { $set: { amountKobo: 0 } }), /append-only/);
+});
+
+test("only explicitly permitted Head Office can change policy; branch scope fails closed", async () => {
+  for (const role of ["CUSTOMER", "OPERATIONS_MANAGER", "HEAD_OFFICE"]) {
+    const response = {};
+    const req = { user: { _id: new mongoose.Types.ObjectId(), role },
+      staffAccess: { roleName: role, isHeadOffice: role === "HEAD_OFFICE", permissions: ["*"] },
+      staffRole: { permissions: role === "HEAD_OFFICE" ? ["*"] : ["marketplace.commissions.manage"] },
+      body: {}, query: {} };
+    await management.updateSettings(req, {
+      status(n) { response.status = n; return this; },
+      json(body) { response.body = body; return this; },
+    });
+    assert.equal(response.status, 403, role);
+  }
+  assert.throws(() => management.scope({ user: {}, staffAccess: {} }), /branch/);
+  assert.equal(management.canManagePolicy({
+    user: { role: "HEAD_OFFICE" },
+    staffAccess: { isHeadOffice: true, roleName: "HEAD_OFFICE" },
+    staffRole: { permissions: ["marketplace.commissions.manage"] },
+  }), true);
+});
+
+const headOfficeRequest = (user, extra = {}) => ({
+  user,
+  staffAccess: { isHeadOffice: true, roleName: "HEAD_OFFICE", scope: { type: "GLOBAL" } },
+  staffRole: { permissions: ["marketplace.commissions.manage"] },
+  ...extra,
+});
+
+test("policy updates require confirmation, optimistic version and immutable audit; cannot reprice old orders", async () => {
+  const admin = await createUser({ role: "HEAD_OFFICE" });
+  const body = {
+    ...policyService.absentPolicy(), enabled: true, expectedVersion: 0,
+    reason: "Approved Marketplace starting rate",
+    confirmation: "CONFIRM_MARKETPLACE_POLICY",
+  };
+  const updated = await call(management.updateSettings, headOfficeRequest(admin, { body }));
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.settings.defaultRateBps, 300);
+  assert.equal(updated.body.settings.version, 1);
+  const repeated = await call(management.updateSettings, headOfficeRequest(admin, { body }));
+  assert.equal(repeated.status, 409);
+  assert.equal(await Audit.countDocuments({ "metadata.module": "MARKETPLACE_POLICY" }), 1);
+  const withoutConfirmation = await call(management.updateSettings, headOfficeRequest(admin, {
+    body: { ...body, expectedVersion: 1, confirmation: "" },
+  }));
+  assert.equal(withoutConfirmation.status, 400);
+});
+
+test("aliased administrators cannot bypass exact Head Office commission authority", () => {
+  assert.equal(management.canManagePolicy({
+    user: { role: "SUPER_ADMIN" },
+    staffAccess: { isHeadOffice: true, roleName: "HEAD_OFFICE" },
+    staffRole: { permissions: ["marketplace.commissions.manage"] },
+  }), false);
+});
+
+test("legacy clients cannot silently be charged a newly configured delivery fee", async () => {
+  await configurePolicy({ deliveryEnabled: true, deliveryFee: 500 });
+  const { product } = await createStoreWithProduct({ price: 1000 });
+  const buyer = await createUser({ walletBalance: 3000 });
+  const refused = await call(marketplace.createOrder, {
+    user: buyer, body: checkoutBody(product), headers: { "idempotency-key": "old-client-new-fee" },
+  });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.code, "MARKETPLACE_CHECKOUT_UPDATE_REQUIRED");
+  assert.equal((await User.findById(buyer._id)).walletBalance, 3000);
+  assert.equal(await MarketplaceOrder.countDocuments(), 0);
+});
+
+test("date-only report end dates include the complete final UTC day", () => {
+  const { period } = require("../services/marketplaceReporting.service");
+  assert.equal(period({ from: "2026-11-01", to: "2026-11-28" }).createdAt.$lte.toISOString(), "2026-11-28T23:59:59.999Z");
+});
+
+test("commission events reject document deletion and query mutation", async () => {
+  const entry = await Commission.create({
+    _id: `${new mongoose.Types.ObjectId()}:RESERVED`,
+    order: new mongoose.Types.ObjectId(), merchant: new mongoose.Types.ObjectId(),
+    event: "RESERVED", amountKobo: 3000, policyVersion: 1, reference: "IMMUTABLE-LOCAL-TEST",
+  });
+  await assert.rejects(entry.deleteOne(), /append-only/);
+  await assert.rejects(Commission.updateOne({ _id: entry._id }, { $set: { amountKobo: 1 } }), /append-only/);
+  entry.amountKobo = 1;
+  await assert.rejects(entry.save(), /immutable/);
+  assert.equal((await Commission.findById(entry._id)).amountKobo, 3000);
+});
+
+test("paid delivery without an explicitly selected recipient cannot debit the buyer", async () => {
+  await configurePolicy({ deliveryEnabled: true, deliveryFee: 250, deliveryFeeRecipient: null });
+  const { product } = await createStoreWithProduct({ price: 1000 });
+  const buyer = await createUser({ walletBalance: 3000 });
+  const result = await call(marketplace.createOrder, {
+    user: buyer,
+    body: { ...checkoutBody(product), fulfillmentMethod: "DELIVERY", expectedTotalAmount: 1250 },
+    headers: { "idempotency-key": "no-delivery-recipient" },
+  });
+  assert.equal(result.status, 409);
+  assert.equal(result.body.code, "MARKETPLACE_DELIVERY_ALLOCATION_REQUIRED");
+  assert.equal((await User.findById(buyer._id)).walletBalance, 3000);
+  assert.equal(await MarketplaceOrder.countDocuments(), 0);
+});
+
+test("new merchant registrations require review; scoped moderation cannot change other branches", async () => {
+  assert.equal(MarketplaceMerchant.hydrate({ _id: new mongoose.Types.ObjectId() }).status, "ACTIVE");
+  const owner = await createUser();
+  const registered = await call(marketplace.registerMerchant, {
+    user: owner, body: { storeName: "New store", status: "ACTIVE", verified: true },
+  });
+  assert.equal(registered.status, 200);
+  assert.equal(registered.body.merchant.status, "PENDING");
+  assert.equal(registered.body.merchant.verified, false);
+  const otherBranch = new mongoose.Types.ObjectId();
+  const forbidden = await call(management.merchantStatus, {
+    user: { _id: new mongoose.Types.ObjectId(), role: "BRANCH_MANAGER", branchId: otherBranch },
+    staffAccess: { roleName: "BRANCH_MANAGER" },
+    params: { id: registered.body.merchant._id },
+    body: { status: "ACTIVE", expectedStatus: "PENDING", reason: "Branch approval attempt" },
+  });
+  assert.equal(forbidden.status, 409);
+  const admin = await createUser();
+  const approved = await call(management.merchantStatus, headOfficeRequest(admin, {
+    params: { id: registered.body.merchant._id },
+    body: { status: "ACTIVE", expectedStatus: "PENDING", reason: "Store eligibility reviewed" },
+  }));
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.merchant.status, "ACTIVE");
+  assert.equal(await Audit.countDocuments({ "metadata.module": "MARKETPLACE_MERCHANT" }), 1);
+});
+
+test("public shops hide private contacts and suspended merchants", async () => {
+  const { seller } = await createStoreWithProduct();
+  const shops = await call(marketplace.listShops, { query: {} });
+  assert.equal(shops.status, 200);
+  assert.equal(shops.body.shops.length, 1);
+  const shop = shops.body.shops[0];
+  assert.equal(shop.email, undefined);
+  assert.equal(shop.phone, undefined);
+  assert.equal(shop.user, undefined);
+  await MarketplaceMerchant.updateOne({ user: seller._id }, { $set: { status: "SUSPENDED" } });
+  assert.equal((await call(marketplace.getShop, { params: { id: shop._id } })).status, 404);
+});
+
+test("concurrent keyed checkout reserves stock, debit, commission and merchant notification once", async () => {
+  await configurePolicy();
+  const { product, seller } = await createStoreWithProduct({ price: 1000, stock: 4 });
+  const buyer = await createUser({ walletBalance: 3000 });
+  const results = await Promise.all([1, 2].map(() => call(marketplace.createOrder, {
+    user: buyer, body: pickupBody(product), headers: { "idempotency-key": "concurrent-commission-order" },
+  })));
+  assert.ok(results.every((result) => [200, 201].includes(result.status)));
+  assert.equal(await MarketplaceOrder.countDocuments(), 1);
+  assert.equal(await Commission.countDocuments({ event: "RESERVED" }), 1);
+  assert.equal(await Notification.countDocuments({ userId: seller._id }), 1);
+  assert.equal((await User.findById(buyer._id)).walletBalance, 2000);
+  assert.equal((await MarketplaceProduct.findById(product._id)).stock, 3);
+});
+
+test("missing verified payment evidence blocks refund without credit or commission reversal", async () => {
+  await configurePolicy();
+  const { product } = await createStoreWithProduct({ price: 1000 });
+  const buyer = await createUser({ walletBalance: 3000 });
+  const placed = await call(marketplace.createOrder, {
+    user: buyer, body: pickupBody(product), headers: { "idempotency-key": "payment-evidence-check" },
+  });
+  await Transaction.updateOne({ _id: placed.body.order.transaction }, { $set: { status: "PENDING" } });
+  const refused = await call(marketplace.cancelMyOrder, { user: buyer, params: { orderId: placed.body.order._id } });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.code, "MARKETPLACE_PAYMENT_EVIDENCE_REQUIRED");
+  assert.equal((await User.findById(buyer._id)).walletBalance, 2000);
+  assert.equal(await Commission.countDocuments({ event: "REVERSED" }), 0);
+});
+
+test("merchant reporting and admin analytics distinguish held and earned funds and reject financial status overrides", async () => {
+  await configurePolicy();
+  const { product, seller } = await createStoreWithProduct({ price: 1000 });
+  const buyer = await createUser({ walletBalance: 3000 });
+  const placed = await call(marketplace.createOrder, {
+    user: buyer, body: pickupBody(product), headers: { "idempotency-key": "reporting-commission" },
+  });
+  const report = await call(marketplace.sellerReports, { user: seller, query: {} });
+  assert.equal(report.status, 200);
+  assert.equal(report.body.summary.totalSales, 1000);
+  assert.equal(report.body.summary.commissionAmount, 30);
+  assert.equal(report.body.summary.heldEarnings, 970);
+  assert.equal(report.body.summary.settledEarnings, 0);
+  const admin = await createUser();
+  const merchant = await MarketplaceMerchant.findOne({ user: seller._id });
+  const details = await call(management.merchant, headOfficeRequest(admin, { params: { id: merchant._id } }));
+  assert.equal(details.status, 200);
+  assert.equal(details.body.summary.totalOrders, 1);
+  assert.equal(details.body.wallet.balance, 0);
+  const analytics = await call(management.analytics, headOfficeRequest(admin, { query: {} }));
+  assert.equal(analytics.status, 200);
+  assert.equal(analytics.body.analytics.commissionAmount, 0);
+  assert.equal(analytics.body.analytics.bestMerchants[0].storeName, merchant.storeName);
+  for (const status of ["PAID", "DELIVERED", "REFUNDED", "CANCELLED"]) {
+    const result = await call(management.orderStatus, headOfficeRequest(admin, {
+      params: { id: placed.body.order._id }, body: { expectedStatus: "PAID", status, reason: "Attempt unsupported financial override" },
+    }));
+    assert.equal(result.status, 409);
+  }
+  assert.equal((await User.findById(buyer._id)).walletBalance, 2000);
 });
 
 test("seller product creation requires a real product image", async () => {

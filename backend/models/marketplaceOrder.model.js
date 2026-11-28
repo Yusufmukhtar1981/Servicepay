@@ -19,6 +19,7 @@ const marketplaceOrderItemSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    category: { type: String, trim: true, default: '' },
 
     imageUrl: {
       type: String,
@@ -100,9 +101,26 @@ const marketplaceOrderSchema = new mongoose.Schema(
 
     deliveryAddress: {
       type: String,
-      required: true,
+      required() { return this.fulfillmentMethod !== 'PICKUP'; },
       trim: true,
     },
+    // Absent on legacy orders: no migration or historical repricing.
+    fulfillmentMethod: { type: String, enum: ['PICKUP', 'DELIVERY'] },
+    deliveryFundsStatus: { type: String, enum: ['HELD', 'SETTLED', 'REFUNDED'] },
+    deliveryFeeRecipient: { type: mongoose.Schema.Types.ObjectId, ref: 'User', immutable: true },
+    deliverySettlementLedgerEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'LedgerEntry' },
+    commissionSnapshot: {
+      type: new mongoose.Schema({
+        policyVersion: { type: Number, required: true },
+        amountKobo: { type: Number, required: true, min: 0 },
+        merchantNetKobo: { type: Number, required: true, min: 0 },
+        lines: { type: [mongoose.Schema.Types.Mixed], required: true },
+      }, { _id: false }),
+      default: undefined,
+      immutable: true,
+    },
+    commissionAmount: { type: Number, min: 0 },
+    merchantNetAmount: { type: Number, min: 0 },
 
     state: {
       type: String,

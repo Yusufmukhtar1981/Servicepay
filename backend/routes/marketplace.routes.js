@@ -82,6 +82,23 @@ router.get(
   '/',
   marketplaceController.listProducts
 );
+router.get('/checkout-options', protect, async (req, res) => {
+  try {
+    const policy = await require('../services/marketplacePolicy.service').readPolicy();
+    return res.json({ success: true, options: {
+      pickupEnabled: true,
+      deliveryEnabled: policy.deliveryEnabled &&
+        (policy.deliveryFee === 0 || policy.deliveryFeeRecipient === 'MERCHANT'),
+      deliveryFee: policy.deliveryFee,
+      commissionEnabled: policy.enabled,
+    } });
+  } catch (_) {
+    return res.status(503).json({ success: false, message: 'Marketplace checkout options are temporarily unavailable.' });
+  }
+});
+router.get('/shops', marketplaceController.listShops);
+router.get('/shops/:id', marketplaceController.getShop);
+router.get('/seller/reports', protect, marketplaceController.sellerReports);
 
 router.get(
   '/my-products',
@@ -170,6 +187,7 @@ router.patch(
   protect,
   marketplaceController.updateSellerOrderStatus
 );
+router.post('/seller/orders/:orderId/reject', protect, marketplaceController.rejectSellerOrder);
 
 
 module.exports = router;
