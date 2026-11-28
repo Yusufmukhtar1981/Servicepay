@@ -98,6 +98,16 @@ void main() {
       expect((lighter + .05) / (darker + .05), greaterThanOrEqualTo(4.5));
     }
     expect(find.text('UNREAD'), findsOneWidget);
+    final count = tester.widget<Text>(find.text('1 unread updates'));
+    final countContrast = (count.style!.color!.computeLuminance() + .05) /
+        (ServicePayColors.canvas.computeLuminance() + .05);
+    expect(countContrast, greaterThanOrEqualTo(4.5));
+    final badge = tester.widget<Text>(find.text('NEW'));
+    final badgeCard = tester.widget<Card>(
+        find.ancestor(of: find.text('NEW'), matching: find.byType(Card)).first);
+    final badgeContrast = (badgeCard.color!.computeLuminance() + .05) /
+        (badge.style!.color!.computeLuminance() + .05);
+    expect(badgeContrast, greaterThanOrEqualTo(4.5));
     expect(tester.takeException(), isNull);
   });
 

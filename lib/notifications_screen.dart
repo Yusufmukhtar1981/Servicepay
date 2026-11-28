@@ -452,7 +452,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
           Text(
               _unread == 0 ? 'You’re all caught up' : '$_unread unread updates',
               style: const TextStyle(
-                  fontSize: 14, color: _green, fontWeight: FontWeight.w700)),
+                  fontSize: 14, color: _ink, fontWeight: FontWeight.w700)),
           const SizedBox(height: 14),
           TextField(
             controller: _search,
@@ -609,7 +609,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                             style: TextStyle(
                                 fontSize: 12,
                                 letterSpacing: 1.2,
-                                color: _green,
+                                color: _cardInk,
                                 fontWeight: FontWeight.w700))
                       ],
                     ])),
