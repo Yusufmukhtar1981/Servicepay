@@ -3,6 +3,23 @@ const mongoose = require("mongoose");
 
 const User = require("../models/user.model");
 const Transaction = require("../models/transaction.model");
+const { postCredit } = require("../services/ledger.service");
+
+const ownedFunding = (record, userId) => record &&
+  String(record.customerId) === String(userId) &&
+  record.serviceType === "WALLET_FUNDING" && record.provider === "PAYSTACK" &&
+  record.status === "SUCCESSFUL" && record.refunded !== true && !record.refundedAt;
+
+const existingFundingResponse = async (res, record, userId) => {
+  if (!ownedFunding(record, userId)) {
+    return res.status(409).json({ success: false,
+      message: "This funding reference requires reconciliation. Do not submit another payment." });
+  }
+  const user = await User.findById(userId).select("walletBalance");
+  return res.status(200).json({ success: true, alreadyProcessed: true,
+    message: "This wallet funding payment has already been processed.",
+    walletBalance: user?.walletBalance || 0, amount: record.amount, reference: record.reference });
+};
 
 const PAYSTACK_BASE_URL = "https://api.paystack.co";
 
@@ -206,25 +223,10 @@ exports.verifyPayment = async (req, res) => {
     const previouslyProcessed =
       await Transaction.findOne({
         reference,
-        serviceType: "WALLET_FUNDING",
-        status: "SUCCESSFUL",
       });
 
     if (previouslyProcessed) {
-      const existingUser = await User.findById(
-        userId
-      ).select("walletBalance");
-
-      return res.status(200).json({
-        success: true,
-        alreadyProcessed: true,
-        message:
-          "This wallet funding payment has already been processed.",
-        walletBalance:
-          existingUser?.walletBalance || 0,
-        amount: previouslyProcessed.amount,
-        reference,
-      });
+      return existingFundingResponse(res, previouslyProcessed, userId);
     }
 
     const secretKey = getSecretKey();
@@ -249,6 +251,11 @@ exports.verifyPayment = async (req, res) => {
         message:
           "Paystack did not return payment information.",
       });
+    }
+
+    if (payment.reference !== reference) {
+      return res.status(409).json({ success: false,
+        message: "The verified payment reference does not match the requested payment." });
     }
 
     if (payment.status !== "success") {
@@ -330,7 +337,6 @@ exports.verifyPayment = async (req, res) => {
       const duplicateTransaction =
         await Transaction.findOne({
           reference,
-          serviceType: "WALLET_FUNDING",
         }).session(session);
 
       if (duplicateTransaction) {
@@ -368,7 +374,7 @@ exports.verifyPayment = async (req, res) => {
         );
       }
 
-      await Transaction.create(
+      const [fundingTransaction] = await Transaction.create(
         [
           {
             reference,
@@ -401,6 +407,24 @@ exports.verifyPayment = async (req, res) => {
           session,
         }
       );
+      const ledgerResult = await postCredit({
+        userId,
+        amount: amountPaid,
+        openingBalance: updatedUser.walletBalance - amountPaid,
+        closingBalance: updatedUser.walletBalance,
+        service: "WALLET_FUNDING",
+        reference,
+        idempotencyKey: `paystack:funding:${reference}`,
+        transactionId: fundingTransaction._id,
+        narration: "Verified Paystack wallet funding",
+        metadata: { walletType: "MAIN", provider: "PAYSTACK" },
+        session,
+      });
+      if (ledgerResult.duplicate) {
+        const conflict = new Error("FUNDING_LEDGER_CONFLICT");
+        conflict.code = "FUNDING_LEDGER_CONFLICT";
+        throw conflict;
+      }
     });
 
     return res.status(200).json({
@@ -418,38 +442,23 @@ exports.verifyPayment = async (req, res) => {
     if (
       error.code ===
         "PAYMENT_ALREADY_PROCESSED" ||
-      error.code === 11000
+      error.code === 11000 ||
+      error.code === "FUNDING_LEDGER_CONFLICT"
     ) {
       const userId = getUserId(req);
-
-      const user = await User.findById(
-        userId
-      ).select("walletBalance");
-
-      return res.status(200).json({
-        success: true,
-        alreadyProcessed: true,
-        message:
-          "This wallet funding payment has already been processed.",
-        walletBalance:
-          user?.walletBalance || 0,
-      });
+      const recorded = await Transaction.findOne({ reference: String(
+        req.body?.reference || req.query?.reference || "").trim() });
+      return existingFundingResponse(res, recorded, userId);
     }
 
-    console.error(
-      "Paystack verification error:",
-      error.response?.data ||
-        error.message
-    );
+    console.error(JSON.stringify({ event: "paystack.verification.failed",
+      category: error.response ? "PROVIDER_REQUEST_FAILED" : "VERIFICATION_FAILED" }));
 
     return res
-      .status(error.response?.status || 500)
+      .status(error.response ? 502 : 500)
       .json({
         success: false,
-        message:
-          error.response?.data?.message ||
-          error.message ||
-          "Unable to verify the payment.",
+        message: "Unable to verify the payment. Keep the reference and retry verification, not payment.",
       });
   } finally {
     if (session) {
