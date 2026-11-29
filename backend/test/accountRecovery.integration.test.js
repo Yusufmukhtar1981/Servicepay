@@ -23,14 +23,14 @@ const Rate = require("../models/privacyRequestRateLimit.model");
 const { protect } = require("../middleware/auth.middleware");
 const { adminRouter, customerRouter } = require("../routes/accountRecovery.routes");
 const { normalizeStaffPermission } = require("../config/permissionRegistry");
-const { validateStrongPassword } = require("../utils/passwordPolicy");
+const { validateStrongPassword, validateCustomerPassword } = require("../utils/passwordPolicy");
 const authSource = require("node:fs").readFileSync(require("node:path").join(__dirname, "../controllers/auth.controller.js"), "utf8");
 const resetStart = authSource.indexOf("exports.resetPassword = ") + "exports.resetPassword = ".length;
 const resetEnd = authSource.indexOf("\n};", resetStart) + 2;
 // Evaluate the actual existing reset handler with only its dependencies; avoid
 // loading unrelated integrations into this isolated authentication test.
-const legacyReset = new Function("User", "crypto", "bcrypt", "validateStrongPassword", "generateToken",
-  `return (${authSource.slice(resetStart, resetEnd)});`)(User, crypto, bcrypt, validateStrongPassword, () => "disposable-access-token");
+const legacyReset = new Function("User", "crypto", "bcrypt", "validateStrongPassword", "validateCustomerPassword", "generateToken",
+  `return (${authSource.slice(resetStart, resetEnd)});`)(User, crypto, bcrypt, validateStrongPassword, validateCustomerPassword, () => "disposable-access-token");
 async function legacyResetRequest(payload) {
   const response = { statusCode: 200, status(code) { this.statusCode = code; return this; },
     json(body) { this.body = body; return this; } };
@@ -63,6 +63,7 @@ const verify = async (challenge, otp = otpFrom()) => S.verify(customer._id, acto
   { challengeId: challenge.challengeId, otp, currentPassword: adminPassword });
 const linkToken = () => messages.find(x => x.subject.includes("Complete your")).text.match(/#token=([a-f0-9]{64})/)[1];
 const authorize = async action => { const challenge = await begin(action); await verify(challenge); return linkToken(); };
+
 before(async () => {
   // Never use ambient Atlas/Render connection strings or real notifications.
   process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex");

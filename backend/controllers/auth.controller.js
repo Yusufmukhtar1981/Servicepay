@@ -203,7 +203,7 @@ cloudinary.config({
 const emailService = require("../services/email.service");
 const { requestPhoneActivation, verifyPhoneActivation } = require("../services/businessPartnerActivation.service");
 
-const { validateStrongPassword, validateTransactionPin } = require('../utils/passwordPolicy');
+const { validateStrongPassword, validateCustomerPasscode, validateCustomerPassword, validateTransactionPin } = require('../utils/passwordPolicy');
 const {
   REFERRAL_REWARD_POLICY,
   getReferralProgress,
@@ -691,14 +691,32 @@ exports.registerUser = async (
   // Applied only when creating a NEW account.
   // Existing customers are unaffected.
   {
-    const passwordCheck = validateStrongPassword(req.body.password);
+    const passcodeRegistration = req.body.registrationMode === "PASSCODE_V1" ||
+      Object.prototype.hasOwnProperty.call(req.body, "confirmPassword") ||
+      validateCustomerPasscode(req.body.password).valid;
+    const passwordCheck = passcodeRegistration
+      ? validateCustomerPasscode(req.body.password)
+      : validateStrongPassword(req.body.password);
 
     if (!passwordCheck.valid) {
       return res.status(400).json({
         success: false,
         message: passwordCheck.message,
-        code: 'WEAK_PASSWORD',
+        code: passcodeRegistration ? 'INVALID_PASSCODE' : 'WEAK_PASSWORD',
       });
+    }
+
+    if (passcodeRegistration) {
+      if (req.body.confirmPassword !== req.body.password) {
+        return res.status(400).json({ success: false, code: "PASSCODE_MISMATCH",
+          message: "Passcodes do not match." });
+      }
+      if (["fullName", "phone", "email", "state", "lga"].some(
+        key => typeof req.body[key] !== "string" || !req.body[key].trim()
+      )) {
+        return res.status(400).json({ success: false, code: "REGISTRATION_DETAILS_REQUIRED",
+          message: "Full name, phone number, email, state and LGA are required." });
+      }
     }
 
     const registrationPin = req.body.transactionPin ||
@@ -849,7 +867,7 @@ exports.registerUser = async (
     // ========================================================
 
   // ============================================================
-  // A valid NIN or BVN is required, but remains unverified at onboarding.
+  // NIN/BVN is optional at onboarding and remains unverified if supplied.
   // Persist masked metadata only, never raw identity numbers or fabricated
   // verification results. External verification remains a separate workflow.
   // ============================================================
@@ -1648,7 +1666,8 @@ exports.changePassword = async (
       });
     }
 
-    const passwordCheck = validateStrongPassword(newPassword);
+    const passwordCheck = (req.user?.role === "CUSTOMER"
+      ? validateCustomerPassword : validateStrongPassword)(newPassword);
     if (!passwordCheck.valid) {
       return res.status(400).json({
         success: false,
@@ -2085,7 +2104,9 @@ exports.resetPassword = async (req, res) => {
       });
     }
 
-    const passwordCheck = validateStrongPassword(newPassword);
+    // Determine the account role before accepting a customer-only passcode.
+    // The token lookup below remains the authority for reset and expiry.
+    const passwordCheck = validateCustomerPassword(newPassword);
     if (!passwordCheck.valid) {
       return res.status(400).json({
         success: false,
@@ -2123,6 +2144,11 @@ exports.resetPassword = async (req, res) => {
         message:
           "This password reset link is invalid or has expired.",
       });
+    }
+
+    if (user.role !== "CUSTOMER" && !validateStrongPassword(newPassword).valid) {
+      return res.status(400).json({ success: false, code: "WEAK_PASSWORD",
+        message: validateStrongPassword(newPassword).message });
     }
 
     const savedPassword =

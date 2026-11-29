@@ -39,6 +39,18 @@ const validateStrongPassword = (password) => {
   return { valid: true };
 };
 
+const validateCustomerPasscode = (value) =>
+  typeof value === "string" && /^[0-9]{6}$/.test(value)
+    ? { valid: true }
+    : { valid: false, message: "Enter exactly 6 digits (0–9) for your account passcode." };
+
+// Existing installed clients and existing customer passwords remain supported.
+// This must not replace the strong-password policy for staff accounts.
+const validateCustomerPassword = (value) =>
+  validateCustomerPasscode(value).valid
+    ? { valid: true }
+    : validateStrongPassword(value);
+
 const validateTransactionPin = (pin) => {
   const value = String(pin || '').trim();
 
@@ -74,5 +86,7 @@ const validateTransactionPin = (pin) => {
 
 module.exports = {
   validateStrongPassword,
+  validateCustomerPasscode,
+  validateCustomerPassword,
   validateTransactionPin,
 };

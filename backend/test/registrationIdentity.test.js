@@ -20,8 +20,12 @@ test("BVN registration never mislabels BVN as NIN or returns raw identity", () =
   assert(!Object.keys(metadata).some(key => key.startsWith("nin")));
 });
 
+test("registration without identity leaves KYC absent and unverified", () => {
+  assert.deepEqual(registrationIdentity({}), {});
+});
+
 test("invalid, mixed or mismatched identities fail without including their values", () => {
-  for (const body of [{}, { nin: "123" }, { nin: "1234567890A" },
+  for (const body of [{ nin: "123" }, { nin: "1234567890A" },
     { nin: "12345678901", bvn: "12345678901" },
     { identityType: "NIN", bvn: "12345678901" },
     { identityType: "BVN", nin: "12345678901" },

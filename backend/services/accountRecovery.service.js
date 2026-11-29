@@ -7,7 +7,7 @@ const Audit = require("../models/adminAuditLog.model");
 const LoginEvent = require("../models/loginSecurityEvent.model");
 const { sendEmail } = require("./email.service");
 const { createInAppNotification } = require("./inAppNotification.service");
-const { validateStrongPassword } = require("../utils/passwordPolicy");
+const { validateCustomerPassword } = require("../utils/passwordPolicy");
 const R = require("./accountRecovery.rules");
 const RecoverySms = require("./accountRecoverySms.service");
 
@@ -317,7 +317,7 @@ async function complete(body) {
   if (action === "PASSWORD_RESET") {
     if (typeof body.newPassword !== "string" || body.newPassword.length > 200 ||
         body.newPassword !== body.confirmPassword) throw R.fail("Enter matching password and confirmation.");
-    const validation = validateStrongPassword(body.newPassword);
+    const validation = validateCustomerPassword(body.newPassword);
     if (!validation.valid) throw R.fail(validation.message);
   } else if (typeof body.newPin !== "string" || !/^\d{4}$/.test(body.newPin) ||
              body.newPin !== body.confirmPin) {

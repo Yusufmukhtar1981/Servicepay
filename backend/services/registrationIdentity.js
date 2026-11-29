@@ -5,6 +5,9 @@
 function registrationIdentity(body) {
   const nin = String(body.nin || body.ninNumber || body.nin_number || "").trim();
   const bvn = String(body.bvn || "").trim();
+  // Identity verification is a separate, optional journey. Do not manufacture
+  // pending/verified metadata or erase stored KYC when no identity is supplied.
+  if (!nin && !bvn && !body.identityType) return {};
   const type = String(body.identityType || (bvn ? "BVN" : "NIN")).toUpperCase();
   const number = type === "BVN" ? bvn : nin;
   if (!["NIN", "BVN"].includes(type) || (nin && bvn) ||
