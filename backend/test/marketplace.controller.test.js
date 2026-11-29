@@ -610,9 +610,11 @@ test("Marketplace product upload returns a verified secure image URL", async () 
   const originalCloudName = process.env.CLOUDINARY_CLOUD_NAME;
   const originalApiKey = process.env.CLOUDINARY_API_KEY;
   const originalApiSecret = process.env.CLOUDINARY_API_SECRET;
+  const originalJwtSecret = process.env.JWT_SECRET;
   process.env.CLOUDINARY_CLOUD_NAME = "marketplace-test";
   process.env.CLOUDINARY_API_KEY = "marketplace-test-key";
   process.env.CLOUDINARY_API_SECRET = "marketplace-test-secret";
+  process.env.JWT_SECRET = "marketplace-isolated-image-confirmation-test-key";
   cloudinary.uploader.upload_stream = (_options, callback) => {
     const stream = new Writable({
       write(_chunk, _encoding, done) {
@@ -621,8 +623,9 @@ test("Marketplace product upload returns a verified secure image URL", async () 
     });
     queueMicrotask(() =>
       callback(null, {
-        secure_url: "https://res.cloudinary.example/servicepay/product.webp",
-        public_id: "servicepay/marketplace/products/test/product",
+        secure_url: `https://res.cloudinary.com/marketplace-test/image/upload/v1/servicepay/marketplace/products/${seller._id}/product.png`,
+        public_id: `servicepay/marketplace/products/${seller._id}/product`,
+        width: 1, height: 1, bytes: 68, format: "png", resource_type: "image", type: "upload",
       })
     );
     return stream;
@@ -632,18 +635,19 @@ test("Marketplace product upload returns a verified secure image URL", async () 
     const result = await call(marketplace.uploadProductImage, {
       user: seller,
       file: {
-        mimetype: "image/webp",
-        buffer: Buffer.from([
-          0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45,
-          0x42, 0x50,
-        ]),
+        mimetype: "image/png",
+        buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=", "base64"),
       },
     });
 
     assert.equal(result.status, 201);
     assert.equal(result.body.success, true);
     assert.match(result.body.imageUrl, /^https:/);
+    assert.equal(result.body.width, 1);
+    assert.ok(result.body.uploadToken);
   } finally {
+    if (originalJwtSecret === undefined) delete process.env.JWT_SECRET;
+    else process.env.JWT_SECRET = originalJwtSecret;
     cloudinary.uploader.upload_stream = originalUploadStream;
     if (originalCloudName === undefined) {
       delete process.env.CLOUDINARY_CLOUD_NAME;

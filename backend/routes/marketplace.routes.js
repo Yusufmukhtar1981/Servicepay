@@ -124,6 +124,8 @@ router.post(
   handleMarketplaceImageUpload,
   marketplaceController.uploadProductImage
 );
+router.patch('/products/:productId', protect, marketplaceController.updateProduct);
+router.delete('/products/:productId', protect, marketplaceController.deactivateProduct);
 
 
 
@@ -188,6 +190,9 @@ router.patch(
   marketplaceController.updateSellerOrderStatus
 );
 router.post('/seller/orders/:orderId/reject', protect, marketplaceController.rejectSellerOrder);
+// Keep dynamic detail routes after named endpoints so they cannot shadow
+// seller, shop, checkout or account routes.
+router.get(['/products/:productId', '/:productId'], marketplaceController.getProduct);
 
 
 module.exports = router;

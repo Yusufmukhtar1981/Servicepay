@@ -113,7 +113,8 @@ test("marketplace lists are permission-bound, paginated and financial-write free
 });
 test("existing product moderation captures reasons, detects stale state and preserves price", async () => {
   const request = { params: { id: String(product._id) }, staffAccess: access(["marketplace.moderate"]),
-    body: { status: "REJECTED", expectedStatus: "PENDING", reason: "Product violates marketplace policy" } };
+    body: { status: "REJECTED", expectedStatus: "PENDING", expectedRevision: 0,
+      reason: "Product violates marketplace policy" } };
   assert.equal((await invoke(moderation.updateMarketplaceProductStatus, { ...request, body: { status: "REJECTED" } })).status, 400);
   assert.equal((await invoke(moderation.updateMarketplaceProductStatus, request)).status, 200);
   assert.equal((await Product.findById(product._id)).price, 100);

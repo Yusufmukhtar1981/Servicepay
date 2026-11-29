@@ -20,7 +20,12 @@ const {
   getMarketplaceImageMimeType,
   hasSupportedMarketplaceImageSignature,
   uploadMarketplaceProductImage,
+  isSafeImageUrl,
+  confirmedImage,
+  imageReceipt,
+  resolveProductImages,
 } = require("../services/marketplaceImage.service");
+const productReview = require("../services/marketplaceProductReview.service");
 
 const PRODUCT_STATUSES = new Set([
   "PENDING",
@@ -70,15 +75,6 @@ const getIdempotencyKey = (req) =>
       req.body?.idempotencyKey,
     160
   );
-
-const isSafeImageUrl = (value) => {
-  try {
-    const url = new URL(String(value || "").trim());
-    return url.protocol === "https:";
-  } catch (_) {
-    return false;
-  }
-};
 
 const normalizeImageUrls = (body = {}) => {
   const candidates = [
@@ -229,22 +225,8 @@ const restoreOrderStock = async (order, session) => {
   }
 };
 
-const serializeProduct = (product) => {
-  const value = product?.toObject
-    ? product.toObject()
-    : product;
-  const images = Array.isArray(value?.imageUrls)
-    ? value.imageUrls.filter(Boolean)
-    : [];
-  const imageUrl = value?.imageUrl || images[0] || "";
-
-  return {
-    ...value,
-    imageUrl,
-    imageUrls: images.length ? images : imageUrl ? [imageUrl] : [],
-    inStock: Number(value?.stock || 0) > 0,
-  };
-};
+const serializeProduct = (product, includeReview = false) =>
+  productReview.serializeProduct(product, { includeReview: includeReview === true });
 
 exports.listProducts = async (req, res) => {
   try {
@@ -397,6 +379,7 @@ const getProductPayload = (body, { requireImage = false } = {}) => {
 
 exports.createProduct = async (req, res) => {
   try {
+    productReview.assertMerchantFields(req.body || {});
     const userId = getUserId(req);
 
     if (!userId) {
@@ -426,9 +409,11 @@ exports.createProduct = async (req, res) => {
         message: error,
       });
     }
+    const images = await resolveProductImages({ body: req.body, userId });
 
     const product = await MarketplaceProduct.create({
       ...payload,
+      ...images,
       merchant: userId,
       branchId: merchant.branchId || req.user?.branchId || null,
       merchantName:
@@ -441,9 +426,10 @@ exports.createProduct = async (req, res) => {
     return res.status(201).json({
       success: true,
       message: "Product submitted for Marketplace approval.",
-      product: serializeProduct(product),
+      product: serializeProduct(product, true),
     });
   } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
     console.error("MARKETPLACE_CREATE_ERROR", error);
     return res.status(500).json({
       success: false,
@@ -472,7 +458,7 @@ exports.myProducts = async (req, res) => {
     return res.json({
       success: true,
       count: products.length,
-      products: products.map(serializeProduct),
+      products: products.map((product) => serializeProduct(product, true)),
     });
   } catch (error) {
     console.error("MARKETPLACE_MY_PRODUCTS_ERROR", error);
@@ -485,6 +471,7 @@ exports.myProducts = async (req, res) => {
 
 exports.updateProduct = async (req, res) => {
   try {
+    productReview.assertMerchantFields(req.body || {});
     const userId = getUserId(req);
     const productId = String(req.params.productId || "").trim();
 
@@ -548,15 +535,29 @@ exports.updateProduct = async (req, res) => {
       });
     }
 
-    Object.assign(product, payload);
-    await product.save();
+    const revision = productReview.requireRevision(req.body.expectedRevision);
+    if (revision !== (product.reviewRevision || 0))
+      throw Object.assign(new Error("Product content changed. Refresh before resubmitting."), { statusCode: 409 });
+    const images = await resolveProductImages({ body: req.body, existing: product, userId });
+    Object.assign(payload, images);
+    const resubmitting = productReview.contentChanged(product.toObject(), payload) || req.body.resubmit === true;
+    const filter = { _id: productId, merchant: userId, status: product.status, ...productReview.revisionFilter(revision) };
+    // Never write a stale stock snapshot over a concurrent checkout reservation.
+    if (!Object.hasOwn(req.body, "stock") || payload.stock === product.stock) delete payload.stock;
+    else filter.stock = product.stock;
+    const updated = await MarketplaceProduct.findOneAndUpdate(filter, {
+      $set: { ...payload, ...(resubmitting && product.status !== "SUSPENDED" ? { status: "PENDING" } : {}) },
+      $inc: { __v: 1, ...(resubmitting ? { reviewRevision: 1 } : {}) },
+    }, { new: true, runValidators: true });
+    if (!updated) throw Object.assign(new Error("Product changed. Refresh before resubmitting."), { statusCode: 409 });
 
     return res.json({
       success: true,
-      message: "Marketplace product updated successfully.",
-      product: serializeProduct(product),
+      message: resubmitting ? "Product changes submitted for review." : "Marketplace product updated successfully.",
+      product: serializeProduct(updated, true),
     });
   } catch (error) {
+    if (error.statusCode) return res.status(error.statusCode).json({ success: false, message: error.message });
     console.error("MARKETPLACE_UPDATE_PRODUCT_ERROR", error);
     return res.status(500).json({
       success: false,
@@ -605,7 +606,7 @@ exports.deactivateProduct = async (req, res) => {
     return res.json({
       success: true,
       message: "Marketplace product deactivated.",
-      product: serializeProduct(product),
+      product: serializeProduct(product, true),
     });
   } catch (error) {
     console.error("MARKETPLACE_DEACTIVATE_PRODUCT_ERROR", error);
@@ -869,25 +870,23 @@ exports.uploadProductImage = async (req, res) => {
       buffer: req.file.buffer,
       userId,
     });
-    const imageUrl = String(result?.secure_url || "").trim();
-    const assetId = String(result?.public_id || "").trim();
-
-    if (!imageUrl || !isSafeImageUrl(imageUrl) || !assetId) {
-      return res.status(502).json({
-        success: false,
-        message: "Product image storage did not confirm the upload. Please retry.",
-      });
-    }
+    const image = confirmedImage(result, userId);
+    const uploadToken = imageReceipt(image, userId);
 
     return res.status(201).json({
       success: true,
       message: "Product photo uploaded successfully.",
-      imageUrl,
-      assetId,
+      imageUrl: image.url,
+      assetId: image.publicId,
+      width: image.width,
+      height: image.height,
+      bytes: image.bytes,
+      format: image.format,
+      uploadToken,
     });
   } catch (error) {
-    console.error("MARKETPLACE_PRODUCT_IMAGE_UPLOAD_ERROR", error);
-    return res.status(error?.code === "STORAGE_UNAVAILABLE" ? 503 : 500).json({
+    console.error("MARKETPLACE_PRODUCT_IMAGE_UPLOAD_ERROR", { code: error?.code || "UPLOAD_FAILED" });
+    return res.status(error.statusCode || (error?.code === "STORAGE_UNAVAILABLE" ? 503 : 500)).json({
       success: false,
       code:
         error?.code === "STORAGE_UNAVAILABLE"

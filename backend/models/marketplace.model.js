@@ -64,6 +64,32 @@ const marketplaceProductSchema = new mongoose.Schema(
       type: [String],
       default: [],
     },
+    imageDetails: {
+      type: [new mongoose.Schema({
+        url: { type: String, required: true },
+        publicId: { type: String, required: true },
+        width: { type: Number, required: true, min: 1 },
+        height: { type: Number, required: true, min: 1 },
+        bytes: { type: Number, required: true, min: 1 },
+        format: { type: String, required: true },
+      }, { _id: false })],
+      default: [],
+    },
+    // Missing on legacy records; admission handles that as revision zero.
+    reviewRevision: { type: Number, min: 0, default: 0 },
+    review: {
+      type: new mongoose.Schema({
+        decision: { type: String, required: true, enum: [
+          'APPROVE_PRODUCT', 'REJECT_PRODUCT', 'REQUEST_BETTER_IMAGE',
+          'REQUEST_PRODUCT_INFORMATION', 'SUSPEND_PRODUCT', 'RETURN_TO_PENDING',
+        ] },
+        reason: { type: String, maxlength: 500, default: '' },
+        reviewerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+        reviewedAt: { type: Date, required: true },
+        reviewedRevision: { type: Number, required: true },
+      }, { _id: false }),
+      default: undefined,
+    },
 
     sku: {
       type: String,
