@@ -777,22 +777,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     );
   }
 
-  void _showTransactionDetails(
-    Map<String, dynamic> transaction,
-  ) {
-    final String title = _transactionTitle(transaction);
-
-    final String status = _transactionStatus(transaction);
-
-    final String description = _transactionDescription(transaction);
-
-    final String reference = _transactionReference(transaction);
-
-    final double amount = _transactionAmount(transaction);
-
-    final DateTime? date = _transactionDate(transaction);
-    final String direction = _transactionDirection(transaction);
-    final presentation = TransactionPresentation(transaction);
+  void _openAirtimeStatus(Map<String, dynamic> transaction) {
     if (_isAirtime(transaction)) {
       final identity = airtimeHistoryIdentity(transaction);
       if (identity.isEmpty) {
@@ -823,7 +808,19 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       );
       return;
     }
+  }
 
+  void _showTransactionDetails(
+    Map<String, dynamic> transaction,
+  ) {
+    final String title = _transactionTitle(transaction);
+    final String status = _transactionStatus(transaction);
+    final String description = _transactionDescription(transaction);
+    final String reference = _transactionReference(transaction);
+    final double amount = _transactionAmount(transaction);
+    final DateTime? date = _transactionDate(transaction);
+    final String direction = _transactionDirection(transaction);
+    final presentation = TransactionPresentation(transaction);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -932,6 +929,18 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     status: status,
                   ),
                   const SizedBox(height: 16),
+                  if (_isAirtime(transaction))
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          _openAirtimeStatus(transaction);
+                        },
+                        icon: const Icon(Icons.phone_android),
+                        label: const Text('Airtime status & verification'),
+                      ),
+                    ),
                   if (presentation.lookupId.isNotEmpty)
                     SizedBox(
                       width: double.infinity,
@@ -1227,6 +1236,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                               bottom: 10,
                             ),
                             child: CustomerTransactionCard(
+                              balanceBefore: TransactionPresentation(transaction).balanceBefore,
+                              balanceAfter: TransactionPresentation(transaction).balanceAfter,
+                              reference: _transactionReference(transaction),
                               title: _transactionTitle(
                                 transaction,
                               ),
@@ -1306,6 +1318,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 }
 
 class CustomerTransactionCard extends StatelessWidget {
+  final double? balanceBefore;
+  final double? balanceAfter;
+  final String? reference;
   final String title;
   final String description;
   final double amount;
@@ -1319,6 +1334,9 @@ class CustomerTransactionCard extends StatelessWidget {
 
   const CustomerTransactionCard({
     super.key,
+    this.balanceBefore,
+    this.balanceAfter,
+    this.reference,
     required this.title,
     required this.description,
     required this.amount,
@@ -1406,6 +1424,21 @@ class CustomerTransactionCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 10),
+                      if (reference != null) ...[
+                        Text('Reference: $reference',
+                            style: const TextStyle(color: ServicePayColors.muted, fontSize: 14)),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Balance Before: ${balanceBefore == null ? 'Not Available' : '₦${balanceBefore!.toStringAsFixed(2)}'}',
+                          style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Balance After: ${balanceAfter == null ? 'Not Available' : '₦${balanceAfter!.toStringAsFixed(2)}'}',
+                          style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       Wrap(
                         spacing: 10,
                         runSpacing: 8,

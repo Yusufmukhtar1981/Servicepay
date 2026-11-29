@@ -162,6 +162,26 @@ class TransactionPresentation {
 
   double? get fee => _number(_first(raw, const ['fee']));
 
+  /// Only the authenticated history API's validated ledger projection is used.
+  /// Provider metadata and the customer's current wallet are not evidence.
+  double? get balanceBefore => _verifiedBalance('balanceBefore');
+  double? get balanceAfter => _verifiedBalance('balanceAfter');
+
+  double? _verifiedBalance(String key) {
+    final snapshot = raw['balanceSnapshot'];
+    if (snapshot is! Map ||
+        snapshot['available'] != true ||
+        snapshot['source'] != 'IMMUTABLE_WALLET_LEDGER') {
+      return null;
+    }
+    final value = raw[key];
+    if (value is! num || !value.isFinite || value < 0) return null;
+    return value.toDouble();
+  }
+
+  String balanceText(double? value) =>
+      value == null ? 'Not Available' : '₦${value.toStringAsFixed(2)}';
+
   double? get total =>
       _number(_first(raw, const ['totalAmount', 'total', 'amountCharged']));
 
@@ -202,6 +222,9 @@ class TransactionPresentation {
   }
 
   Iterable<MapEntry<String, String>> get details sync* {
+    yield MapEntry('Balance Before', balanceText(balanceBefore));
+    yield MapEntry('Balance After', balanceText(balanceAfter));
+    if (sourceId.isNotEmpty) yield MapEntry('Transaction ID', sourceId);
     if (isElectricity) {
       for (final entry in const <String, List<String>>{
         'Customer': ['customerName'],
