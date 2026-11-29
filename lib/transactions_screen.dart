@@ -91,6 +91,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   bool isLoadingMore = false;
   bool isPreparingStatement = false;
   bool hasMore = false;
+  bool _showHidden = false;
 
   String searchQuery = '';
   String selectedFilter = 'ALL';
@@ -208,6 +209,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
       final Map<String, String> queryParameters = {
         'limit': '$pageSize',
+        if (_showHidden) 'hidden': 'true',
       };
 
       if (!reset && nextCursor != null && nextCursor!.isNotEmpty) {
@@ -655,6 +657,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       if (token.trim().isEmpty) {
         throw Exception('Your login session has expired.');
       }
+      if (transaction['statusVerificationAvailable'] == true &&
+          (transaction['type'] ?? '').toString().toUpperCase() == 'DATA') {
+        await ApiService.dataPurchaseStatus(presentation.reference);
+      }
       final http.Response response = await http.get(
         Uri.parse(
           '$baseUrl/transactions/${Uri.encodeComponent(presentation.lookupId)}',
@@ -941,7 +947,25 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         label: const Text('Airtime status & verification'),
                       ),
                     ),
-                  if (presentation.lookupId.isNotEmpty)
+                  if (transaction['canHide'] == true ||
+                      transaction['customerHidden'] == true)
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        icon: Icon(transaction['customerHidden'] == true
+                            ? Icons.visibility_outlined
+                            : Icons.visibility_off_outlined),
+                        label: Text(transaction['customerHidden'] == true
+                            ? 'Restore to history'
+                            : 'Hide from history'),
+                        onPressed: () async {
+                          Navigator.of(context).pop();
+                          await _changeVisibility(transaction);
+                        },
+                      ),
+                    ),
+                  if (presentation.lookupId.isNotEmpty &&
+                      transaction['statusVerificationAvailable'] == true)
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
@@ -983,6 +1007,45 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     );
   }
 
+  Future<void> _changeVisibility(Map<String, dynamic> transaction) async {
+    final restore = transaction['customerHidden'] == true;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(restore ? 'Restore transaction?' : 'Hide transaction?'),
+        content: Text(restore
+            ? 'This entry will return to your transaction history.'
+            : 'This only hides the entry from your history. It does not cancel the payment or issue a refund. Pending payments can still complete. You can restore it from hidden transactions.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: Text(restore ? 'Restore' : 'Hide')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final token = await SessionStore.readToken();
+      if (token == null || token.isEmpty) throw Exception('Please sign in again.');
+      final id = TransactionPresentation(transaction).lookupId;
+      final response = await http.patch(
+        Uri.parse('$baseUrl/transactions/${Uri.encodeComponent(id)}/visibility'),
+        headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
+        body: jsonEncode({'hidden': !restore}),
+      ).timeout(const Duration(seconds: 30));
+      final decoded = _decodeResponse(response.body);
+      if (response.statusCode != 200 || decoded is! Map || decoded['success'] != true) {
+        throw Exception(decoded is Map ? decoded['message'] ?? 'Unable to update history.' : 'Unable to update history.');
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(decoded['message'].toString())));
+      await loadTransactions(showRefreshLoader: true);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('History could not be updated. Please try again.')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final List<Map<String, dynamic>> visible = filteredTransactions;
@@ -993,13 +1056,21 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         backgroundColor: ServicePayColors.brand,
         foregroundColor: Colors.white,
         elevation: 0,
-        title: const Text(
-          'Transactions',
-          style: TextStyle(
+        title: Text(
+          _showHidden ? 'Hidden transactions' : 'Transactions',
+          style: const TextStyle(
             fontWeight: FontWeight.w700,
           ),
         ),
         actions: [
+          IconButton(
+            tooltip: _showHidden ? 'Show transaction history' : 'View hidden transactions',
+            icon: Icon(_showHidden ? Icons.visibility : Icons.visibility_off_outlined),
+            onPressed: isLoading || isRefreshing || isLoadingMore ? null : () {
+              setState(() => _showHidden = !_showHidden);
+              loadTransactions(showRefreshLoader: true);
+            },
+          ),
           IconButton(
             tooltip: 'Account statement',
             onPressed: isPreparingStatement ? null : _openStatement,
@@ -1065,6 +1136,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     ),
                     children: [
                       BillPurchaseRecovery(
+                        showHidden: _showHidden,
                         isActive: widget.isActive,
                         dataIntent: widget.dataIntent,
                         airtimeIntent: widget.airtimeIntent,
@@ -1280,6 +1352,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                               },
                             ),
                           ),
+                      ],
                         if (hasMore)
                           Padding(
                             padding: const EdgeInsets.only(
@@ -1307,7 +1380,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                                     ),
                             ),
                           ),
-                      ],
                     ],
                   ),
                 ),

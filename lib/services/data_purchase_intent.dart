@@ -44,6 +44,19 @@ class DataPurchaseIntent {
   static final Map<String, Future<void>> _submissions =
       <String, Future<void>>{};
 
+  /// Presentation preference only. Never remove a retained purchase identity.
+  Future<Set<String>> hiddenHistoryRequests() async {
+    final raw = await _storage.read('servicepay.history.hidden.${await _accountId()}');
+    return raw == null ? <String>{} : (jsonDecode(raw) as List).cast<String>().toSet();
+  }
+
+  Future<void> setHistoryRequestHidden(String key, bool hidden) async {
+    final storageKey = 'servicepay.history.hidden.${await _accountId()}';
+    final keys = await hiddenHistoryRequests();
+    hidden ? keys.add(key) : keys.remove(key);
+    await _storage.write(storageKey, jsonEncode(keys.toList()));
+  }
+
   static Future<String> _authenticatedAccountId() async {
     final token = await SessionStore.readToken();
     if (token == null) throw StateError('Please sign in before buying data.');
@@ -155,9 +168,10 @@ class DataPurchaseIntent {
       final saved = await _storage.read(storageKey);
       final existing = saved == null ? null : jsonDecode(saved);
       if (existing is! Map || existing['key'] != key) {
-        if (submit)
+        if (submit) {
           throw StateError(
               'The purchase confirmation expired. Please try again.');
+        }
         return;
       }
       if (submit) {
@@ -247,8 +261,9 @@ class DataPurchaseIntent {
     final raw = await _storage.read(storageKey);
     if (raw == null) return [];
     final decoded = jsonDecode(raw);
-    if (decoded is! List)
+    if (decoded is! List) {
       throw StateError('Earlier requests cannot be recovered.');
+    }
     return decoded.map((item) {
       if (item is! Map ||
           item['key'] is! String ||

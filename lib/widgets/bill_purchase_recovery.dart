@@ -13,6 +13,7 @@ class BillPurchaseRecovery extends StatefulWidget {
   const BillPurchaseRecovery({
     super.key,
     required this.isActive,
+    this.showHidden = false,
     this.dataIntent,
     this.airtimeIntent,
     this.dataStatusQuery,
@@ -22,6 +23,7 @@ class BillPurchaseRecovery extends StatefulWidget {
   });
 
   final bool isActive;
+  final bool showHidden;
   final DataPurchaseIntent? dataIntent;
   final AirtimePurchaseIntent? airtimeIntent;
   final Future<Map<String, dynamic>> Function(String reference)?
@@ -50,6 +52,8 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
   bool _reloadAfterLoad = false;
   int _retainedCursor = 0;
   String? _storageError;
+  Set<String> _hiddenRequests = {};
+  final Map<String, bool> _verificationAvailable = {};
 
   @override
   void initState() {
@@ -70,7 +74,7 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
   @override
   void didUpdateWidget(covariant BillPurchaseRecovery oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.isActive && !oldWidget.isActive) {
+    if (widget.isActive && (!oldWidget.isActive || widget.showHidden != oldWidget.showHidden)) {
       unawaited(_load(checkActive: true));
     }
   }
@@ -104,6 +108,7 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
     });
     try {
       final activeData = await _dataIntent.pending();
+      final hiddenRequests = await _dataIntent.hiddenHistoryRequests();
       if (!_isVisible) return;
       final retainedData = await _dataIntent.retained();
       if (!_isVisible) return;
@@ -116,6 +121,7 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
         ...retainedData.map((request) => {...request, '_retained': true}),
       ];
       setState(() {
+        _hiddenRequests = hiddenRequests;
         _dataRequests = data;
         _airtimeKeys = airtimeKeys.toSet().toList();
       });
@@ -196,6 +202,9 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
       if (!mounted || !_isVisible) return;
       final httpStatus =
           result['httpStatus'] is int ? result['httpStatus'] as int : 0;
+      if (result['statusVerificationAvailable'] is bool) {
+        _verificationAvailable[key] = result['statusVerificationAvailable'] == true;
+      }
       final lookupUnconfirmed = result['authenticationRequired'] == true ||
           httpStatus == 401 ||
           httpStatus == 403 ||
@@ -229,9 +238,11 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
         final status = result['status']?.toString().toUpperCase();
         setState(() => _messages[key] = _authenticationRequired.contains(key)
             ? 'Sign in again to verify this request. Its key remains saved.'
+            : result['supportReviewRequired'] == true
+                ? 'Pending — support review is needed. Your payment record remains saved.'
             : status == 'UNKNOWN' || status == 'PENDING'
                 ? 'Still verifying. No final outcome is available yet.'
-                : 'Status could not be confirmed. The request remains saved.');
+                : 'Pending — your request is saved while we check the outcome.');
         if (!quiet) _showMessage(_messages[key]!);
       }
       if (mounted &&
@@ -245,7 +256,7 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
       if (mounted && _isVisible) {
         final message = error is PurchaseAuthenticationRequired
             ? 'Sign in again to verify this request. Its key remains saved.'
-            : 'Status could not be confirmed. The request remains saved.';
+            : 'Pending — your request is saved while we check the outcome.';
         if (error is PurchaseAuthenticationRequired) {
           _authenticationRequired.add(key);
         }
@@ -309,7 +320,7 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
       if (mounted && _isVisible) {
         final message = error is PurchaseAuthenticationRequired
             ? 'Sign in again to verify this request. Its key remains saved.'
-            : 'Status could not be confirmed. The request remains saved.';
+            : 'Pending — your request is saved while we check the outcome.';
         if (error is PurchaseAuthenticationRequired) {
           _authenticationRequired.add(key);
         }
@@ -414,6 +425,10 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
     if (_dataRequests.isEmpty && _airtimeKeys.isEmpty) {
       return const SizedBox.shrink();
     }
+    if (!_dataRequests.any((r) => _hiddenRequests.contains(_key(r)) == widget.showHidden) &&
+        !_airtimeKeys.any((key) => _hiddenRequests.contains(key) == widget.showHidden)) {
+      return const SizedBox.shrink();
+    }
     return Card(
       margin: const EdgeInsets.only(bottom: 14),
       child: Padding(
@@ -427,17 +442,20 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
             ),
             const SizedBox(height: 4),
             const Text(
-                'Unresolved local requests are checked here. No request is resent and no receipt is generated.'),
-            for (final request in _dataRequests) ...[
+                'Pending requests are checked safely. Hiding a notice on this device does not cancel a purchase or refund money.'),
+            for (final request in _dataRequests.where((r) =>
+                _hiddenRequests.contains(_key(r)) == widget.showHidden)) ...[
               const Divider(height: 20),
               _RecoveryRow(
                 label: 'DATA request',
                 detail: 'Request ${_shortKey(_key(request))}',
                 message: _messages[_key(request)] ??
-                    'This request is awaiting verification.',
+                    'Pending — we are checking the payment outcome.',
                 checking: _checking[_key(request)] == true,
+                onHide: () => _setRequestHidden(_key(request)),
+                hidden: widget.showHidden,
                 resolving: _retiring.contains(_key(request)),
-                onCheck: () => _checkData(
+                onCheck: _verificationAvailable[_key(request)] == false ? null : () => _checkData(
                   request,
                   retained: request['_retained'] == true,
                 ),
@@ -452,14 +470,17 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
                     : null,
               ),
             ],
-            for (final key in _airtimeKeys) ...[
+            for (final key in _airtimeKeys.where((key) =>
+                _hiddenRequests.contains(key) == widget.showHidden)) ...[
               const Divider(height: 20),
               _RecoveryRow(
                 label: 'AIRTIME request',
                 detail: 'Request ${_shortKey(key)}',
                 message:
-                    _messages[key] ?? 'This request is awaiting verification.',
+                    _messages[key] ?? 'Pending — we are checking the payment outcome.',
                 checking: _checking[key] == true,
+                onHide: () => _setRequestHidden(key),
+                hidden: widget.showHidden,
                 onCheck: () => _checkAirtime(key),
                 onSignIn: _authenticationRequired.contains(key)
                     ? () => signInForPurchaseRecovery(context)
@@ -475,6 +496,30 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
   String _shortKey(String key) => key.length > 18
       ? '${key.substring(0, 8)}…${key.substring(key.length - 6)}'
       : key;
+
+  Future<void> _setRequestHidden(String key) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(widget.showHidden ? 'Restore request notice?' : 'Hide request notice?'),
+        content: const Text('This changes only the notice on this device. The original purchase remains saved and can still complete. No purchase, cancellation or refund will be made.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Confirm')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await _dataIntent.setHistoryRequestHidden(key, !widget.showHidden);
+      if (mounted) await _load();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save your history preference. Please try again.')));
+      }
+    }
+  }
 }
 
 class _RecoveryRow extends StatelessWidget {
@@ -487,6 +532,8 @@ class _RecoveryRow extends StatelessWidget {
     this.resolving = false,
     this.onResolve,
     this.onSignIn,
+    this.onHide,
+    this.hidden = false,
   });
 
   final String label;
@@ -494,9 +541,11 @@ class _RecoveryRow extends StatelessWidget {
   final String message;
   final bool checking;
   final bool resolving;
-  final VoidCallback onCheck;
+  final VoidCallback? onCheck;
   final VoidCallback? onResolve;
   final VoidCallback? onSignIn;
+  final VoidCallback? onHide;
+  final bool hidden;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -523,6 +572,12 @@ class _RecoveryRow extends StatelessWidget {
           ),
           Text(detail, style: Theme.of(context).textTheme.labelSmall),
           Text(message),
+          if (onHide != null)
+            TextButton.icon(
+              onPressed: onHide,
+              icon: Icon(hidden ? Icons.visibility : Icons.visibility_off_outlined),
+              label: Text(hidden ? 'Restore notice' : 'Hide notice'),
+            ),
           if (onSignIn != null)
             Align(
               alignment: Alignment.centerRight,

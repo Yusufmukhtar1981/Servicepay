@@ -149,4 +149,49 @@ void main() {
         [second]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('hide confirmation and restore preserve a pending request without dispatch', (tester) async {
+    tester.view.physicalSize = const Size(420, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final intent = DataPurchaseIntent(storage: _DataStorage(), accountId: () async => 'visibility-test');
+    final key = await intent.keyForSubmission(
+        network: 'MTN', phone: '08012345678', planCode: 'x', price: 100);
+    final airtime = AirtimePurchaseIntent(storage: _AirtimeStorage());
+    Widget page(bool hidden) => MaterialApp(home: Scaffold(body: BillPurchaseRecovery(
+      isActive: true, showHidden: hidden, dataIntent: intent, airtimeIntent: airtime,
+      dataStatusQuery: (_) async => {
+        'httpStatus': 200, 'status': 'PENDING', 'pending': true,
+        'statusVerificationAvailable': false, 'supportReviewRequired': true,
+      },
+    )));
+    await tester.pumpWidget(page(false));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Check request'), findsOneWidget);
+    expect(tester.widget<IconButton>(find.ancestor(
+      of: find.byTooltip('Check request'), matching: find.byType(IconButton))).onPressed, isNull);
+    await tester.tap(find.text('Hide notice'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(await intent.hiddenHistoryRequests(), isEmpty);
+    await tester.tap(find.text('Hide notice'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(find.text('DATA request'), findsNothing);
+    expect((await intent.pending())?['key'], key);
+    await tester.pumpWidget(page(true));
+    await tester.pumpAndSettle();
+    expect(find.text('Restore notice'), findsOneWidget);
+    await tester.tap(find.text('Restore notice'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(await intent.hiddenHistoryRequests(), isEmpty);
+    expect((await intent.pending())?['key'], key);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
