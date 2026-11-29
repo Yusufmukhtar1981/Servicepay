@@ -39,7 +39,8 @@ function reconcileRows({ entries, previous, transactions, customer, currentPerio
     return {
       date: entry.createdAt, reference: entry.reference, description: entry.narration || t?.serviceType || entry.service,
       type: entry.direction, debitMinor: signed < 0 ? amount : 0, creditMinor: signed > 0 ? amount : 0,
-      status: t?.status || entry.status, balanceMinor: balance,
+      status: t?.status || entry.status, balanceBeforeMinor: before,
+      balanceAfterMinor: after, balanceMinor: balance,
     };
   });
   for (const t of transactions) {
@@ -48,7 +49,8 @@ function reconcileRows({ entries, previous, transactions, customer, currentPerio
       throw fail("Some historical transactions lack matching immutable wallet entries. A balanced PDF cannot yet be certified.", 409);
     }
     rows.push({ date: t.createdAt, reference: t.reference, description: t.serviceType,
-      type: "INFORMATION", debitMinor: 0, creditMinor: 0, status: t.status, balanceMinor: null });
+      type: "INFORMATION", debitMinor: 0, creditMinor: 0, status: t.status,
+      balanceBeforeMinor: null, balanceAfterMinor: null, balanceMinor: null });
   }
   if (currentPeriod && moneyMinor(customer.walletBalance) !== balance) {
     throw fail("The latest ledger balance does not reconcile with the wallet. No balances were changed.", 409);
@@ -117,7 +119,8 @@ function pdf(data) {
       doc.fillColor("#23372C").fontSize(8).text(`Reference: ${row.reference}`);
       doc.text(String(row.description || "").replace(/[\r\n]/g, " ").slice(0, 240));
       doc.text(`Debit: ${cash(row.debitMinor)}   Credit: ${cash(row.creditMinor)}`);
-      doc.text(`Balance: ${row.balanceMinor == null ? "Not a posted wallet movement" : cash(row.balanceMinor)}`);
+      doc.text(`Balance Before: ${row.balanceBeforeMinor == null ? "Not Available" : cash(row.balanceBeforeMinor)}`);
+      doc.text(`Balance After: ${row.balanceAfterMinor == null ? "Not Available" : cash(row.balanceAfterMinor)}`);
       doc.moveDown(0.65);
     }
     if (!data.rows.length) doc.text("No transactions in this period.");

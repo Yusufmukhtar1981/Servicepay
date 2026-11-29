@@ -72,6 +72,12 @@ test("authenticated successful funding credits once; duplicate replay creates no
   assert.equal(ledger.closingBalance, 1500);
   assert.equal(ledger.status, "POSTED");
   assert.equal(await Ledger.countDocuments(), 1);
+  const { getCustomerHistoryItem } = require("../services/customerHistory.service");
+  const history = await getCustomerHistoryItem({
+    userId: customer._id, lookupId: `ledger:${ledger._id}`,
+  });
+  assert.equal(history.balanceBefore, 1000);
+  assert.equal(history.balanceAfter, 1500);
 });
 test("invalid signature never persists an event or changes funds", async () => {
   assert.equal((await invoke(payload(), { valid: false })).code, 401);

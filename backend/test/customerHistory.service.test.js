@@ -41,6 +41,9 @@ const makeModel = (records, calls) => ({
     calls.push(filter);
 
     return {
+      select() {
+        return this;
+      },
       setOptions() {
         return this;
       },

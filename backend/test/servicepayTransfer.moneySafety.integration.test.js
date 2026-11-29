@@ -89,6 +89,18 @@ const assertExactTransfer = async ({
     service: "SERVICEPAY_TRANSFER",
     direction: "CREDIT",
   }), count);
+  const { getCustomerHistoryItem } = require("../services/customerHistory.service");
+  for (const owner of [sender, receiver]) {
+    const entries = await LedgerEntry.find({ user: owner._id, service: "SERVICEPAY_TRANSFER" }).lean();
+    for (const entry of entries) {
+      const history = await getCustomerHistoryItem({
+        userId: owner._id, lookupId: `ledger:${entry._id}`,
+      });
+      assert.equal(history.balanceBefore, entry.openingBalance);
+      assert.equal(history.balanceAfter, entry.closingBalance);
+      assert.equal(history.balanceSnapshot.ledgerEntryId, String(entry._id));
+    }
+  }
 };
 
 const writeConflict = () => {

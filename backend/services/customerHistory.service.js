@@ -2,6 +2,7 @@ const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 const { billPurchaseState } = require("./billPurchaseState.service");
 const { paymentLifecycleState } = require("./billVerificationPolicy.service");
+const { withBalanceSnapshot, enrichBalanceSnapshots } = require("./customerBalanceSnapshot.service");
 
 const getDefaultModels = () => {
   return {
@@ -504,7 +505,10 @@ const getCustomerHistoryItem = async ({
         ? await query.lean()
         : await query;
 
-    return record ? config.map(record, userId) : null;
+    if (!record) return null;
+    const item = config.map(record, userId);
+    const enriched = await enrichBalanceSnapshots([item], userId, sourceModels.LedgerEntry);
+    return enriched[0];
   } catch (_) {
     // Malformed or stale identifiers are a normal not-found outcome.
     return null;
@@ -614,6 +618,7 @@ const mergeCustomerHistory = ({
   }
 
   return items
+    .map(item => withBalanceSnapshot(item, ledgerEntries, userId))
     .sort((left, right) => {
       const rightDate = asDate(right.createdAt)?.getTime() || 0;
       const leftDate = asDate(left.createdAt)?.getTime() || 0;
@@ -710,7 +715,9 @@ const getCustomerHistory = async ({
     featurePayments,
   ].some((records) => records.length === perSourceLimit);
   const hasMore = merged.length > safeLimit || sourceHasMore;
-  const visible = merged.slice(0, safeLimit);
+  const visible = await enrichBalanceSnapshots(
+    merged.slice(0, safeLimit), userId, sourceModels.LedgerEntry
+  );
   const lastItem = visible[visible.length - 1];
   const nextCursor = hasMore ? encodeCursor(lastItem) : null;
 

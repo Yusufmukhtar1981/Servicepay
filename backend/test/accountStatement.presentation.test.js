@@ -16,6 +16,8 @@ test("balanced entries retain exact running balances and empty-period anchors", 
   assert.equal(result.openingMinor, 10000);
   assert.equal(result.closingMinor, 9000);
   assert.deepEqual(result.rows.map(r => r.balanceMinor), [8000, 9000]);
+  assert.deepEqual(result.rows.map(r => [r.balanceBeforeMinor, r.balanceAfterMinor]),
+    [[10000, 8000], [8000, 9000]]);
   const empty = statements.reconcileRows({ previous, entries: [], transactions: [],
     customer: { walletBalance: 100 }, currentPeriod: true });
   assert.equal(empty.openingMinor, empty.closingMinor);
@@ -39,11 +41,13 @@ test("PDF includes posted running balance and preserves a real PDF signature", a
     creditsMinor: 0, debitsMinor: 2000, rows: [{
       date: new Date("2026-11-01T09:00:00Z"), reference: "DEBIT-1", description: "Purchase",
       type: "DEBIT", status: "SUCCESS", debitMinor: 2000, creditMinor: 0, balanceMinor: 8000,
+      balanceBeforeMinor: 10000, balanceAfterMinor: 8000,
     }] });
   } finally {
     PDFDocument.prototype.text = originalText;
   }
   assert.equal(bytes.subarray(0, 5).toString(), "%PDF-");
   assert(bytes.length > 1000);
-  assert(text.includes("Balance: NGN 80.00"));
+  assert(text.includes("Balance Before: NGN 100.00"));
+  assert(text.includes("Balance After: NGN 80.00"));
 });
