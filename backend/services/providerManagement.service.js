@@ -144,8 +144,9 @@ const getProviderCapabilities = (service, provider) => {
   const purchaseSupported = (!telecomAbode && adapterImplemented) ||
     (telecomAbode && service === "DATA");
   const routingControlSupported = service === "DATA" && purchaseSupported;
-  // TA's base transaction collection has no documented single-reference
-  // lookup semantics, and the webhook has no verified sender authentication.
+  // TA now documents GET /transaction/{id}, but complete, correlated DATA
+  // delivery/failure evidence is not established for every response. An
+  // available endpoint alone must not advertise verified settlement support.
   const querySupported = false;
   const webhookSupported = false;
   const webhookVerified = false;
@@ -174,7 +175,7 @@ const getProviderCapabilities = (service, provider) => {
   }
   if (!querySupported) {
     readinessReasons.push(telecomAbode
-      ? "Telecom Abode's authoritative single-transaction query contract is undocumented."
+      ? "Telecom Abode documents a transaction lookup, but complete correlated DATA settlement evidence is not verified."
       : "A verified transaction-query capability is not established.");
   }
   if (!webhookSupported) {

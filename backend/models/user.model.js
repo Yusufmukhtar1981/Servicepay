@@ -25,6 +25,17 @@ const userSchema = new mongoose.Schema(
     walletCreditAlertsStartedAt: { type: Date, select: false },
     walletCreditAlertsLastPollAt: { type: Date, select: false },
     walletCreditAlertDeliveryVersion: { type: Number, select: false },
+    customerHistoryVisibility: {
+      type: Map,
+      of: new mongoose.Schema({
+        lookupId: String,
+        hidden: Boolean,
+        hiddenAt: Date,
+        restoredAt: Date,
+      }, { _id: false }),
+      default: undefined,
+      select: false,
+    },
     // Permanent customer-bound fences for requests explicitly retired before
     // wallet admission. No TTL: a delayed original POST must remain rejected.
     retiredDataRequestKeys: {

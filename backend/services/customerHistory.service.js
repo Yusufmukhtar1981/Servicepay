@@ -1,7 +1,7 @@
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
 const { billPurchaseState } = require("./billPurchaseState.service");
-const { paymentLifecycleState } = require("./billVerificationPolicy.service");
+const { paymentLifecycleState, automaticVerificationBlocked } = require("./billVerificationPolicy.service");
 const { withBalanceSnapshot, enrichBalanceSnapshots } = require("./customerBalanceSnapshot.service");
 
 const getDefaultModels = () => {
@@ -225,6 +225,13 @@ const toTransactionItem = (transaction) => {
     ...(transaction.status === "REFUNDED" && details.manualRefund?.reference
       ? { statusLabel: "REFUNDED" } : {}),
     ...billPurchaseState(transaction),
+    ...(serviceType === "DATA" ? {
+      statusVerificationAvailable: transaction.provider === "TELECOM_ABODE" &&
+        transaction.status === "PENDING" && transaction.dispatchStatus === "UNKNOWN" &&
+        Boolean(transaction.dispatchClaimedAt) && !automaticVerificationBlocked(transaction),
+      lastVerificationAt: details.statusReconciliation?.checkedAt || null,
+      supportReviewRequired: automaticVerificationBlocked(transaction),
+    } : {}),
     ...(transaction.serviceType === "ELECTRICITY"
       ? { lifecycleState: paymentLifecycleState(transaction) } : {}),
     description: transactionDescription(transaction),

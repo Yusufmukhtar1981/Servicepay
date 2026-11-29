@@ -64,6 +64,11 @@ function createDataPurchaseStatus({ lookup = query => Transaction.findOne(query)
         (tx.status === "FAILED" && tx.dispatchStatus !== "REFUNDED"));
       const meta = tx.providerResponse || {};
       return res.json({ success: tx.status === "SUCCESSFUL",
+        statusVerificationAvailable: tx.provider === "TELECOM_ABODE" &&
+          tx.status === "PENDING" && tx.dispatchStatus === "UNKNOWN" &&
+          Boolean(tx.dispatchClaimedAt) && !automaticVerificationBlocked(tx),
+        lastVerificationAt: meta.statusReconciliation?.checkedAt || null,
+        supportReviewRequired: automaticVerificationBlocked(tx),
         ...billPurchaseState(tx),
         status: review ? "UNKNOWN" : tx.status,
         pending: tx.status === "PENDING" || review,

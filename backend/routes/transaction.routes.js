@@ -3,6 +3,7 @@ const express = require("express");
 const {
   getMyTransactions,
   getTransactionById,
+  setTransactionVisibility,
 } = require(
   "../controllers/transaction.controller"
 );
@@ -12,6 +13,8 @@ const {
 } = require("../middleware/auth.middleware");
 
 const router = express.Router();
+
+router.patch("/:id/visibility", protect, setTransactionVisibility);
 
 router.get(
   "/",
