@@ -3,8 +3,9 @@ const User = require("../models/user.model");
 const Commission = require("../models/commission.model");
 const Audit = require("../models/adminAuditLog.model");
 const rules = require("./revenueAccountingRules");
+const reportPipeline = require("./revenueReport.pipeline");
+const reports = require("./revenueReport.queries");
 const ACTIONS = ["REVENUE_RECOGNIZED", "REVENUE_REVERSED", "REVENUE_ADJUSTED"];
-const MAX_ROWS = 10000;
 const projection = {
   reference: 1, customerId: 1, serviceType: 1, provider: 1, amount: 1, status: 1,
   createdAt: 1, agentCommission: 1, stateManagerCommission: 1, zonalManagerCommission: 1,
@@ -20,7 +21,7 @@ const fail = (message, code = 400) => Object.assign(new Error(message), { status
 function filters(query = {}) {
   const result = { service: String(query.service || ""), status: String(query.status || ""),
     q: String(query.q || "").trim(), from: query.from || "", to: query.to || "" };
-  if (result.service && !rules.SERVICES.includes(result.service)) throw fail("Invalid revenue service.");
+  if (result.service && !reportPipeline.SERVICES.includes(result.service)) throw fail("Invalid revenue service.");
   if (result.status && !["INITIATED","PROCESSING","SUCCESS","SUCCESSFUL","PENDING","FAILED","REFUNDED","REVERSED","REVERSAL_PENDING","UNDER_REVIEW"].includes(result.status)) throw fail("Invalid status.");
   if (result.q.length > 120) throw fail("Search is limited to 120 characters.");
   for (const k of ["from", "to"]) if (result[k]) {
@@ -32,7 +33,7 @@ function filters(query = {}) {
   return result;
 }
 function sourceFilter(f) {
-  const match = { serviceType: f.service || { $in: rules.SERVICES } };
+  const match = { serviceType: f.service || { $in: reportPipeline.SERVICES } };
   if (f.status) match.status = f.status;
   if (f.from || f.to) {
     match.createdAt = {};
@@ -57,11 +58,8 @@ async function project(sources, withNames = true) {
     names.get(String(t.customerId)) || "Customer"));
 }
 async function rows(query) {
-  const f = filters(query);
-  const sources = await Transaction.find(sourceFilter(f), projection).sort({ createdAt: -1, _id: -1 }).limit(MAX_ROWS + 1).lean();
-  if (sources.length > MAX_ROWS) throw fail("Report exceeds 10,000 transactions. Choose a narrower date range.", 422);
-  const items = await project(sources);
-  return items.filter(r => !f.q || [r.reference, r.transactionId, r.customerName].some(s => s.toLowerCase().includes(f.q.toLowerCase())));
+  // Compatibility callers receive one bounded page, never an entire report.
+  return (await readReports.transactions(query)).items;
 }
 const publicRow = row => Object.fromEntries(Object.entries(row).filter(([k]) => !k.startsWith("_") && k !== "customerId"));
 const page = (items, query) => {
@@ -88,31 +86,7 @@ function ledgerPipeline() {
   ];
 }
 async function summary(query) {
-  const selected = await rows(query);
-  const today = nigeriaDate(new Date());
-  const midnight = new Date(today + "T00:00:00+01:00");
-  const yesterday = nigeriaDate(new Date(midnight.getTime() - 86400000));
-  const day = new Date(today + "T12:00:00Z").getUTCDay();
-  const week = nigeriaDate(new Date(midnight.getTime() - ((day + 6) % 7) * 86400000));
-  const periodRows = query.from || query.to ? await rows({ ...query, from: "", to: "" }) : selected;
-  const revenue = rs => rules.totals(rs).grossRevenue;
-  const dates = [...new Set(selected.map(r => nigeriaDate(r.date)))].sort();
-  // Month buckets keep long-range charts bounded without dropping history.
-  const monthly = dates.length > 90;
-  const buckets = [...new Set(dates.map(d => monthly ? d.slice(0,7) : d))];
-  const trend = buckets.map(date => ({ date, ...rules.totals(selected.filter(r => nigeriaDate(r.date).startsWith(date))) }));
-  const [posted = { grossRevenue: 0, netProfit: 0, entries: 0, active: 0, costed: 0 }] = await Audit.aggregate(ledgerPipeline());
-  return { totals: rules.totals(selected), periods: {
-    today: revenue(periodRows.filter(r => nigeriaDate(r.date) === today)),
-    yesterday: revenue(periodRows.filter(r => nigeriaDate(r.date) === yesterday)),
-    week: revenue(periodRows.filter(r => nigeriaDate(r.date) >= week)),
-    month: revenue(periodRows.filter(r => nigeriaDate(r.date).slice(0,7) === today.slice(0,7))) },
-    services: rules.SERVICES.map(serviceType => ({ serviceType, ...rules.totals(selected.filter(r => r.serviceType === serviceType)) })),
-    trend: trend.map(r => ({ date: r.date, grossRevenue: r.grossRevenue, providerCosts: r.providerCosts, netProfit: r.netProfit })),
-    ledger: { grossRevenue: rules.major(posted.grossRevenue), netProfit: !posted.active || posted.costed ? rules.major(posted.netProfit) : null, entries: posted.entries,
-      uncostedTransactions: posted.active - posted.costed,
-      readOnly: true, scope: "ALL_TIME_POSTED", asOf: syncStatus.lastRunAt },
-    reconciliation: syncStatus };
+  return readReports.summary(query);
 }
 let indexes;
 function ensureIndexes() {
@@ -190,15 +164,22 @@ async function ledger(query) {
     if (f.from) match.createdAt.$gte = new Date(f.from + "T00:00:00+01:00");
     if (f.to) match.createdAt.$lt = new Date(new Date(f.to + "T00:00:00+01:00").getTime() + 86400000);
   }
-  const docs = await Audit.find(match).sort({ createdAt: -1, _id: -1 }).limit(10001).lean();
-  if (docs.length > MAX_ROWS) throw fail("Narrow the ledger date range.", 422);
+  if (f.status) match["metadata.accounting.sourceStatus"] = f.status;
+  if (f.q) match["metadata.accounting.transactionId"] = { $regex: reportPipeline.escapeRegex(f.q), $options: "i" };
+  const pg = reports.pagination(query);
+  const [total, docs] = await Promise.all([
+    Audit.countDocuments(match).maxTimeMS(25000),
+    Audit.find(match).sort({ createdAt: -1, _id: -1 }).skip(pg.skip).limit(pg.limit).maxTimeMS(25000).lean(),
+  ]);
   const items = docs.map(doc => {
     const a = doc.metadata.accounting;
     return { id: String(doc._id), transactionId: a.transactionId, eventType: doc.action,
       linkedEntryId: a.linkedEntryId, date: doc.createdAt, costSource: a.costSource, reason: doc.reason,
       ...Object.fromEntries(rules.FIELDS.map(k => [k, a.state.providerCost === null &&
         ["providerCost", "grossProfit", "netProfit"].includes(k) && !a.delta[k] ? null : rules.major(a.delta[k])])) };
-  }).filter(r => !f.q || r.transactionId.includes(f.q));
-  return page(items, query);
+  });
+  return { items, page: pg.page, limit: pg.limit, total, pages: Math.ceil(total / pg.limit) };
 }
-module.exports = { filters, sourceFilter, rows, publicRow, page, summary, ledger, ledgerPipeline, reconcile, startWorker, append, ensureIndexes, project, nigeriaDate };
+const readReports = reports.create({ filters, sourceFilter, ledgerPipeline, syncStatus: () => syncStatus });
+module.exports = { filters, sourceFilter, rows, publicRow, page, summary, ledger, ledgerPipeline, reconcile, startWorker,
+  append, ensureIndexes, project, nigeriaDate, transactions: readReports.transactions, exportRows: readReports.exportRows };

@@ -1,12 +1,15 @@
 const revenue = require("../services/revenueAccount.service");
-const HEADERS = ["Transaction ID","Customer Name","Service","Customer Payment","Provider Cost","Gross Profit","Fees","Commissions","Other Direct Costs","Net Profit","Date","Status","Accounting Status"];
-const values = r => [r.reference || r.transactionId,r.customerName,r.serviceType,r.customerPayment,r.providerCost,r.grossProfit,r.fees,r.commissions,r.otherDirectCosts,r.netProfit,r.date,r.status,r.accountingStatus];
+const { Readable } = require("node:stream");
+const { pipeline } = require("node:stream/promises");
+const { once } = require("node:events");
+const HEADERS = ["Transaction ID","Customer Name","Service","Customer Payment","Provider Cost","Gross Profit","Fees","Commissions","Other Direct Costs","Net Profit","Date","Status","Accounting Status","Verified Company Revenue"];
+const values = r => [r.reference || r.transactionId,r.customerName,r.serviceType,r.customerPayment,r.providerCost,r.grossProfit,r.fees,r.commissions,r.otherDirectCosts,r.netProfit,r.date,r.status,r.accountingStatus,r.companyRevenue];
 const endpoint = fn => async (req,res) => {
   try { return res.json({ success: true, data: await fn(req) }); }
   catch (e) { return res.status(e.statusCode || 503).json({ success: false, message: e.statusCode ? e.message : "Revenue reporting is temporarily unavailable." }); }
 };
 exports.summary = endpoint(req => revenue.summary(req.query));
-exports.transactions = endpoint(async req => revenue.page((await revenue.rows(req.query)).map(revenue.publicRow), req.query));
+exports.transactions = endpoint(req => revenue.transactions(req.query));
 exports.ledger = endpoint(req => revenue.ledger(req.query));
 exports.reconcile = endpoint(req => revenue.reconcile(req.user));
 const csv = v => {
@@ -15,30 +18,48 @@ const csv = v => {
   return '"' + s.replaceAll('"','""') + '"';
 };
 exports.export = async (req,res) => {
+  let document;
   try {
     const format = req.query.format;
     if (!["csv","xlsx","pdf"].includes(format)) return res.status(400).json({ success:false,message:"Choose CSV, Excel or PDF." });
-    const rows = await revenue.rows(req.query);
+    revenue.filters(req.query);
+    const cancelled = new AbortController();
+    res.once("close", () => { if (!res.writableFinished) cancelled.abort(); });
+    const rows = revenue.exportRows(req.query);
     res.set("Cache-Control","no-store");
     res.attachment("Servicepay-Revenue-" + new Date().toISOString().slice(0,10) + "." + format);
     if (format === "csv") {
       res.type("text/csv; charset=utf-8");
-      return res.send("\ufeff" + [HEADERS,...rows.map(values)].map(r=>r.map(csv).join(",")).join("\r\n"));
+      async function* csvLines() {
+        yield "\ufeff" + HEADERS.map(csv).join(",") + "\r\n";
+        for await (const row of rows) yield values(row).map(csv).join(",") + "\r\n";
+      }
+      return await pipeline(Readable.from(csvLines()), res);
     }
     if (format === "xlsx") {
-      const Excel = require("exceljs"); const book = new Excel.Workbook(); const sheet = book.addWorksheet("Revenue Account");
-      sheet.addRow(HEADERS); rows.forEach(r=>sheet.addRow(values(r).map(v=>v===null?"UNCONFIRMED":v))); sheet.views=[{state:"frozen",ySplit:1}];
-      sheet.getRow(1).font={bold:true}; sheet.columns.forEach(c=>{c.width=23;});
-      for(let column=4;column<=10;column++) sheet.getColumn(column).numFmt="#,##0.00";
+      const Excel = require("exceljs");
       res.type("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-      return res.send(Buffer.from(await book.xlsx.writeBuffer()));
+      const book = new Excel.stream.xlsx.WorkbookWriter({ stream: res, useStyles: true, useSharedStrings: false });
+      const sheet = book.addWorksheet("Revenue Account", { views: [{state:"frozen",ySplit:1}] });
+      sheet.columns = HEADERS.map(() => ({ width: 23 }));
+      const header = sheet.addRow(HEADERS); header.font={bold:true}; header.commit();
+      for(let column=4;column<=10;column++) sheet.getColumn(column).numFmt="#,##0.00";
+      sheet.getColumn(14).numFmt="#,##0.00";
+      for await (const row of rows) {
+        if (res.destroyed) throw new Error("Revenue download cancelled");
+        sheet.addRow(values(row).map(v=>v===null?"UNCONFIRMED":v)).commit();
+        if (res.writableNeedDrain) await once(res, "drain", { signal: cancelled.signal });
+      }
+      sheet.commit();
+      return await book.commit();
     }
     const PDF = require("pdfkit"); const doc = new PDF({size:"A3",layout:"landscape",margin:24});
+    document = doc;
     res.type("application/pdf"); doc.pipe(res);
     doc.fontSize(17).text("Servicepay Revenue Account");
-    doc.fontSize(9).text("Amounts in NGN. Read-only accounting. UNCONFIRMED means no verified historical cost/profit; customer service fees are revenue, not provider expenses.");
+    doc.fontSize(9).text("Amounts in NGN. Customer payments are sales, not company revenue. UNCONFIRMED means no verified historical evidence. Marketplace income excludes delivery and merchant principal; net profit remains unknown without cost evidence.");
     doc.moveDown();
-    const weights=[112,120,67,82,82,82,65,80,80,82,135,85,120];
+    const weights=[112,120,67,82,82,82,65,80,80,82,135,85,120,90];
     const widthSum=weights.reduce((a,b)=>a+b,0);
     const widths=weights.map(w=>w*(doc.page.width-48)/widthSum);
     function line(cells,header=false) {
@@ -51,9 +72,15 @@ exports.export = async (req,res) => {
       doc.y=y+height;
     }
     line(HEADERS,true);
-    for(const row of rows)line(values(row));
+    for await (const row of rows) {
+      if (res.destroyed) throw new Error("Revenue download cancelled");
+      line(values(row));
+      // PDFKit flushes pages to the response; honour pipe backpressure.
+      if (doc.isPaused()) await once(doc, "resume", { signal: cancelled.signal });
+    }
     doc.end();
   } catch(e) {
+    document?.destroy();
     if (!res.headersSent) res.status(e.statusCode||503).json({success:false,message:e.statusCode?e.message:"Revenue export unavailable."});
     else res.destroy();
   }

@@ -157,29 +157,8 @@ test("a correction returning to an earlier amount remains a new linked adjustmen
   await service.append(rules.projectTransaction(source()));
   assert.equal(auditRows.length,3);assert.equal(auditRows.reduce((n,r)=>n+r.metadata.accounting.delta.customerPayment,0),15000);
 });
-const request=(path)=>fetch(base+path,{headers:{Authorization:"Bearer local-head-office"}});
-test("summary/history agree and serialize no source credentials or phone numbers",async()=>{
-  txRows=[source()];users=[{_id:oid(20),fullName:"Revenue Test Customer"}];commissionRows=[];
-  const history=await (await request("/transactions")).json();const sum=await(await request("/summary")).json();
-  assert.equal(history.data.total,1);assert.equal(sum.data.totals.grossRevenue,150);
-  assert.equal(history.data.items[0].customerName,"Revenue Test Customer");
-  assert.ok(!JSON.stringify(history).includes("providerResponse"));assert.ok(!JSON.stringify(history).includes("_state"));
-  assert.equal((await fetch(base+"/summary")).status,401);
-});
-test("CSV search is consistent and formula-like customer names are escaped",async()=>{
-  users=[{_id:oid(20),fullName:"=MALICIOUS()"}];
-  const res=await request("/export?format=csv&q=REV-TEST");const body=await res.text();
-  assert.equal(res.status,200);assert.ok(body.includes("'=MALICIOUS()"));assert.match(res.headers.get("content-disposition"),/\\.csv|\.csv/);
-  const empty=await(await request("/transactions?q=not-present")).json();assert.equal(empty.data.total,0);
-});
-test("Excel and PDF exports are real files and expose unknown costs explicitly",async()=>{
-  txRows=[source({serviceType:"AIRTIME",providerResponse:{financialAccounting:{providerCost:null},airtimeLifecycle:{reasonCode:"CORRELATED_PROVIDER_SUCCESS"}}})];
-  const excel=await request("/export?format=xlsx");const bytes=Buffer.from(await excel.arrayBuffer());
-  assert.equal(excel.status,200);assert.equal(bytes.subarray(0,2).toString(),"PK");
-  const Workbook=require("exceljs").Workbook;const book=new Workbook();await book.xlsx.load(bytes);
-  assert.equal(book.worksheets[0].getCell("E2").value,"UNCONFIRMED");
-  const pdf=await request("/export?format=pdf");assert.equal(pdf.status,200);assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0,5).toString(),"%PDF-");
-});
+// Reporting HTTP/export assertions now run against native MongoDB pipelines in
+// revenueReport.integration.test.js, including datasets above 10,000 rows.
 test("reconciliation only appends audits; original transaction records stay unchanged",async()=>{
   txRows=[source({_id:oid(5)})];commissionRows=[];auditRows=[];const before=JSON.stringify(txRows);
   await service.reconcile();assert.equal(JSON.stringify(txRows),before);assert.equal(auditRows.length,1);
@@ -193,8 +172,8 @@ test("manual reconciliation audits cannot leak global finance through scoped sel
 test("posted uncosted transactions never present zero as verified profit",async()=>{
   auditRows=[];txRows=[source({serviceType:"AIRTIME",providerResponse:{financialAccounting:{providerCost:null},airtimeLifecycle:{reasonCode:"CORRELATED_PROVIDER_SUCCESS"}}})];
   await service.append(rules.projectTransaction(txRows[0]));
-  const result=await service.summary({});assert.equal(result.ledger.netProfit,null);assert.equal(result.ledger.uncostedTransactions,1);
-  assert.equal((await service.ledger({})).items[0].netProfit,null);
+  assert.equal(auditRows[0].metadata.accounting.state.providerCost,null);
+  assert.equal(auditRows[0].metadata.accounting.state.netProfit,null);
 });
 test("fresh confirmations are processed even beyond the archive batch",async()=>{
   auditRows=[];txRows=Array.from({length:150},(_,n)=>source({_id:oid(n+200),updatedAt:new Date(n*1000),status:"PENDING"}));
