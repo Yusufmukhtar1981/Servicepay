@@ -121,6 +121,11 @@ function requireExactFinanceReconcilePermission(req, res, next) {
   }
   return next();
 }
+const adminSecurewaveDeposits = require("../controllers/adminSecurewaveDeposits.controller");
+router.get("/securewave-deposits", protect, adminOnly("HEAD_OFFICE"), loadStaffRole,
+  requirePermission(P.TRANSACTIONS_VIEW), adminSecurewaveDeposits.list);
+router.post("/securewave-deposits/:id/reconcile", protect, adminOnly("HEAD_OFFICE"), loadStaffRole,
+  requireExactFinanceReconcilePermission, adminSecurewaveDeposits.reconcile);
 router.use(adminAccessLog);
 // SVP access is deliberately isolated to /api/svp.  A permission assigned to
 // an SVP must never make an existing administrative route reachable.

@@ -8,6 +8,8 @@ const Transaction = require("../models/transaction.model");
 const Event = require("../models/securewaveWebhook.model");
 const Ledger = require("../models/ledgerEntry.model");
 const Notification = require("../models/notification.model");
+const Audit = require("../models/adminAuditLog.model");
+const adminDeposits = require("../controllers/adminSecurewaveDeposits.controller");
 const { createCustomerExperience } = require("../services/customerExperience.service");
 const { handleVirtualAccountWebhook } = require("../controllers/securewaveWebhook.controller");
 
@@ -43,7 +45,7 @@ test.before(async () => {
     replSet: { count: 1 }, instanceOpts: [{ args: ["--nounixsocket"] }],
   });
   await mongoose.connect(mongo.getUri());
-  await Promise.all([User.init(), Transaction.init(), Event.init(), Ledger.init(), Notification.init()]);
+  await Promise.all([User.init(), Transaction.init(), Event.init(), Ledger.init(), Notification.init(), Audit.init()]);
 });
 test.after(async () => { await mongoose.disconnect(); await mongo?.stop(); });
 test.beforeEach(async () => {
@@ -183,4 +185,131 @@ test("new funding preserves a genuine legacy sub-kobo wallet remainder", async (
   assert.equal((await invoke(payload())).code, 200);
   assert.equal((await User.findById(customer._id)).walletBalance, 1500.005);
   assert.equal(await Ledger.countDocuments(), 1);
+});
+
+test("official sender-first payload credits only its receiver and retains authenticated replay evidence", async () => {
+  await User.updateOne({ _id: customer._id }, { $set: {
+    "virtualAccount.providerCustomerId": "provider-fixture-customer",
+  } });
+  const result = await invoke({
+    transaction_id: "official-fixture", provider_reference: "bank-fixture",
+    notification_status: "payment_successful", transaction_status: "success",
+    transaction_type: "transfer", amount: 500, fees: 10, settlement_amount: 490, currency: "NGN",
+    sender: { account_number: "9876543210" },
+    receiver: { account_number: customer.virtualAccount.accountNumber },
+    customer: { customer_id: "sender-not-the-wallet-owner" },
+  });
+  assert.equal(result.code, 200);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1500);
+  const event = await Event.findOne({ transactionId: "official-fixture" }).select("+receipt");
+  assert.equal(event.accountNumber, customer.virtualAccount.accountNumber);
+  assert.equal(event.providerReference, "bank-fixture");
+  assert.equal(event.walletCreditedAmount, 500);
+  assert.ok(event.receipt.verifiedAt);
+  assert.equal((await Event.findById(event._id).lean()).receipt, undefined);
+});
+test("a processed reference with conflicting amount is never silently acknowledged as a valid duplicate", async () => {
+  assert.equal((await invoke(payload())).code, 200);
+  assert.equal((await invoke(payload({ amount: 600 }))).code, 409);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1500);
+  assert.equal(await Ledger.countDocuments(), 1);
+  assert.equal((await Event.findOne()).status, "PROCESSED");
+});
+test("the authenticated raw payload rather than a changed parsed body controls crediting", async () => {
+  assert.equal((await invoke(payload({ amount: 90000 }), { signedBody: payload() })).code, 200);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1500);
+});
+
+async function adminRequest(method, id, patch = {}) {
+  let admin = await User.findOne({ email: "deposit-admin@example.invalid" });
+  if (!admin) admin = await User.create({
+    fullName: "Isolated Deposit Administrator", email: "deposit-admin@example.invalid",
+    phone: "08060009997", password: "SandboxOnly123!", role: "HEAD_OFFICE", status: "ACTIVE",
+  });
+  const res = { code: 200, status(value) { this.code = value; return this; },
+    json(value) { this.body = value; return this; } };
+  await adminDeposits[method]({
+    user: admin, params: { id: String(id || "") }, query: {},
+    staffRole: { permissions: ["finance.reconcile"] },
+    body: { confirm: true, reason: "Isolated provider receipt recovery test" }, ...patch,
+  }, res);
+  return res;
+}
+test("Head Office recovery re-verifies retained signed bytes and atomically credits and audits once", async () => {
+  const create = Ledger.create;
+  Ledger.create = async () => { throw new Error("isolated transient ledger failure"); };
+  try { assert.equal((await invoke(payload())).code, 500); } finally { Ledger.create = create; }
+  const event = await Event.findOne();
+  assert.equal(event.status, "FAILED");
+  await adminRequest("list");
+  const attempts = await Promise.all(Array.from({ length: 4 }, () => adminRequest("reconcile", event._id)));
+  assert.ok(attempts.some(value => value.code === 200));
+  assert.equal((await User.findById(customer._id)).walletBalance, 1500);
+  assert.equal(await Transaction.countDocuments(), 1);
+  assert.equal(await Ledger.countDocuments(), 1);
+  assert.equal(await Audit.countDocuments({ "metadata.webhookId": event._id }), 1);
+  assert.equal((await adminRequest("reconcile", event._id)).code, 200);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1500);
+});
+test("legacy unsigned failed events cannot be used to fabricate provider-confirmed recovery", async () => {
+  const event = await Event.create({
+    transactionId: "legacy-failed-fixture", payload: payload(), status: "FAILED", amount: 500,
+  });
+  const result = await adminRequest("reconcile", event._id);
+  assert.equal(result.code, 409);
+  assert.match(result.body.message, /redeliver/);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1000);
+  assert.equal(await Ledger.countDocuments(), 0);
+});
+test("recovery denies customer roles and missing explicit finance permission", async () => {
+  const event = await Event.create({ transactionId: "permissions-fixture", payload: payload(), status: "FAILED" });
+  assert.equal((await adminRequest("reconcile", event._id, { user: customer })).code, 403);
+  assert.equal((await adminRequest("reconcile", event._id, { staffRole: { permissions: ["*"] } })).code, 403);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1000);
+});
+test("recovery fails closed when receipt signature or receipt bytes are changed", async () => {
+  await invoke(payload({ account_number: "9876543210" }));
+  const event = await Event.findOne().select("+receipt");
+  await Event.updateOne({ _id: event._id }, { $set: { "receipt.signature": "invalid-signature" } });
+  assert.equal((await adminRequest("reconcile", event._id)).code, 401);
+  await Event.updateOne({ _id: event._id }, { $set: { "receipt.rawPayload": "{}" } });
+  assert.equal((await adminRequest("reconcile", event._id)).code, 409);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1000);
+});
+test("Admin deposit list contains details and pagination without private raw payloads or signatures", async () => {
+  await invoke(payload());
+  const result = await adminRequest("list");
+  assert.equal(result.code, 200);
+  assert.equal(result.body.deposits.length, 1);
+  assert.equal(result.body.pagination.total, 1);
+  assert.equal(result.body.deposits[0].customerName, customer.fullName);
+  assert.equal(result.body.deposits[0].virtualAccountNumber, customer.virtualAccount.accountNumber);
+  for (const key of ["payload", "receipt", "signature", "rawPayload", "password", "token"]) {
+    assert.equal(JSON.stringify(result.body).includes(`"${key}"`), false);
+  }
+});
+test("distinct concurrent deposits preserve every credit and immutable entry", async () => {
+  const results = await Promise.all(Array.from({ length: 5 }, (_, index) =>
+    invoke(payload({ transaction_id: `distinct-fixture-${index}`, amount: 100 }))));
+  assert.ok(results.every(value => value.code === 200));
+  assert.equal((await User.findById(customer._id)).walletBalance, 1500);
+  assert.equal(await Transaction.countDocuments(), 5);
+  assert.equal(await Ledger.countDocuments(), 5);
+});
+test("non-deposit events and contradictory recipient accounts cannot credit a wallet", async () => {
+  await invoke(payload({ transaction_type: "withdrawal" }));
+  assert.equal((await invoke(payload({ receiver: { account_number: "9876543210" } }))).code, 400);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1000);
+  assert.equal(await Ledger.countDocuments(), 0);
+});
+test("bank reference aliases cannot credit the same underlying deposit twice", async () => {
+  await Promise.all([
+    invoke(payload({ transaction_id: "alias-one", provider_reference: "same-bank-deposit" })),
+    invoke(payload({ transaction_id: "alias-two", provider_reference: "same-bank-deposit" })),
+  ]);
+  assert.equal((await invoke(payload({ transaction_id: "alias-two",
+    provider_reference: "same-bank-deposit" }))).code, 200);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1500);
+  assert.equal(await Ledger.countDocuments(), 1);
+  assert.equal(await Transaction.countDocuments(), 1);
 });

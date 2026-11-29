@@ -98,6 +98,19 @@ const securewaveWebhookSchema =
         required: true,
       },
 
+      // Original provider-authenticated bytes, hidden from all normal queries.
+      // Reconciliation may replay only these bytes with their original signature.
+      receipt: {
+        type: new mongoose.Schema({
+          rawPayload: { type: String, required: true },
+          signature: { type: String, required: true },
+          digest: { type: String, required: true },
+          verifiedAt: { type: Date, required: true },
+        }, { _id: false }),
+        select: false,
+        default: undefined,
+      },
+
       processedAt: {
         type: Date,
         default: null,
