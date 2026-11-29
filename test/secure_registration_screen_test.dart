@@ -139,8 +139,12 @@ void main() {
   });
   testWidgets('changing state clears stale LGA', (t) async {
     await pump(t);
+    await submit(t);
+    expect(find.text('Select your state.'), findsOneWidget);
     await choose(t, 'reg-state', 'Lagos');
+    expect(find.text('Select your state.'), findsNothing);
     await choose(t, 'reg-lga', 'Ikeja');
+    expect(find.text('Select your LGA.'), findsNothing);
     await choose(t, 'reg-state', 'FCT');
     expect(find.text('Ikeja'), findsNothing);
   });

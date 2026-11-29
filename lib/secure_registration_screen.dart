@@ -1194,6 +1194,7 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
                   : null,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'State'),
+              autovalidateMode: AutovalidateMode.onUserInteraction,
               hint: const Text('Select State'),
               validator: _validateState,
               items: nigeriaStateLgas.keys
@@ -1218,6 +1219,7 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
                   : null,
               isExpanded: true,
               decoration: const InputDecoration(labelText: 'LGA'),
+              autovalidateMode: AutovalidateMode.onUserInteraction,
               hint: Text(selectedState.isEmpty
                   ? 'Select State first'
                   : 'Select Local Government'),
