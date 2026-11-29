@@ -1,19 +1,22 @@
 import '../services/session_store.dart';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import '../servicepay_theme.dart';
 import 'package:http/http.dart' as http;
-import 'package:http_parser/http_parser.dart';
-import 'package:image_picker/image_picker.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'marketplace_seller_orders_screen.dart';
 import 'marketplace_seller_reports_screen.dart';
+import 'seller_products/seller_product_api.dart';
+import 'seller_products/seller_product_editor_screen.dart';
+import 'seller_products/seller_review_feedback.dart';
 
 class MarketplaceSellerScreen extends StatefulWidget {
-  const MarketplaceSellerScreen({super.key});
+  const MarketplaceSellerScreen({super.key, this.productApi, this.pickImages});
+
+  /// Test seams; production uses SessionStore-backed defaults.
+  final SellerProductApi? productApi;
+  final SellerImagePicker? pickImages;
 
   @override
   State<MarketplaceSellerScreen> createState() =>
@@ -32,20 +35,8 @@ class _MarketplaceSellerScreenState extends State<MarketplaceSellerScreen> {
   final addressController = TextEditingController();
   final descriptionController = TextEditingController();
 
-  final productTitleController = TextEditingController();
-  final productDescriptionController = TextEditingController();
-  final productCategoryController = TextEditingController();
-  final productPriceController = TextEditingController();
-  final productStockController = TextEditingController();
-  final productImageController = TextEditingController();
-  final ImagePicker productImagePicker = ImagePicker();
-
   bool loading = true;
   bool savingMerchant = false;
-  bool addingProduct = false;
-  bool uploadingProductImage = false;
-  Uint8List? productImageBytes;
-  String productImageFilename = '';
 
   Map<String, dynamic>? merchant;
   List<Map<String, dynamic>> products = [];
@@ -57,7 +48,6 @@ class _MarketplaceSellerScreenState extends State<MarketplaceSellerScreen> {
   }
 
   Future<String> token() async {
-    final prefs = await SharedPreferences.getInstance();
     return (await SessionStore.readToken()) ?? '';
   }
 
@@ -177,205 +167,25 @@ class _MarketplaceSellerScreenState extends State<MarketplaceSellerScreen> {
     }
   }
 
-  Future<void> addProduct() async {
-    if (addingProduct || uploadingProductImage) return;
-
+  Future<void> openProductEditor([Map<String, dynamic>? product]) async {
     if (merchant == null) {
       showMessage('Create your seller account first.');
       return;
     }
-
-    final title = productTitleController.text.trim();
-    final price = double.tryParse(productPriceController.text.trim());
-
-    if (title.isEmpty || price == null || price <= 0) {
-      showMessage('Enter a valid product name and price.');
-      return;
-    }
-
-    if (productImageBytes == null &&
-        productImageController.text.trim().isEmpty) {
-      showMessage('Choose a product photo before saving.');
-      return;
-    }
-
-    setState(() => addingProduct = true);
-
-    try {
-      final authToken = await token();
-      if (authToken.isEmpty) {
-        showMessage('Your login session has expired. Please sign in again.');
-        return;
-      }
-
-      if (productImageController.text.trim().isEmpty) {
-        setState(() => uploadingProductImage = true);
-        productImageController.text = await uploadProductImage(authToken);
-      }
-
-      final response = await http.post(
-        Uri.parse('$baseUrl/products'),
-        headers: headers(authToken),
-        body: jsonEncode({
-          'title': title,
-          'description': productDescriptionController.text.trim(),
-          'category': productCategoryController.text.trim(),
-          'price': price,
-          'stock': int.tryParse(
-                productStockController.text.trim(),
-              ) ??
-              0,
-          'imageUrl': productImageController.text.trim(),
-        }),
-      );
-
-      final body = jsonDecode(response.body) as Map<String, dynamic>;
-
-      if (response.statusCode >= 200 &&
-          response.statusCode < 300 &&
-          body['success'] == true) {
-        productTitleController.clear();
-        productDescriptionController.clear();
-        productCategoryController.clear();
-        productPriceController.clear();
-        productStockController.clear();
-        productImageController.clear();
-        if (mounted) {
-          setState(() {
-            productImageBytes = null;
-            productImageFilename = '';
-          });
-        }
-
-        showMessage('Product added successfully.');
-        await loadSellerData();
-      } else {
-        showMessage(
-          '${body['message'] ?? 'Unable to add product.'}',
-        );
-      }
-    } catch (error) {
-      final message = error.toString().replaceFirst('Exception: ', '');
-      showMessage(
-        message.startsWith('FormatException')
-            ? 'Unable to add product.'
-            : message,
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          addingProduct = false;
-          uploadingProductImage = false;
-        });
-      }
-    }
-  }
-
-  MediaType productImageContentType(String filename) {
-    final extension = filename.split('.').last.toLowerCase();
-
-    if (extension == 'png') {
-      return MediaType('image', 'png');
-    }
-
-    if (extension == 'webp') {
-      return MediaType('image', 'webp');
-    }
-
-    return MediaType('image', 'jpeg');
-  }
-
-  Future<String> uploadProductImage(String authToken) async {
-    final bytes = productImageBytes;
-    if (bytes == null || bytes.isEmpty) {
-      throw Exception('Choose a product photo before saving.');
-    }
-
-    final request = http.MultipartRequest(
-      'POST',
-      Uri.parse('$baseUrl/products/image'),
-    );
-    request.headers['Authorization'] = 'Bearer $authToken';
-    request.files.add(
-      http.MultipartFile.fromBytes(
-        'image',
-        bytes,
-        filename: productImageFilename,
-        contentType: productImageContentType(productImageFilename),
+    final saved = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => SellerProductEditorScreen(
+          product: product,
+          api: widget.productApi,
+          pickImages: widget.pickImages,
+        ),
       ),
     );
-
-    final streamed = await request.send().timeout(
-          const Duration(seconds: 60),
-        );
-    final response = await http.Response.fromStream(streamed);
-    dynamic decoded;
-
-    try {
-      decoded = response.body.isNotEmpty ? jsonDecode(response.body) : {};
-    } catch (_) {
-      decoded = {};
-    }
-
-    if (response.statusCode < 200 ||
-        response.statusCode >= 300 ||
-        decoded is! Map ||
-        decoded['success'] != true) {
-      final message = decoded is Map
-          ? '${decoded['message'] ?? 'Unable to upload the product photo.'}'
-          : 'Unable to upload the product photo.';
-      throw Exception(message);
-    }
-
-    final imageUrl = '${decoded['imageUrl'] ?? ''}'.trim();
-    if (imageUrl.isEmpty) {
-      throw Exception(
-        'Product image storage did not return a secure image URL.',
-      );
-    }
-
-    return imageUrl;
-  }
-
-  Future<void> chooseProductImage() async {
-    if (addingProduct || uploadingProductImage) return;
-
-    try {
-      final selected = await productImagePicker.pickImage(
-        source: ImageSource.gallery,
-        imageQuality: 88,
-        maxWidth: 2000,
-        maxHeight: 2000,
-      );
-
-      if (selected == null) return;
-
-      final bytes = await selected.readAsBytes();
-      final filename = selected.name.trim().isEmpty
-          ? 'marketplace-product.jpg'
-          : selected.name.trim();
-
-      if (bytes.isEmpty) {
-        showMessage('The selected photo is empty. Choose another photo.');
-        return;
-      }
-
-      if (bytes.length > 5 * 1024 * 1024) {
-        showMessage('Marketplace product photos must be 5 MB or smaller.');
-        return;
-      }
-
-      if (mounted) {
-        setState(() {
-          productImageBytes = bytes;
-          productImageFilename = filename;
-          productImageController.clear();
-        });
-      }
-    } catch (error) {
-      showMessage(
-        error.toString().replaceFirst('Exception: ', ''),
-      );
+    if (saved == true) {
+      showMessage(product == null
+          ? 'Product submitted for review.'
+          : 'Changes submitted for review.');
+      await loadSellerData();
     }
   }
 
@@ -613,123 +423,13 @@ class _MarketplaceSellerScreenState extends State<MarketplaceSellerScreen> {
                   ),
                   if (merchant != null) ...[
                     const SizedBox(height: 28),
-                    const Text(
-                      'Add Product',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: productTitleController,
-                      decoration: decoration('Product Name *'),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: productDescriptionController,
-                      minLines: 2,
-                      maxLines: 4,
-                      decoration: decoration('Product Description'),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: productCategoryController,
-                      decoration: decoration('Category'),
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: productPriceController,
-                            keyboardType: TextInputType.number,
-                            decoration: decoration('Price (₦) *'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: productStockController,
-                            keyboardType: TextInputType.number,
-                            decoration: decoration('Stock'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: productImageController,
-                      readOnly: true,
-                      decoration: decoration('Product Photo *').copyWith(
-                        hintText: productImageBytes == null
-                            ? 'Choose a photo from this device'
-                            : 'Photo ready: $productImageFilename',
-                        suffixIcon: uploadingProductImage
-                            ? const Padding(
-                                padding: EdgeInsets.all(12),
-                                child: SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ),
-                              )
-                            : IconButton(
-                                tooltip: 'Choose product photo',
-                                onPressed: chooseProductImage,
-                                icon: const Icon(Icons.add_photo_alternate_outlined),
-                              ),
-                      ),
-                    ),
-                    if (productImageBytes != null) ...[
-                      const SizedBox(height: 12),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(16),
-                        child: Image.memory(
-                          productImageBytes!,
-                          width: double.infinity,
-                          height: 190,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const SizedBox(
-                            height: 190,
-                            child: Center(
-                              child: Text('Unable to preview this photo.'),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: addingProduct || uploadingProductImage
-                          ? null
-                          : chooseProductImage,
-                      icon: const Icon(Icons.photo_library_outlined),
-                      label: Text(
-                        productImageBytes == null
-                            ? 'Choose product photo'
-                            : 'Replace product photo',
-                      ),
-                    ),
-                    const SizedBox(height: 14),
                     SizedBox(
                       height: 52,
                       child: FilledButton.icon(
-                        onPressed: addingProduct || uploadingProductImage
-                            ? null
-                            : addProduct,
-                        icon: const Icon(
-                          Icons.add_box_rounded,
-                        ),
-                        label: Text(
-                          uploadingProductImage
-                              ? 'Uploading photo...'
-                              : addingProduct
-                                  ? 'Adding...'
-                                  : 'Add Product',
-                        ),
+                        key: const Key('seller-open-add-product'),
+                        onPressed: () => openProductEditor(),
+                        icon: const Icon(Icons.add_box_rounded),
+                        label: const Text('Add Product'),
                       ),
                     ),
                     const SizedBox(height: 28),
@@ -761,83 +461,109 @@ class _MarketplaceSellerScreenState extends State<MarketplaceSellerScreen> {
                         ),
                       )
                     else
-                      ...products.map(
-                        (product) {
-                          final imageUrl =
-                              '${product['imageUrl'] ?? ''}'.trim();
-
-                          return Card(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            child: ListTile(
-                              leading: SizedBox(
-                                width: 56,
-                                height: 56,
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(12),
-                                  child: imageUrl.isNotEmpty
-                                      ? Image.network(
-                                          imageUrl,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) =>
-                                              const ColoredBox(
-                                            color: ServicePayColors.brandSoft,
-                                            child: Icon(
-                                              Icons.inventory_2_outlined,
-                                            ),
-                                          ),
-                                        )
-                                      : const ColoredBox(
-                                          color: ServicePayColors.brandSoft,
-                                          child: Icon(
-                                            Icons.inventory_2_outlined,
-                                          ),
-                                        ),
-                                ),
-                              ),
-                              title: Text(
-                                '${product['title'] ?? 'Product'}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '₦${product['price'] ?? 0} • Stock ${product['stock'] ?? 0}',
-                              ),
-                              trailing: PopupMenuButton<String>(
-                                tooltip: 'Product options',
-                                onSelected: (value) {
-                                  if (value == 'deactivate') {
-                                    deactivateProduct(product);
-                                  }
-                                },
-                                itemBuilder: (_) => [
-                                  PopupMenuItem<String>(
-                                    enabled: false,
-                                    value: 'status',
-                                    child: Text(
-                                      '${product['status'] ?? 'ACTIVE'}',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                  ),
-                                  if ('${product['status']}'.toUpperCase() !=
-                                      'SUSPENDED')
-                                    const PopupMenuItem<String>(
-                                      value: 'deactivate',
-                                      child: Text('Deactivate product'),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                      ...products.map(_productCard),
                   ],
                   const SizedBox(height: 30),
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _productCard(Map<String, dynamic> product) {
+    final urls = productImageUrls(product);
+    final status = '${product['status'] ?? 'PENDING'}'.toUpperCase();
+    Widget placeholder() => const ColoredBox(
+          color: ServicePayColors.brandSoft,
+          child: Icon(Icons.inventory_2_outlined),
+        );
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                SizedBox(
+                  width: 60,
+                  height: 60,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: urls.isEmpty
+                        ? placeholder()
+                        : Image.network(
+                            sellerThumbnailUrl(urls.first, 160),
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => placeholder(),
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${product['title'] ?? 'Product'}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '\u20A6${product['price'] ?? 0}  |  Stock ${product['stock'] ?? 0}'
+                        '  |  ${urls.length} photo${urls.length == 1 ? '' : 's'}',
+                        style: const TextStyle(color: ServicePayColors.muted),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        status,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12,
+                          color: ServicePayColors.accent,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Product options',
+                  onSelected: (value) {
+                    if (value == 'edit') openProductEditor(product);
+                    if (value == 'deactivate') deactivateProduct(product);
+                  },
+                  itemBuilder: (_) => [
+                    const PopupMenuItem<String>(
+                      value: 'edit',
+                      child: Text('Edit and resubmit'),
+                    ),
+                    if (status != 'SUSPENDED')
+                      const PopupMenuItem<String>(
+                        value: 'deactivate',
+                        child: Text('Deactivate product'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 10, right: 8),
+              child: SellerReviewFeedback(product: product),
+            ),
+            if (SellerReviewState.of(product).needsAction)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: Key('seller-correct-${product['_id'] ?? product['id']}'),
+                  onPressed: () => openProductEditor(product),
+                  icon: const Icon(Icons.edit_outlined),
+                  label: const Text('Correct and resubmit'),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
