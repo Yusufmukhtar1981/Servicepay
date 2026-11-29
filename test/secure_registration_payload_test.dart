@@ -2,24 +2,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:servicepay_app/secure_registration_screen.dart';
 
 void main() {
-  test('registration payload includes the transaction PIN confirmation', () {
+  test('registration payload confirms the account passcode without collecting KYC or PIN', () {
     final payload = buildRegistrationPayload(
       fullName: 'Ada Okafor',
       phone: '08012345678',
       email: 'ada@example.com',
-      password: 'StrongPass1!',
-      transactionPin: '2580',
-      confirmTransactionPin: '2580',
-      dateOfBirth: '1990-01-01',
-      gender: 'FEMALE',
-      residentialAddress: '1 Test Street',
+      password: '001234',
+      confirmPassword: '001234',
       state: 'Lagos',
       lga: 'Ikeja',
-      nin: '12345678901',
     );
 
-    expect(payload['transactionPin'], '2580');
-    expect(payload['confirmTransactionPin'], '2580');
+    expect(payload['confirmPassword'], '001234');
+    expect(payload['registrationMode'], 'PASSCODE_V1');
+    for (final key in ['transactionPin','nin','bvn','dateOfBirth']) {
+      expect(payload.containsKey(key), isFalse);
+    }
   });
 
   test('registration payload includes only a non-empty validated code', () {
@@ -28,15 +26,10 @@ void main() {
         fullName: 'Ada Okafor',
         phone: '08012345678',
         email: 'ada@example.com',
-        password: 'StrongPass1!',
-        transactionPin: '2580',
-        confirmTransactionPin: '2580',
-        dateOfBirth: '1990-01-01',
-        gender: 'FEMALE',
-        residentialAddress: '1 Test Street',
+        password: '001234',
+        confirmPassword: '001234',
         state: 'Lagos',
         lga: 'Ikeja',
-        nin: '12345678901',
         referralCode: code,
       );
     }

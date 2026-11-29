@@ -59,14 +59,17 @@ abstract final class RegistrationValidators {
     return null;
   }
 
+  static String? passcode(String? value) =>
+      RegExp(r'^[0-9]{6}$').hasMatch(value ?? '')
+          ? null
+          : 'Enter exactly 6 digits (0–9).';
+
   /// Builds a confirmation validator bound to [original].
   static FormFieldValidator<String> matches(
     TextEditingController original,
     String mismatchMessage,
   ) =>
-      (v) => (v ?? '').isEmpty || v != original.text
-          ? mismatchMessage
-          : null;
+      (v) => (v ?? '').isEmpty || v != original.text ? mismatchMessage : null;
 }
 
 /// Plain themed text field used by all shared registration inputs.
@@ -195,8 +198,12 @@ class _SecretTextFieldState extends State<SecretTextField> {
 // ---- Individual basic fields (compose in any order) ----
 
 class FullNameField extends StatelessWidget {
-  const FullNameField({super.key, required this.controller, this.validator,
-      this.label = 'Full Name', this.enabled = true});
+  const FullNameField(
+      {super.key,
+      required this.controller,
+      this.validator,
+      this.label = 'Full Name',
+      this.enabled = true});
   final TextEditingController controller;
   final FormFieldValidator<String>? validator;
   final String label;
@@ -214,8 +221,12 @@ class FullNameField extends StatelessWidget {
 }
 
 class NigerianPhoneField extends StatelessWidget {
-  const NigerianPhoneField({super.key, required this.controller,
-      this.validator, this.label = 'Phone Number', this.enabled = true});
+  const NigerianPhoneField(
+      {super.key,
+      required this.controller,
+      this.validator,
+      this.label = 'Phone Number',
+      this.enabled = true});
   final TextEditingController controller;
   final FormFieldValidator<String>? validator;
   final String label;
@@ -237,8 +248,12 @@ class NigerianPhoneField extends StatelessWidget {
 }
 
 class EmailField extends StatelessWidget {
-  const EmailField({super.key, required this.controller, this.validator,
-      this.label = 'Email', this.enabled = true});
+  const EmailField(
+      {super.key,
+      required this.controller,
+      this.validator,
+      this.label = 'Email',
+      this.enabled = true});
   final TextEditingController controller;
   final FormFieldValidator<String>? validator;
   final String label;
@@ -257,8 +272,12 @@ class EmailField extends StatelessWidget {
 }
 
 class PasswordField extends StatelessWidget {
-  const PasswordField({super.key, required this.controller, this.validator,
-      this.label = 'Password', this.toggleKeyName = 'password',
+  const PasswordField(
+      {super.key,
+      required this.controller,
+      this.validator,
+      this.label = 'Password',
+      this.toggleKeyName = 'password',
       this.enabled = true});
   final TextEditingController controller;
   final FormFieldValidator<String>? validator;
@@ -278,10 +297,14 @@ class PasswordField extends StatelessWidget {
 }
 
 class ConfirmPasswordField extends StatelessWidget {
-  const ConfirmPasswordField({super.key, required this.controller,
-      required this.passwordController, this.validator,
+  const ConfirmPasswordField(
+      {super.key,
+      required this.controller,
+      required this.passwordController,
+      this.validator,
       this.label = 'Confirm Password',
-      this.toggleKeyName = 'confirmPassword', this.enabled = true});
+      this.toggleKeyName = 'confirmPassword',
+      this.enabled = true});
   final TextEditingController controller;
   final TextEditingController passwordController;
   final FormFieldValidator<String>? validator;

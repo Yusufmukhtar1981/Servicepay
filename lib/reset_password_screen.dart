@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import 'login_screen.dart';
 import 'servicepay_theme.dart';
+import 'widgets/registration_details_fields.dart';
 
 class ResetPasswordScreen extends StatefulWidget {
   final String token;
@@ -52,11 +53,11 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       return 'Enter your new password.';
     }
 
-    if (password.length < 6) {
-      return 'Password must contain at least 6 characters.';
+    if (RegistrationValidators.passcode(password) == null ||
+        RegistrationValidators.password(password) == null) {
+      return null;
     }
-
-    return null;
+    return 'Use a 6-digit passcode, or an existing-style strong password.';
   }
 
   String? validateConfirmation(
@@ -451,7 +452,8 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
               child: FilledButton.icon(
                 onPressed: isLoading ? null : resetPassword,
                 style: FilledButton.styleFrom(
-                  backgroundColor: ServicePayColors.accent, foregroundColor: ServicePayColors.onAccent,
+                  backgroundColor: ServicePayColors.accent,
+                  foregroundColor: ServicePayColors.onAccent,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
@@ -544,7 +546,8 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
           child: FilledButton.icon(
             onPressed: returnToLogin,
             style: FilledButton.styleFrom(
-              backgroundColor: ServicePayColors.accent, foregroundColor: ServicePayColors.onAccent,
+              backgroundColor: ServicePayColors.accent,
+              foregroundColor: ServicePayColors.onAccent,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
               ),
@@ -601,7 +604,8 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
           child: FilledButton(
             onPressed: returnToLogin,
             style: FilledButton.styleFrom(
-              backgroundColor: ServicePayColors.accent, foregroundColor: ServicePayColors.onAccent,
+              backgroundColor: ServicePayColors.accent,
+              foregroundColor: ServicePayColors.onAccent,
             ),
             child: const Text(
               'Return to Sign In',

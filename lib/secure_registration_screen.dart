@@ -6,7 +6,6 @@ import 'widgets/servicepay_brand_logo.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'referral_attribution_service.dart';
-import 'security_utils.dart';
 import 'servicepay_theme.dart';
 import 'login_screen.dart';
 import 'widgets/registration_details_fields.dart';
@@ -14,49 +13,25 @@ import 'widgets/registration_details_fields.dart';
 export 'widgets/registration_details_fields.dart'
     show normalizeNigerianPhone, isValidRegistrationEmail;
 
-/// Identity document used for KYC at registration.
-enum RegistrationIdentityType { nin, bvn }
-
-extension RegistrationIdentityTypeLabel on RegistrationIdentityType {
-  String get code => this == RegistrationIdentityType.bvn ? 'BVN' : 'NIN';
-}
-
 Map<String, dynamic> buildRegistrationPayload({
   required String fullName,
   required String phone,
   required String email,
   required String password,
-  required String transactionPin,
-  required String confirmTransactionPin,
-  required String dateOfBirth,
-  required String gender,
-  required String residentialAddress,
+  required String confirmPassword,
   required String state,
   required String lga,
-  required String nin,
   String? referralCode,
-  RegistrationIdentityType identityType = RegistrationIdentityType.nin,
 }) =>
     <String, dynamic>{
       'fullName': fullName,
       'phone': phone,
       'email': email,
       'password': password,
-      'transactionPin': transactionPin,
-      'confirmTransactionPin': confirmTransactionPin,
-      'dateOfBirth': dateOfBirth,
-      'gender': gender,
-      'residentialAddress': residentialAddress,
+      'confirmPassword': confirmPassword,
+      'registrationMode': 'PASSCODE_V1',
       'state': state,
       'lga': lga,
-      // `nin` carries the identity number; BVN registrations send `bvn`
-      // instead so the backend never treats a BVN as a NIN.
-      if (identityType == RegistrationIdentityType.bvn)
-        'bvn': nin
-      else
-        'nin': nin,
-      'identityType': identityType.code,
-      'kycConsent': true,
       'acceptTerms': true,
       if (referralCode != null && referralCode.isNotEmpty)
         'referralCode': referralCode,
@@ -87,31 +62,20 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
   final fullNameController = TextEditingController();
   final phoneController = TextEditingController();
   final emailController = TextEditingController();
-  final dobController = TextEditingController();
-  final addressController = TextEditingController();
   final stateController = TextEditingController();
   final lgaController = TextEditingController();
 
   final passwordController = TextEditingController();
   final confirmPasswordController = TextEditingController();
-  final pinController = TextEditingController();
-  final confirmPinController = TextEditingController();
-
-  final ninController = TextEditingController();
-  final referralController = TextEditingController();
 
   bool loading = false;
-  RegistrationIdentityType identityType = RegistrationIdentityType.nin;
   late final http.Client _client;
   late final bool _ownsClient;
   late final ReferralAttributionService _referralService;
   late final Future<void> _referralInitialization;
 
   bool acceptTerms = false;
-  bool kycConsent = false;
   ReferralAttribution? _appliedAttribution;
-
-  String gender = '';
 
   static const Map<String, List<String>> nigeriaStateLgas = {
     'Abia': [
@@ -993,7 +957,6 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
     if (!mounted || attribution == null) return;
     setState(() {
       _appliedAttribution = attribution;
-      referralController.clear();
     });
   }
 
@@ -1003,16 +966,10 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
       fullNameController,
       phoneController,
       emailController,
-      dobController,
-      addressController,
       stateController,
       lgaController,
       passwordController,
       confirmPasswordController,
-      pinController,
-      confirmPinController,
-      ninController,
-      referralController,
     ]) {
       c.dispose();
     }
@@ -1038,38 +995,14 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
   String? _validateLga(String? v) =>
       (v ?? '').isEmpty ? 'Select your LGA.' : null;
 
-  String? _validatePin(String? v) => transactionPinError((v ?? '').trim());
-
-  late final FormFieldValidator<String> _validateConfirmPin =
-      RegistrationValidators.matches(
-          pinController, 'Transaction PINs do not match.');
-
-  String? _validateIdentity(String? v) => RegExp(r'^\d{11}$').hasMatch(v ?? '')
-      ? null
-      : 'Enter a valid 11-digit ${identityType.code}.';
-
-  String? _validateDob(String? v) =>
-      (v ?? '').trim().isEmpty ? 'Date of birth is required.' : null;
-
-  String? _validateAddress(String? v) =>
-      (v ?? '').trim().length < 5 ? 'Enter your residential address.' : null;
-
   bool _validateAll() {
     final fieldsValid = _formKey.currentState?.validate() ?? false;
     if (!fieldsValid) {
       showMessage('Please correct the highlighted fields.');
       return false;
     }
-    if (gender.isEmpty) {
-      showMessage('Please select your gender.');
-      return false;
-    }
     if (!acceptTerms) {
       showMessage('Please accept the Terms and Privacy Policy.');
-      return false;
-    }
-    if (!kycConsent) {
-      showMessage('KYC verification consent is required.');
       return false;
     }
     return true;
@@ -1084,38 +1017,26 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
 
     try {
       await _referralInitialization;
-      String? referralCode = _appliedAttribution?.code;
-      if (referralCode == null || referralCode.isEmpty) {
-        final manualCode =
-            ReferralCodeNormalizer.normalize(referralController.text);
-        if (manualCode != null) {
-          final result = await _referralService.validate(manualCode);
-          if (result.isValid) referralCode = result.code;
-        }
-      }
+      final referralCode = _appliedAttribution?.code;
 
       final payload = buildRegistrationPayload(
         fullName: fullNameController.text.trim(),
         phone: normalizeNigerianPhone(phoneController.text)!,
         email: emailController.text.trim().toLowerCase(),
         password: passwordController.text,
-        transactionPin: pinController.text.trim(),
-        confirmTransactionPin: confirmPinController.text.trim(),
-        dateOfBirth: dobController.text.trim(),
-        gender: gender,
-        residentialAddress: addressController.text.trim(),
+        confirmPassword: confirmPasswordController.text,
         state: stateController.text.trim(),
         lga: lgaController.text.trim(),
-        nin: ninController.text.trim(),
-        identityType: identityType,
         referralCode: referralCode,
       );
 
-      final response = await _client.post(
-        Uri.parse('$baseUrl/auth/register'),
-        headers: {'Content-Type': 'application/json'},
-        body: jsonEncode(payload),
-      );
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/auth/register'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 30));
 
       dynamic data;
 
@@ -1132,9 +1053,6 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
         for (final controller in [
           passwordController,
           confirmPasswordController,
-          pinController,
-          confirmPinController,
-          ninController,
         ]) {
           controller.clear();
         }
@@ -1148,8 +1066,8 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
             title: const Text('Account Created'),
             content: const Text(
               'Your ServicePay account has been created successfully. '
-              'Your identity/KYC information will be processed according '
-              'to your account verification level.',
+              'Sign in with your email or phone number and your passcode. '
+              'Set your separate transaction PIN before making payments.',
             ),
             actions: [
               TextButton(
@@ -1198,48 +1116,6 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
         ),
       );
 
-  Widget field({
-    required String keyName,
-    required TextEditingController controller,
-    required String label,
-    String? Function(String?)? validator,
-    int maxLength = 80,
-  }) =>
-      RegistrationTextField(
-        key: Key('reg-$keyName'),
-        controller: controller,
-        label: label,
-        validator: validator,
-        maxLength: maxLength,
-      );
-
-  Widget identityTypeSelector() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: SegmentedButton<RegistrationIdentityType>(
-        key: const Key('reg-identityType'),
-        showSelectedIcon: false,
-        segments: const [
-          ButtonSegment(
-            value: RegistrationIdentityType.nin,
-            label: Text('NIN'),
-          ),
-          ButtonSegment(
-            value: RegistrationIdentityType.bvn,
-            label: Text('BVN'),
-          ),
-        ],
-        selected: {identityType},
-        onSelectionChanged: loading
-            ? null
-            : (s) => setState(() {
-                  identityType = s.first;
-                  ninController.clear();
-                }),
-      ),
-    );
-  }
-
   Widget referralSection() {
     if (_appliedAttribution != null) {
       return Container(
@@ -1271,28 +1147,7 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
         ),
       );
     }
-    return field(
-      keyName: 'referral',
-      controller: referralController,
-      label: 'Referral code (optional)',
-    );
-  }
-
-  Future<void> _pickDob() async {
-    FocusScope.of(context).unfocus();
-    final DateTime now = DateTime.now();
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: DateTime(now.year - 18, now.month, now.day),
-      firstDate: DateTime(1900, 1, 1),
-      lastDate: now,
-    );
-    if (picked != null) {
-      final String yyyy = picked.year.toString().padLeft(4, '0');
-      final String mm = picked.month.toString().padLeft(2, '0');
-      final String dd = picked.day.toString().padLeft(2, '0');
-      setState(() => dobController.text = '$yyyy-$mm-$dd');
-    }
+    return const SizedBox.shrink();
   }
 
   Widget registrationForm() {
@@ -1308,221 +1163,133 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-        const Align(
-          alignment: Alignment.centerLeft,
-          child: ServicePayBrandLogo(size: 52, decorative: true),
-        ),
-        const SizedBox(height: 12),
-        const Text(
-          'Create your account',
-          style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Everything on one page. Your secrets never leave this form '
-          'except over a secure connection to ServicePay.',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 20),
-        // 1-3. Shared Full Name, Phone Number, Email
-        FullNameField(
-            key: const Key('reg-fullName'), controller: fullNameController),
-        NigerianPhoneField(
-            key: const Key('reg-phone'), controller: phoneController),
-        EmailField(key: const Key('reg-email'), controller: emailController),
-        // 4. State
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: DropdownButtonFormField<String>(
-            key: const Key('reg-state'),
-            value: nigeriaStateLgas.containsKey(selectedState)
-                ? selectedState
-                : null,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'State'),
-            hint: const Text('Select State'),
-            validator: _validateState,
-            items: nigeriaStateLgas.keys
-                .map((s) => DropdownMenuItem<String>(value: s, child: Text(s)))
-                .toList(),
-            onChanged: loading
-                ? null
-                : (value) => setState(() {
-                      stateController.text = value ?? '';
-                      lgaController.clear();
-                    }),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: ServicePayBrandLogo(size: 52, decorative: true),
           ),
-        ),
-        // 5. LGA (keyed by state so it fully resets when state changes)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: DropdownButtonFormField<String>(
-            key: ValueKey('reg-lga-$selectedState'),
-            value: lgas.contains(lgaController.text.trim())
-                ? lgaController.text.trim()
-                : null,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'LGA'),
-            hint: Text(selectedState.isEmpty
-                ? 'Select State first'
-                : 'Select Local Government'),
-            validator: _validateLga,
-            items: lgas
-                .map((l) => DropdownMenuItem<String>(value: l, child: Text(l)))
-                .toList(),
-            onChanged: selectedState.isEmpty || loading
-                ? null
-                : (value) => setState(() => lgaController.text = value ?? ''),
+          const SizedBox(height: 12),
+          const Text(
+            'Create your account',
+            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
           ),
-        ),
-        // 6-7. Shared Password and Confirm Password
-        PasswordField(
-            key: const Key('reg-password'), controller: passwordController),
-        ConfirmPasswordField(
-          key: const Key('reg-confirmPassword'),
-          controller: confirmPasswordController,
-          passwordController: passwordController,
-        ),
-        // 8. PIN
-        SecretTextField(
-          key: const Key('reg-pin'),
-          controller: pinController,
-          label: 'PIN (4 digits)',
-          secretName: 'PIN',
-          toggleKeyName: 'pin',
-          keyboardType: TextInputType.number,
-          maxLength: 4,
-          inputFormatters: digits,
-          validator: _validatePin,
-        ),
-        // 9. Confirm PIN
-        SecretTextField(
-          key: const Key('reg-confirmPin'),
-          controller: confirmPinController,
-          label: 'Confirm PIN',
-          secretName: 'PIN confirmation',
-          toggleKeyName: 'confirmPin',
-          keyboardType: TextInputType.number,
-          maxLength: 4,
-          inputFormatters: digits,
-          validator: _validateConfirmPin,
-        ),
-        // 10. BVN or NIN
-        identityTypeSelector(),
-        SecretTextField(
-          key: const Key('reg-identity'),
-          controller: ninController,
-          label: 'BVN or NIN (11-digit ${identityType.code})',
-          secretName: identityType.code,
-          toggleKeyName: 'identity',
-          keyboardType: TextInputType.number,
-          maxLength: 11,
-          inputFormatters: digits,
-          validator: _validateIdentity,
-        ),
-        const SizedBox(height: 8),
-        sectionLabel('Additional details'),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: InkWell(
-            onTap: loading ? null : _pickDob,
-            child: AbsorbPointer(
-              child: TextFormField(
-                key: const Key('reg-dob'),
-                controller: dobController,
-                readOnly: true,
-                validator: _validateDob,
-                decoration: const InputDecoration(
-                  labelText: 'Date of birth',
-                  hintText: 'Select date of birth',
-                  suffixIcon: Icon(Icons.calendar_month_outlined),
-                ),
+          const SizedBox(height: 6),
+          Text(
+            'Create a 6-digit passcode to secure your account.',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          const SizedBox(height: 20),
+          // 1-3. Shared Full Name, Phone Number, Email
+          FullNameField(
+              key: const Key('reg-fullName'), controller: fullNameController),
+          NigerianPhoneField(
+              key: const Key('reg-phone'), controller: phoneController),
+          EmailField(key: const Key('reg-email'), controller: emailController),
+          // 4. State
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: DropdownButtonFormField<String>(
+              key: const Key('reg-state'),
+              value: nigeriaStateLgas.containsKey(selectedState)
+                  ? selectedState
+                  : null,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'State'),
+              hint: const Text('Select State'),
+              validator: _validateState,
+              items: nigeriaStateLgas.keys
+                  .map(
+                      (s) => DropdownMenuItem<String>(value: s, child: Text(s)))
+                  .toList(),
+              onChanged: loading
+                  ? null
+                  : (value) => setState(() {
+                        stateController.text = value ?? '';
+                        lgaController.clear();
+                      }),
+            ),
+          ),
+          // 5. LGA (keyed by state so it fully resets when state changes)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: DropdownButtonFormField<String>(
+              key: ValueKey('reg-lga-$selectedState'),
+              value: lgas.contains(lgaController.text.trim())
+                  ? lgaController.text.trim()
+                  : null,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'LGA'),
+              hint: Text(selectedState.isEmpty
+                  ? 'Select State first'
+                  : 'Select Local Government'),
+              validator: _validateLga,
+              items: lgas
+                  .map(
+                      (l) => DropdownMenuItem<String>(value: l, child: Text(l)))
+                  .toList(),
+              onChanged: selectedState.isEmpty || loading
+                  ? null
+                  : (value) => setState(() => lgaController.text = value ?? ''),
+            ),
+          ),
+          // Account passcodes remain separate from the existing transaction PIN.
+          SecretTextField(
+            key: const Key('reg-password'),
+            controller: passwordController,
+            label: 'Passcode (6 digits)',
+            secretName: 'passcode',
+            toggleKeyName: 'password',
+            keyboardType: TextInputType.number,
+            inputFormatters: digits,
+            validator: RegistrationValidators.passcode,
+            enabled: !loading,
+          ),
+          SecretTextField(
+            key: const Key('reg-confirmPassword'),
+            controller: confirmPasswordController,
+            label: 'Confirm Passcode',
+            secretName: 'passcode confirmation',
+            toggleKeyName: 'confirmPassword',
+            keyboardType: TextInputType.number,
+            inputFormatters: digits,
+            validator: RegistrationValidators.matches(
+                passwordController, 'Passcodes do not match.'),
+            enabled: !loading,
+          ),
+          referralSection(),
+          CheckboxListTile(
+            key: const Key('reg-terms'),
+            contentPadding: EdgeInsets.zero,
+            value: acceptTerms,
+            onChanged: (value) => setState(() => acceptTerms = value ?? false),
+            title: const Text(
+              'I accept the ServicePay Terms & Conditions '
+              'and Privacy Policy.',
+            ),
+            controlAffinity: ListTileControlAffinity.leading,
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            width: double.infinity,
+            height: 52,
+            child: FilledButton(
+              key: const Key('reg-submit'),
+              style: FilledButton.styleFrom(
+                backgroundColor: ServicePayColors.accent,
+                foregroundColor: ServicePayColors.onAccent,
               ),
+              onPressed: loading ? null : register,
+              child: loading
+                  ? const SizedBox(
+                      height: 22,
+                      width: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: ServicePayColors.onAccent,
+                      ),
+                    )
+                  : const Text('Create Account'),
             ),
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 14),
-          child: DropdownButtonFormField<String>(
-            key: const Key('reg-gender'),
-            value: gender.isEmpty ? null : gender,
-            decoration: const InputDecoration(labelText: 'Gender'),
-            items: const [
-              DropdownMenuItem(value: 'MALE', child: Text('Male')),
-              DropdownMenuItem(value: 'FEMALE', child: Text('Female')),
-              DropdownMenuItem(value: 'OTHER', child: Text('Other')),
-            ],
-            onChanged: loading
-                ? null
-                : (value) => setState(() => gender = value ?? ''),
-          ),
-        ),
-        field(
-          keyName: 'address',
-          controller: addressController,
-          label: 'Residential address',
-          maxLength: 160,
-          validator: _validateAddress,
-        ),
-        referralSection(),
-        Container(
-          padding: const EdgeInsets.all(14),
-          margin: const EdgeInsets.only(bottom: 8),
-          decoration: BoxDecoration(
-            color: ServicePayColors.surface,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: const Text(
-            'ServicePay requires basic identity verification to help '
-            'protect your account and support regulatory compliance. '
-            'Higher account tiers may require additional documents.',
-          ),
-        ),
-        CheckboxListTile(
-          key: const Key('reg-terms'),
-          contentPadding: EdgeInsets.zero,
-          value: acceptTerms,
-          onChanged: (value) => setState(() => acceptTerms = value ?? false),
-          title: const Text(
-            'I accept the ServicePay Terms & Conditions '
-            'and Privacy Policy.',
-          ),
-          controlAffinity: ListTileControlAffinity.leading,
-        ),
-        CheckboxListTile(
-          key: const Key('reg-kyc'),
-          contentPadding: EdgeInsets.zero,
-          value: kycConsent,
-          onChanged: (value) => setState(() => kycConsent = value ?? false),
-          title: const Text(
-            'I consent to ServicePay using the information provided '
-            'for identity and KYC verification.',
-          ),
-          controlAffinity: ListTileControlAffinity.leading,
-        ),
-        const SizedBox(height: 16),
-        SizedBox(
-          width: double.infinity,
-          height: 52,
-          child: FilledButton(
-            key: const Key('reg-submit'),
-            style: FilledButton.styleFrom(
-              backgroundColor: ServicePayColors.accent,
-              foregroundColor: ServicePayColors.onAccent,
-            ),
-            onPressed: loading ? null : register,
-            child: loading
-                ? const SizedBox(
-                    height: 22,
-                    width: 22,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: ServicePayColors.onAccent,
-                    ),
-                  )
-                : const Text('Create Account'),
-          ),
-        ),
         ],
       ),
     );

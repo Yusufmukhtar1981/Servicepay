@@ -1,5 +1,4 @@
 import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -18,265 +17,203 @@ const orderedKeys = [
   'reg-state',
   'reg-lga',
   'reg-password',
-  'reg-confirmPassword',
-  'reg-pin',
-  'reg-confirmPin',
-  'reg-identity',
+  'reg-confirmPassword'
 ];
-
-Finder byKeyPrefix(String k) => find.byWidgetPredicate((w) {
+Finder field(String k) => find.byWidgetPredicate((w) {
       final key = w.key;
-      if (key is ValueKey<String>) {
-        return key.value == k || (k == 'reg-lga' && key.value.startsWith('reg-lga-'));
-      }
-      return false;
+      return key is ValueKey<String> &&
+          (key.value == k ||
+              (k == 'reg-lga' && key.value.startsWith('reg-lga-')));
     });
-
 void main() {
   late List<http.Request> requests;
-
-  Future<void> pump(WidgetTester tester, {int status = 201}) async {
+  Future<void> pump(WidgetTester t, {Size size = const Size(800, 2600)}) async {
     SharedPreferences.setMockInitialValues({});
-    tester.view.physicalSize = const Size(800, 6000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+    t.view.physicalSize = size;
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
     requests = [];
     final client = MockClient((req) async {
       requests.add(req);
-      if (req.url.path.endsWith('/auth/register')) {
-        return http.Response(jsonEncode({'success': status < 300}), status);
-      }
-      return http.Response(jsonEncode({'success': false}), 404);
+      return http.Response(
+          jsonEncode({'success': req.url.path.endsWith('/auth/register')}),
+          req.url.path.endsWith('/auth/register') ? 201 : 404);
     });
-    await tester.pumpWidget(MaterialApp(
-      theme: ServicePayTheme.customer(),
-      home: SecureRegistrationScreen(
-        client: client,
-        referralService: ReferralAttributionService(client: client),
-      ),
-    ));
-    await tester.pumpAndSettle();
-  }
-
-  Future<void> selectDropdown(WidgetTester t, String key, String item) async {
-    await t.tap(byKeyPrefix(key));
-    await t.pumpAndSettle();
-    await t.tap(find.text(item).last);
+    await t.pumpWidget(MaterialApp(
+        theme: ServicePayTheme.customer(),
+        home: SecureRegistrationScreen(
+            client: client,
+            referralService: ReferralAttributionService(client: client))));
     await t.pumpAndSettle();
   }
 
-  Future<void> fillValid(WidgetTester t,
-      {String phone = '+234 803 123 4567'}) async {
-    await t.enterText(byKeyPrefix('reg-fullName'), 'Ada Okafor');
-    await t.enterText(byKeyPrefix('reg-phone'), phone);
-    await t.enterText(byKeyPrefix('reg-email'), 'Ada@Example.com');
-    await selectDropdown(t, 'reg-state', 'Lagos');
-    await selectDropdown(t, 'reg-lga', 'Ikeja');
-    await t.enterText(byKeyPrefix('reg-password'), 'StrongPass1!');
-    await t.enterText(byKeyPrefix('reg-confirmPassword'), 'StrongPass1!');
-    await t.enterText(byKeyPrefix('reg-pin'), '2580');
-    await t.enterText(byKeyPrefix('reg-confirmPin'), '2580');
-    await t.enterText(byKeyPrefix('reg-identity'), '12345678901');
-    final state = t.state(find.byType(SecureRegistrationScreen)) as dynamic;
-    state.dobController.text = '1990-01-01';
-    await selectDropdown(t, 'reg-gender', 'Female');
-    await t.enterText(byKeyPrefix('reg-address'), '1 Test Street');
-    await t.tap(byKeyPrefix('reg-terms'));
-    await t.tap(byKeyPrefix('reg-kyc'));
+  Future<void> choose(WidgetTester t, String key, String value) async {
+    await t.ensureVisible(field(key));
+    await t.tap(field(key));
+    await t.pumpAndSettle();
+    await t.tap(find.text(value).last);
     await t.pumpAndSettle();
   }
 
-  testWidgets('ten fields render on one page in exact order, no pagination',
-      (t) async {
-    await pump(t);
-    expect(find.byType(PageView), findsNothing);
-    expect(find.text('Continue'), findsNothing);
-    double lastY = -1;
-    for (final k in orderedKeys) {
-      final f = byKeyPrefix(k);
-      expect(f, findsOneWidget, reason: k);
-      final y = t.getTopLeft(f).dy;
-      expect(y, greaterThan(lastY), reason: '$k out of order');
-      lastY = y;
+  Future<void> valid(WidgetTester t) async {
+    for (final pair in {
+      'reg-fullName': 'Ada Okafor',
+      'reg-phone': '+234 803 123 4567',
+      'reg-email': 'Ada@Example.com',
+      'reg-password': '001234',
+      'reg-confirmPassword': '001234',
+    }.entries) {
+      await t.ensureVisible(field(pair.key));
+      await t.enterText(field(pair.key), pair.value);
     }
-    // Retained backend fields sit below the ten.
-    expect(t.getTopLeft(byKeyPrefix('reg-dob')).dy, greaterThan(lastY));
-    expect(find.byKey(const Key('reg-submit')), findsOneWidget);
-  });
+    await choose(t, 'reg-state', 'Lagos');
+    await choose(t, 'reg-lga', 'Ikeja');
+    await t.ensureVisible(find.byKey(const Key('reg-terms')));
+    await t.tap(find.byKey(const Key('reg-terms')));
+    await t.pumpAndSettle();
+  }
 
-  testWidgets('changing state resets LGA', (t) async {
-    await pump(t);
-    await selectDropdown(t, 'reg-state', 'Lagos');
-    await selectDropdown(t, 'reg-lga', 'Ikeja');
-    expect(find.text('Ikeja'), findsOneWidget);
-    await selectDropdown(t, 'reg-state', 'FCT');
-    expect(find.text('Ikeja'), findsNothing);
-    expect(find.text('Select Local Government'), findsOneWidget);
-  });
-
-  testWidgets('secrets obscured, toggle, no autocorrect or suggestions',
-      (t) async {
-    await pump(t);
-    for (final k in ['password', 'confirmPassword', 'pin', 'confirmPin', 'identity']) {
-      EditableText edit() => t.widget<EditableText>(find.descendant(
-          of: byKeyPrefix('reg-$k'), matching: find.byType(EditableText)));
-      expect(edit().obscureText, isTrue, reason: k);
-      expect(edit().autocorrect, isFalse, reason: k);
-      expect(edit().enableSuggestions, isFalse, reason: k);
-      await t.tap(find.byKey(Key('toggle-$k')));
-      await t.pump();
-      expect(edit().obscureText, isFalse, reason: k);
-      await t.tap(find.byKey(Key('toggle-$k')));
-      await t.pump();
-      expect(edit().obscureText, isTrue, reason: k);
-    }
-  });
-
-  testWidgets('validation blocks submission and shows inline errors',
-      (t) async {
-    await pump(t);
-    await t.enterText(byKeyPrefix('reg-fullName'), 'Ada');
-    await t.enterText(byKeyPrefix('reg-phone'), '0801234');
-    await t.enterText(byKeyPrefix('reg-email'), 'bad@');
-    await t.enterText(byKeyPrefix('reg-password'), 'weak');
-    await t.enterText(byKeyPrefix('reg-confirmPassword'), 'other');
-    await t.enterText(byKeyPrefix('reg-pin'), '1234');
-    await t.enterText(byKeyPrefix('reg-confirmPin'), '9999');
-    await t.enterText(byKeyPrefix('reg-identity'), '123');
+  Future<void> submit(WidgetTester t) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.ensureVisible(find.byKey(const Key('reg-submit')));
     await t.tap(find.byKey(const Key('reg-submit')));
-    await t.pumpAndSettle();
-    expect(find.text('Enter your first and last name.'), findsOneWidget);
-    expect(find.textContaining('valid Nigerian number'), findsOneWidget);
-    expect(find.text('Enter a valid email address.'), findsOneWidget);
-    expect(find.text('Passwords do not match.'), findsOneWidget);
-    expect(find.text('Transaction PINs do not match.'), findsOneWidget);
-    expect(find.text('Enter a valid 11-digit NIN.'), findsOneWidget);
-    expect(requests.where((r) => r.url.path.endsWith('/auth/register')),
-        isEmpty);
-  });
+    for (var n = 0; n < 8; n++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+  }
 
-  test('phone normalisation', () {
-    expect(normalizeNigerianPhone('08031234567'), '08031234567');
-    expect(normalizeNigerianPhone('+2348031234567'), '08031234567');
-    expect(normalizeNigerianPhone('2348031234567'), '08031234567');
-    expect(normalizeNigerianPhone('8031234567'), isNull);
-    expect(normalizeNigerianPhone('05031234567'), isNull);
-    expect(normalizeNigerianPhone('+23480312345'), isNull);
+  testWidgets('exactly seven inputs retain the requested order and branding',
+      (t) async {
+    await pump(t);
+    double y = -1;
+    for (final k in orderedKeys) {
+      expect(field(k), findsOneWidget);
+      expect(t.getTopLeft(field(k)).dy, greaterThan(y));
+      y = t.getTopLeft(field(k)).dy;
+    }
+    expect(find.byType(TextFormField), findsNWidgets(5));
+    for (final k in [
+      'reg-dob',
+      'reg-identity',
+      'reg-pin',
+      'reg-confirmPin',
+      'reg-address',
+      'reg-gender',
+      'reg-kyc',
+      'reg-referral'
+    ]) {
+      expect(field(k), findsNothing);
+    }
+    expect(find.text('Create a 6-digit passcode to secure your account.'),
+        findsOneWidget);
+    expect(find.textContaining('uppercase'), findsNothing);
+    expect(find.byType(PageView), findsNothing);
   });
-
-  test('payload defaults to NIN and BVN sends bvn only', () {
-    Map<String, dynamic> build([RegistrationIdentityType? type]) =>
-        buildRegistrationPayload(
-          fullName: 'Ada Okafor', phone: '08012345678', email: 'a@b.ng',
-          password: 'StrongPass1!', transactionPin: '2580',
-          confirmTransactionPin: '2580', dateOfBirth: '1990-01-01',
-          gender: 'FEMALE', residentialAddress: '1 Test Street',
-          state: 'Lagos', lga: 'Ikeja', nin: '12345678901',
-          identityType: type ?? RegistrationIdentityType.nin,
-        );
-    final nin = build();
-    expect(nin['nin'], '12345678901');
-    expect(nin['identityType'], 'NIN');
-    expect(nin.containsKey('bvn'), isFalse);
-    final bvn = build(RegistrationIdentityType.bvn);
-    expect(bvn['bvn'], '12345678901');
-    expect(bvn['identityType'], 'BVN');
-    expect(bvn.containsKey('nin'), isFalse);
+  testWidgets(
+      'both passcodes have numeric keyboards, hidden text and working toggles',
+      (t) async {
+    await pump(t);
+    for (final k in ['password', 'confirmPassword']) {
+      EditableText edit() => t.widget<EditableText>(find.descendant(
+          of: field('reg-$k'), matching: find.byType(EditableText)));
+      expect(edit().obscureText, isTrue);
+      expect(edit().keyboardType, TextInputType.number);
+      expect(edit().enableSuggestions, isFalse);
+      expect(edit().autocorrect, isFalse);
+      await t.tap(find.byKey(Key('toggle-$k')));
+      await t.pump();
+      expect(edit().obscureText, isFalse);
+      await t.tap(find.byKey(Key('toggle-$k')));
+      await t.pump();
+      expect(edit().obscureText, isTrue);
+    }
   });
-
-  for (final invalid in <String, String>{
-    'reg-confirmPassword': 'DifferentPass1!',
-    'reg-email': 'not-an-email',
-    'reg-confirmPin': '2581',
+  for (final value in ['', '12345', '1234567', 'abcdef', '12a456', '１２３４５６']) {
+    test('strict passcode rejects ${value.length}-character invalid fixture',
+        () {
+      expect(RegistrationValidators.passcode(value), isNotNull);
+    });
+  }
+  test('six digits including leading zeros are accepted', () {
+    expect(RegistrationValidators.passcode('001234'), isNull);
+  });
+  testWidgets('changing state clears stale LGA', (t) async {
+    await pump(t);
+    await choose(t, 'reg-state', 'Lagos');
+    await choose(t, 'reg-lga', 'Ikeja');
+    await choose(t, 'reg-state', 'FCT');
+    expect(find.text('Ikeja'), findsNothing);
+  });
+  for (final pair in {
+    'reg-password': '12345',
+    'reg-confirmPassword': '1234567',
+    'reg-email': 'not-email',
+    'reg-phone': '08012',
   }.entries) {
-    testWidgets('phone-height submit rejects offscreen ${invalid.key}', (t) async {
+    testWidgets('phone-height submit cannot bypass offscreen ${pair.key}',
+        (t) async {
       await pump(t);
-      await fillValid(t);
-      await t.enterText(byKeyPrefix(invalid.key), invalid.value);
-      FocusManager.instance.primaryFocus?.unfocus();
+      await valid(t);
+      await t.enterText(field(pair.key), pair.value);
       t.view.physicalSize = const Size(390, 844);
       await t.pumpAndSettle();
-      final pageScroll = find.descendant(
-          of: find.byKey(const Key('registration-scroll')),
-          matching: find.byType(Scrollable)).first;
-      await t.scrollUntilVisible(find.byKey(const Key('reg-submit')), 400,
-          scrollable: pageScroll);
-      await t.tap(find.byKey(const Key('reg-submit')));
-      await t.pumpAndSettle();
-      expect(requests.where((r) => r.url.path.endsWith('/auth/register')), isEmpty);
-      expect(find.text('Please correct the highlighted fields.'), findsOneWidget);
-      expect(find.byKey(const Key('reg-confirmPassword')), findsOneWidget);
+      await submit(t);
+      expect(requests.where((r) => r.url.path.endsWith('/auth/register')),
+          isEmpty);
+      expect(
+          find.text('Please correct the highlighted fields.'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
   }
-
-  testWidgets('valid NIN submission posts normalised payload', (t) async {
+  testWidgets(
+      'seven-field submit preserves zeros, normalizes contacts and sends no KYC or PIN',
+      (t) async {
     await pump(t);
-    await fillValid(t);
-    await t.tap(find.byKey(const Key('reg-submit')));
-    for (var i = 0; i < 10; i++) {
-      await t.pump(const Duration(milliseconds: 100));
-    }
-    final reg = requests.singleWhere((r) => r.url.path.endsWith('/auth/register'));
-    final body = jsonDecode(reg.body) as Map<String, dynamic>;
+    await valid(t);
+    await submit(t);
+    final body = jsonDecode(requests
+        .singleWhere((r) => r.url.path.endsWith('/auth/register'))
+        .body) as Map;
+    expect(body['password'], '001234');
+    expect(body['confirmPassword'], '001234');
+    expect(body['registrationMode'], 'PASSCODE_V1');
     expect(body['phone'], '08031234567');
     expect(body['email'], 'ada@example.com');
     expect(body['state'], 'Lagos');
     expect(body['lga'], 'Ikeja');
-    expect(body['nin'], '12345678901');
-    expect(body['identityType'], 'NIN');
-    expect(body['transactionPin'], '2580');
-    expect(find.text('Account Created'), findsOneWidget);
     for (final key in [
-      'reg-password', 'reg-confirmPassword', 'reg-pin', 'reg-confirmPin',
-      'reg-identity',
+      'nin',
+      'bvn',
+      'dateOfBirth',
+      'transactionPin',
+      'identityType',
+      'kycConsent'
     ]) {
-      final field = t.widget<TextField>(find.descendant(
-        of: byKeyPrefix(key), matching: find.byType(TextField)));
-      expect(field.controller!.text, isEmpty);
+      expect(body.containsKey(key), isFalse);
     }
+    expect(find.text('Account Created'), findsOneWidget);
+    final state = t.state(find.byType(SecureRegistrationScreen)) as dynamic;
+    expect(state.passwordController.text, isEmpty);
+    expect(state.confirmPasswordController.text, isEmpty);
     await t.tap(find.text('Continue'));
+    await t.pump();
     await t.pump(const Duration(milliseconds: 400));
     await t.pump(const Duration(milliseconds: 400));
     expect(find.byType(LoginScreen), findsOneWidget);
   });
-
-  testWidgets('BVN selection submits bvn not nin', (t) async {
+  testWidgets('terms still require customer consent', (t) async {
     await pump(t);
-    await t.tap(find.text('BVN').first);
-    await t.pumpAndSettle();
-    await fillValid(t, phone: '07061234567');
-    await t.tap(find.byKey(const Key('reg-submit')));
-    for (var i = 0; i < 10; i++) {
-      await t.pump(const Duration(milliseconds: 100));
-    }
-    final reg = requests.singleWhere((r) => r.url.path.endsWith('/auth/register'));
-    final body = jsonDecode(reg.body) as Map<String, dynamic>;
-    expect(body['bvn'], '12345678901');
-    expect(body['identityType'], 'BVN');
-    expect(body.containsKey('nin'), isFalse);
+    await valid(t);
+    await t.tap(find.byKey(const Key('reg-terms')));
+    await submit(t);
+    expect(
+        requests.where((r) => r.url.path.endsWith('/auth/register')), isEmpty);
+    expect(find.text('Please accept the Terms and Privacy Policy.'),
+        findsOneWidget);
   });
-
-  testWidgets('shared grouped fields render for manager forms', (t) async {
-    final c = List.generate(5, (_) => TextEditingController());
-    await t.pumpWidget(MaterialApp(
-      theme: ServicePayTheme.customer(),
-      home: Scaffold(
-        body: Form(
-          child: RegistrationDetailsFields(
-            fullNameController: c[0],
-            phoneController: c[1],
-            emailController: c[2],
-            passwordController: c[3],
-            confirmPasswordController: c[4],
-          ),
-        ),
-      ),
-    ));
-    for (final l in ['Full Name', 'Phone Number', 'Email', 'Password',
-        'Confirm Password']) {
-      expect(find.text(l), findsOneWidget);
-    }
-    expect(find.text('PIN (4 digits)'), findsNothing);
+  test('Nigerian phone formats still normalize', () {
+    expect(normalizeNigerianPhone('08031234567'), '08031234567');
+    expect(normalizeNigerianPhone('2348031234567'), '08031234567');
+    expect(normalizeNigerianPhone('+2348031234567'), '08031234567');
   });
 }

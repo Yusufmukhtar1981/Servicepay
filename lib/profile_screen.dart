@@ -1176,7 +1176,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             icon: Icons.lock_outline_rounded,
                             title: 'Change Password',
                             subtitle:
-                                'Use a strong password unique to ServicePay',
+                                'Keep your account password or passcode private',
                             onTap: openChangePassword,
                           ),
                           _ProfileActionTile(
@@ -2782,8 +2782,9 @@ class _ChangePasswordSheetState extends State<_ChangePasswordSheet> {
                     });
                   },
                   validator: (value) {
-                    if (value == null || !isStrongPassword(value)) {
-                      return 'Password must be 8+ characters and include uppercase, lowercase, number and special character.';
+                    if (value == null || (!RegExp(r'^[0-9]{6}$').hasMatch(value) &&
+                        !isStrongPassword(value))) {
+                      return 'Use a 6-digit passcode, or an existing-style strong password.';
                     }
 
                     return null;
