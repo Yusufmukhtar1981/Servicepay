@@ -1,5 +1,6 @@
 const axios = require("axios");
 const Transaction = require("../models/transaction.model");
+const { measureDataStage: timed } = require("./dataPerformance.service");
 
 const DEFAULT_BASE_URL = "https://telecomabode.com.ng/api";
 const DEFAULT_TIMEOUT_MS = 30000;
@@ -753,6 +754,8 @@ const createTelecomAbodeService = ({
         },
         ...(data === undefined ? {} : { data }),
         timeout: requestTimeout,
+        // A redirected paid POST must not be transparently submitted again.
+        ...(method === "POST" && endpoint === "/data" ? { maxRedirects: 0 } : {}),
         validateStatus: () => true,
       });
     } catch (error) {
@@ -834,12 +837,16 @@ const createTelecomAbodeService = ({
   );
 
   const getDataPlans = async () => {
+    // Independent read-only endpoints; no plan is admitted until both results
+    // pass the existing authoritative metadata validation.
+    const [networks, planResponse] = await Promise.all([
+      timed("provider.data_networks_http", getDataNetworks),
+      timed("provider.data_plans_http", () => request({ method: "GET", endpoint: "/data_plans" })),
+    ]);
+    const plans = normalizeDataPlans(planResponse, networks);
+    // Keep the last validated map available to already-admitted purchases
+    // during refresh. Replace it synchronously only after full validation.
     dataPlanMetadata.clear();
-    const networks = await getDataNetworks();
-    const plans = normalizeDataPlans(
-      await request({ method: "GET", endpoint: "/data_plans" }),
-      networks
-    );
     for (const plan of plans) {
       dataPlanMetadata.set(Number(plan.id), {
         plan_id: Number(plan.id),
@@ -957,7 +964,7 @@ const createTelecomAbodeService = ({
     });
     // Consuming the durable claim is a single MongoDB CAS, not a read followed
     // by an HTTP call. Two workers must never send the same paid request.
-    const durableClaim = await transactionModel.findOneAndUpdate({
+    const durableClaim = await timed("db.durable_dispatch_claim", () => transactionModel.findOneAndUpdate({
       _id: transactionId,
       reference: payload["request-id"],
       providerRequestId: payload["request-id"],
@@ -982,7 +989,7 @@ const createTelecomAbodeService = ({
           amountRequired: false, fields: Object.keys(payload),
         },
       },
-    }, { new: true });
+    }, { new: true }));
     if (!durableClaim) {
       throw new TelecomAbodeError(
         "Telecom Abode DATA dispatch requires a persisted one-shot dispatch claim.",
@@ -1009,12 +1016,12 @@ const createTelecomAbodeService = ({
     } });
     let response;
     try {
-      response = await request({
+      response = await timed("provider.data_http", () => request({
         method: "POST",
         endpoint: "/data",
         data: payload,
         returnDataHttpResponse: true,
-      });
+      }));
     } catch (error) {
       recordAudit({ event: "HTTP_FAILURE", httpStatus: error.statusCode || null,
         outcome: "UNCONFIRMED" });
@@ -1045,14 +1052,14 @@ const createTelecomAbodeService = ({
     const targetRequestId = requiredText(requestId, "request-id");
     let data;
     try {
-      const response = await request({
+      const response = await timed("provider.data_status_http", () => request({
         method: "GET",
         endpoint: `/transaction/${encodeURIComponent(targetRequestId)}`,
         returnDataHttpResponse: true,
         // Status queries must not occupy a recovery slot for a full purchase
         // timeout. An unavailable lookup remains UNKNOWN, never refundable.
         requestTimeout: Math.min(timeout, 10000),
-      });
+      }));
       if (response.httpStatus === 202) {
         throw new TelecomAbodeError(
           "Telecom Abode transaction lookup is pending; no terminal outcome is established.",

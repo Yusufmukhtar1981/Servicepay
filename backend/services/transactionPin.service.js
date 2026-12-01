@@ -170,7 +170,8 @@ const setTransactionPin = async (
   return { user, transactionPinSet: true };
 };
 
-const verifyTransactionPin = async (userId, enteredPin, { session } = {}) => {
+const verifyTransactionPin = async (userId, enteredPin,
+  { session, comparePin = (pin, hash) => bcrypt.compare(pin, hash) } = {}) => {
   const pin = String(enteredPin || "").trim();
   if (!/^\d{4}$/.test(pin)) {
     throw pinError(
@@ -192,7 +193,8 @@ const verifyTransactionPin = async (userId, enteredPin, { session } = {}) => {
   const reservation = await reservePinAttempt(user);
   const storedPin = user.transactionPin;
   const correct = bcryptHash(storedPin)
-    ? await bcrypt.compare(pin, storedPin)
+    ? await require("./dataPerformance.service").measureDataStage("security.pin_hash",
+      () => comparePin(pin, storedPin))
     : pin === storedPin;
   if (!correct) {
     if (Number(reservation.transactionPinFailedAttempts || 0) >= MAX_FAILED_ATTEMPTS) {

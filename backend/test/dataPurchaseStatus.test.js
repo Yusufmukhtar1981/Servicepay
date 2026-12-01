@@ -51,3 +51,22 @@ test("staff and malformed request keys cannot query DATA custody", async () => {
     assert.ok([400, 403].includes(res.http));
   }
 });
+
+test("recorded-only refresh never invokes reconciliation or changes unknown custody", async () => {
+  let calls = 0;
+  const res = response();
+  await createDataPurchaseStatus({
+    lookup: async () => ({
+      provider: "TELECOM_ABODE", serviceType: "DATA", status: "PENDING",
+      dispatchStatus: "UNKNOWN", dispatchClaimedAt: new Date(),
+      reference: "DATA-original", providerRequestId: "DATA-original",
+    }),
+    reconcile: async () => { calls++; throw new Error("must not query provider"); },
+  })({ ...request, query: { recordedOnly: "true" } }, res);
+  assert.equal(calls, 0);
+  assert.equal(res.body.success, false);
+  assert.equal(res.body.status, "UNKNOWN");
+  assert.equal(res.body.pending, true);
+  assert.equal(res.body.reference, "DATA-original");
+  assert.equal(res.body.allowSeparatePurchase, false);
+});

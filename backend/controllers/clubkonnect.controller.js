@@ -1,5 +1,7 @@
 const axios = require("axios");
 const mongoose = require("mongoose");
+const { measureDataStage: timed, traceDataHandler, bindDataReference } =
+  require("../services/dataPerformance.service");
 
 const {
   postDebit,
@@ -33,10 +35,6 @@ const {
   issueDataPlanQuote,
   verifyDataPlanQuote,
 } = require("../services/dataPlanQuote.service");
-const {
-  processTelecomAbodeDataCommissionEffect,
-  safeErrorCode: safeTelecomAbodeEffectErrorCode,
-} = require("../services/telecomAbodeDataCommissionRecovery.service");
 
 const AIRTIME_URL = "https://www.nellobytesystems.com/APIAirtimeV1.asp";
 
@@ -826,48 +824,7 @@ const runDataSuccessEffects = async ({
   }
 };
 
-const runTelecomAbodeSuccessEffectsOnce = async ({
-  transaction,
-  customer,
-  networkCode,
-  mobileNumber,
-  selectedPlan,
-}) => {
-  try {
-    const commissionEffect = await processTelecomAbodeDataCommissionEffect(
-      transaction._id,
-    );
-    if (["RETRY_PENDING", "BLOCKED"].includes(commissionEffect?.status)) {
-      console.error("TELECOM ABODE DATA COMMISSION EFFECT DEFERRED:", {
-        code: commissionEffect.errorCode || "DATA_COMMISSION_EFFECT_DEFERRED",
-      });
-    }
-  } catch (error) {
-    console.error("TELECOM ABODE DATA COMMISSION EFFECT DEFERRED:", {
-      code: safeTelecomAbodeEffectErrorCode(error),
-    });
-  }
-
-  const claimed = await Transaction.findOneAndUpdate(
-    {
-      _id: transaction._id,
-      provider: "TELECOM_ABODE",
-      serviceType: "DATA",
-      status: "SUCCESSFUL",
-      "providerResponse.dataSuccessEffectsStarted": { $ne: true },
-    },
-    { $set: { "providerResponse.dataSuccessEffectsStarted": true } },
-    { new: true },
-  ).lean();
-  if (!claimed) return false;
-  await runDataReferralSuccessEffect({
-    transaction: claimed,
-    customer,
-  });
-  return true;
-};
-
-exports.buyData = async (req, res) => {
+const buyData = async (req, res) => {
   let transaction = null;
   let customer = null;
   let dispatchClaimed = false;
@@ -1059,12 +1016,13 @@ exports.buyData = async (req, res) => {
       });
     }
 
-    const existing = await Transaction.findOne({
+    const existing = await timed("db.existing_request", () => Transaction.findOne({
       customerId: req.user._id,
       serviceType: "DATA",
       idempotencyKey,
-    });
+    }));
     if (existing) {
+      bindDataReference(existing.reference);
       return returnExisting(
         existing,
         networkCode,
@@ -1076,14 +1034,14 @@ exports.buyData = async (req, res) => {
       );
     }
 
-    if (!(await hasCustomerDataIdempotencyIndex())) {
+    if (!(await timed("db.idempotency_index", hasCustomerDataIdempotencyIndex))) {
       return res.status(503).json({
         success: false,
         message: "Data purchases are temporarily unavailable because the retry-key uniqueness index is not ready.",
       });
     }
 
-    const providerConfig = await getServiceConfig("DATA");
+    const providerConfig = await timed("db.provider_configuration", () => getServiceConfig("DATA"));
     const selectedProvider = String(providerConfig.primaryProvider || "").toUpperCase();
     const selectedProviderState = providerConfig.providerStates.find(
       (item) => item.provider === selectedProvider,
@@ -1120,7 +1078,7 @@ exports.buyData = async (req, res) => {
         message: "The selected Data plan requires a valid signed quote. Refresh the plans before purchasing.",
       });
     }
-    const catalogPlan = (await getCatalog(networkCode)).find(
+    const catalogPlan = (await timed("catalog.read", () => getCatalog(networkCode))).find(
       (plan) => plan.code === selectedPlan,
     );
     if (!catalogPlan) {
@@ -1136,12 +1094,17 @@ exports.buyData = async (req, res) => {
       networkId: catalogPlan.providerNetworkId,
     };
     const providerPrice = Number(catalogPlan.price);
-    const pricingContext = await BusinessPricing.context(req.user, req.body.businessKind, "data");
-    const override = await DataPriceOverride.findOne({
-      networkCode,
-      planCode: catalogPlan.pricingCode || selectedPlan,
-      active: true,
-    }).lean();
+    // These preflight reads are independent. Authoritative price/access locks
+    // are still rechecked sequentially inside the financial transaction.
+    const [pricingContext, override] = await Promise.all([
+      timed("db.pricing_context", () =>
+        BusinessPricing.context(req.user, req.body.businessKind, "data")),
+      timed("db.price_read", () => DataPriceOverride.findOne({
+        networkCode,
+        planCode: catalogPlan.pricingCode || selectedPlan,
+        active: true,
+      }).lean()),
+    ]);
     const dataAmount = BusinessPricing.dataPrice(override, pricingContext.category, providerPrice);
     if (!Number.isFinite(dataAmount) || dataAmount <= 0) {
       return res.status(409).json({
@@ -1178,7 +1141,7 @@ exports.buyData = async (req, res) => {
       });
     }
 
-    const admissionProviderConfig = await getServiceConfig("DATA");
+    const admissionProviderConfig = await timed("db.provider_recheck", () => getServiceConfig("DATA"));
     const admissionProviderState = admissionProviderConfig.providerStates.find(
       (item) => item.provider === selectedProvider,
     );
@@ -1199,12 +1162,13 @@ exports.buyData = async (req, res) => {
     let admissionRejected = false;
     let admissionPriceChanged = false;
     try {
-      await session.withTransaction(async () => {
+      await timed("db.admission_transaction", () => session.withTransaction(async () => {
         admissionPriceChanged = false;
-        const currentContext = await BusinessPricing.context(req.user, req.body.businessKind, "data", session, { lock: true });
+        const currentContext = await timed("db.business_access_lock", () =>
+          BusinessPricing.context(req.user, req.body.businessKind, "data", session, { lock: true }));
         if (currentContext.category !== pricingContext.category) throw Object.assign(new Error("Business access changed."),
           { status: 409, code: "NETWORK_CONFLICT" });
-        const currentPrice = await DataPriceOverride.findOneAndUpdate({
+        const currentPrice = await timed("db.price_lock", () => DataPriceOverride.findOneAndUpdate({
           networkCode,
           planCode: catalogPlan.pricingCode || selectedPlan,
           active: true,
@@ -1218,12 +1182,12 @@ exports.buyData = async (req, res) => {
           new: true,
           session,
           timestamps: false,
-        }).lean();
+        }).lean());
         if (!currentPrice) {
           admissionPriceChanged = true;
           return;
         }
-        customer = await User.findOneAndUpdate(
+        customer = await timed("db.wallet_debit", () => User.findOneAndUpdate(
           {
             _id: req.user._id,
             status: "ACTIVE",
@@ -1237,7 +1201,7 @@ exports.buyData = async (req, res) => {
             },
           },
           { new: true, session },
-        );
+        ));
 
         if (!customer) {
           admissionRejected = true;
@@ -1251,7 +1215,7 @@ exports.buyData = async (req, res) => {
         // against overdrafts/duplicate charges. Older unresolved requests keep
         // their original debit and query-only identity; never resend them.
 
-        const [created] = await Transaction.create(
+        const [created] = await timed("db.transaction_create", () => Transaction.create(
           [{
             reference,
             customerId: customer._id,
@@ -1282,10 +1246,10 @@ exports.buyData = async (req, res) => {
             },
           }],
           { session },
-        );
+        ));
         transaction = created;
 
-        const debit = await postDebit({
+        const debit = await timed("db.ledger_debit", () => postDebit({
           userId: customer._id,
           amount: dataAmount,
           openingBalance: Number(customer.walletBalance || 0) + dataAmount,
@@ -1302,13 +1266,13 @@ exports.buyData = async (req, res) => {
             provider: selectedProvider,
           },
           session,
-        });
+        }));
         if (debit.duplicate) {
           throw new Error("Duplicate DATA debit ledger detected.");
         }
         transaction.debitLedgerEntryId = debit.entry._id;
-        await transaction.save({ session });
-      });
+        await timed("db.transaction_save", () => transaction.save({ session }));
+      }));
     } catch (admissionError) {
       if (admissionError.code === "DATA_PURCHASE_CONFLICT") {
         const original = admissionError.conflict;
@@ -1380,7 +1344,8 @@ exports.buyData = async (req, res) => {
       });
     }
 
-    const claimed = await Transaction.findOneAndUpdate(
+    bindDataReference(transaction.reference);
+    const claimed = await timed("db.dispatch_claim", () => Transaction.findOneAndUpdate(
       {
         _id: transaction._id,
         status: "PENDING",
@@ -1394,7 +1359,7 @@ exports.buyData = async (req, res) => {
         },
       },
       { new: true },
-    );
+    ));
     if (!claimed) {
       const current = await Transaction.findById(transaction._id);
       return pendingResponse(current, customer.walletBalance);
@@ -1448,19 +1413,6 @@ exports.buyData = async (req, res) => {
       );
       const pending = await Transaction.findById(transaction._id);
       if (pending && pending.status !== "PENDING") {
-        if (
-          selectedProvider === "TELECOM_ABODE" &&
-          pending.status === "SUCCESSFUL" &&
-          pending.providerResponse?.telecomAbodeSettlement?.source === "TELECOM_ABODE_WEBHOOK"
-        ) {
-          await runTelecomAbodeSuccessEffectsOnce({
-            transaction: pending,
-            customer,
-            networkCode,
-            mobileNumber,
-            selectedPlan,
-          });
-        }
         return returnExisting(pending, networkCode, mobileNumber, selectedPlan);
       }
       return pendingResponse(pending || transaction, customer.walletBalance);
@@ -1500,8 +1452,9 @@ exports.buyData = async (req, res) => {
       : "UNKNOWN";
     if (selectedProvider === "TELECOM_ABODE" && outcome === "SUCCESS") {
       try {
-        await require("../services/profitSharing.providerDebitEvidence")
-          .createStore().record(transaction, providerResponse);
+        await timed("db.provider_debit_evidence", () =>
+          require("../services/profitSharing.providerDebitEvidence")
+            .createStore().record(transaction, providerResponse));
       } catch (error) {
         // Optional commission evidence must never undo a confirmed customer
         // purchase. Missing evidence blocks commissions, never fabricates cost.
@@ -1538,18 +1491,6 @@ exports.buyData = async (req, res) => {
           }
           const current = await Transaction.findById(transaction._id);
           if (current && current.status !== "PENDING") {
-            if (
-              current.status === "SUCCESSFUL" &&
-              current.providerResponse?.telecomAbodeSettlement?.source === "TELECOM_ABODE_WEBHOOK"
-            ) {
-              await runTelecomAbodeSuccessEffectsOnce({
-                transaction: current,
-                customer,
-                networkCode,
-                mobileNumber,
-                selectedPlan,
-              });
-            }
             return returnExisting(current, networkCode, mobileNumber, selectedPlan);
           }
           await Transaction.updateOne(
@@ -1644,19 +1585,6 @@ exports.buyData = async (req, res) => {
       );
       const pending = await Transaction.findById(transaction._id);
       if (pending && pending.status !== "PENDING") {
-        if (
-          selectedProvider === "TELECOM_ABODE" &&
-          pending.status === "SUCCESSFUL" &&
-          pending.providerResponse?.telecomAbodeSettlement?.source === "TELECOM_ABODE_WEBHOOK"
-        ) {
-          await runTelecomAbodeSuccessEffectsOnce({
-            transaction: pending,
-            customer,
-            networkCode,
-            mobileNumber,
-            selectedPlan,
-          });
-        }
         return returnExisting(pending, networkCode, mobileNumber, selectedPlan);
       }
       return pendingResponse(pending || transaction, customer.walletBalance);
@@ -1683,17 +1611,6 @@ exports.buyData = async (req, res) => {
         const current = settlement.transaction;
         if (current?.status === "SUCCESSFUL") {
           successfulTransaction = current;
-          if (
-            current.providerResponse?.telecomAbodeSettlement?.source === "TELECOM_ABODE_WEBHOOK"
-          ) {
-            await runTelecomAbodeSuccessEffectsOnce({
-              transaction: current,
-              customer,
-              networkCode,
-              mobileNumber,
-              selectedPlan,
-            });
-          }
         } else if (current) {
           return returnExisting(current, networkCode, mobileNumber, selectedPlan);
         }
@@ -1777,15 +1694,10 @@ exports.buyData = async (req, res) => {
     }
     transaction = successfulTransaction;
 
-    if (selectedProvider === "TELECOM_ABODE") {
-      await runTelecomAbodeSuccessEffectsOnce({
-        transaction,
-        customer,
-        networkCode,
-        mobileNumber,
-        selectedPlan,
-      });
-    } else {
+    // Telecom Abode settlement atomically saves the commission intent and
+    // referral outbox event. Existing leased workers own those effects; never
+    // make the customer wait for them or enqueue the same referral twice.
+    if (selectedProvider !== "TELECOM_ABODE") {
       await runDataSuccessEffects({
         transaction,
         customer,
@@ -1846,19 +1758,6 @@ exports.buyData = async (req, res) => {
       });
       const current = await Transaction.findById(transaction._id);
       if (current && current.status !== "PENDING") {
-        if (
-          current.provider === "TELECOM_ABODE" &&
-          current.status === "SUCCESSFUL" &&
-          current.providerResponse?.telecomAbodeSettlement?.source === "TELECOM_ABODE_WEBHOOK"
-        ) {
-          await runTelecomAbodeSuccessEffectsOnce({
-            transaction: current,
-            customer,
-            networkCode: current.providerResponse?.network,
-            mobileNumber: current.phone,
-            selectedPlan: current.providerResponse?.planCode,
-          });
-        }
         return returnExisting(current, current.providerResponse?.network, current.phone, current.providerResponse?.planCode);
       }
       return pendingResponse(transaction, customer?.walletBalance);
@@ -1869,6 +1768,8 @@ exports.buyData = async (req, res) => {
     });
   }
 };
+
+exports.buyData = traceDataHandler(buyData);
 
 exports.getDataReconciliationQueue = async (req, res) => {
   try {

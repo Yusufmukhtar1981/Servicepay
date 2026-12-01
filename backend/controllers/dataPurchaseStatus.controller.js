@@ -1,6 +1,8 @@
 const Transaction = require("../models/transaction.model");
 const User = require("../models/user.model");
 const mongoose = require("mongoose");
+const { measureDataStage: timed, traceDataHandler, bindDataReference } =
+  require("../services/dataPerformance.service");
 const { billPurchaseState } = require("../services/billPurchaseState.service");
 const { automaticVerificationBlocked } = require("../services/billVerificationPolicy.service");
 const { createTelecomAbodeDataReconciliationService } =
@@ -32,12 +34,12 @@ function createDataPurchaseStatus({ lookup = query => Transaction.findOne(query)
       return res.status(400).json({ success: false, message: "Invalid request key." });
     try {
       let filter = { customerId, serviceType: "DATA", idempotencyKey: key };
-      let tx = await lookup(filter);
+      let tx = await timed("db.status_lookup", () => lookup(filter));
       // Customer-visible references and durable client keys identify the same
       // owned transaction. Never query another customer's record.
       if (!tx && /^DATA-[A-Za-z0-9-]+$/.test(key)) {
         filter = { customerId, serviceType: "DATA", reference: key };
-        tx = await lookup(filter);
+        tx = await timed("db.status_reference_lookup", () => lookup(filter));
       }
       if (!tx && await isRetired(customerId, key)) {
         return res.json({ success: false, status: "FAILED",
@@ -48,14 +50,18 @@ function createDataPurchaseStatus({ lookup = query => Transaction.findOne(query)
         status: "UNKNOWN", manualReviewRequired: true, allowSeparatePurchase: false,
         canRetireUnrecordedRequest: true,
         message: "Original request is not yet recorded. Do not submit another purchase." });
+      bindDataReference(tx.reference);
       let checked;
-      if (tx.provider === "TELECOM_ABODE" && tx.status === "PENDING" &&
+      // Lightweight refreshes observe committed custody without initiating
+      // another provider lookup. Existing clients retain their old contract.
+      const recordedOnly = req.query?.recordedOnly === "true";
+      if (!recordedOnly && tx.provider === "TELECOM_ABODE" && tx.status === "PENDING" &&
           tx.dispatchStatus === "UNKNOWN" && tx.dispatchClaimedAt &&
           !automaticVerificationBlocked(tx)) {
-        checked = await reconcile(tx.reference);
+        checked = await timed("reconciliation.total", () => reconcile(tx.reference));
         // Settlement is atomic and request-bound. Re-read custody, not a
         // provider message, before claiming delivery or a confirmed refund.
-        tx = await lookup(filter);
+        tx = await timed("db.status_after_reconcile", () => lookup(filter));
         if (!tx) throw new Error("RECOVERY_RECORD_MISSING");
       }
       const active = tx.status === "PENDING" &&
@@ -73,7 +79,7 @@ function createDataPurchaseStatus({ lookup = query => Transaction.findOne(query)
         status: review ? "UNKNOWN" : tx.status,
         pending: tx.status === "PENDING" || review,
         manualReviewRequired: review,
-        allowSeparatePurchase: review,
+        allowSeparatePurchase: review && !recordedOnly,
         reference: tx.reference, dispatchStatus: tx.dispatchStatus,
         displayStatus: tx.status === "SUCCESSFUL" ? "SUCCESS" :
           tx.status === "REFUNDED" ||
@@ -134,5 +140,5 @@ async function retireUnrecordedDataRequest(req, res) {
     await session.endSession();
   }
 }
-module.exports = { createDataPurchaseStatus, getDataPurchaseStatus: createDataPurchaseStatus(),
+module.exports = { createDataPurchaseStatus, getDataPurchaseStatus: traceDataHandler(createDataPurchaseStatus()),
   retireUnrecordedDataRequest };

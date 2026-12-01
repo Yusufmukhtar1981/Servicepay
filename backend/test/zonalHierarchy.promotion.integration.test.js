@@ -1,5 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const mongoose = require("mongoose");
 const { MongoMemoryReplSet } = require("mongodb-memory-server");
 const User = require("../models/user.model");
@@ -7,7 +10,8 @@ const Audit = require("../models/adminAuditLog.model");
 const controller = require("../controllers/zonalHierarchy.controller");
 const management = require("../controllers/management.controller");
 
-process.env.TMPDIR = process.env.TMPDIR || `${process.cwd()}/.tmp-mongodb`;
+const fixtureTmp = fs.mkdtempSync(path.join(os.tmpdir(), "servicepay-zonal-test-"));
+process.env.TMPDIR = fixtureTmp;
 let mongo;
 
 const invoke = (handler, request) => new Promise((resolve, reject) => {
@@ -42,6 +46,7 @@ test.before(async () => {
 test.after(async () => {
   await mongoose.disconnect();
   if (mongo) await mongo.stop();
+  fs.rmSync(fixtureTmp, { recursive: true, force: true });
 });
 test.beforeEach(async () => {
   await User.collection.deleteMany({});

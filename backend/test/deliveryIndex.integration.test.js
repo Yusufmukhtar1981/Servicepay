@@ -1,13 +1,13 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { MongoMemoryReplSet } = require("mongodb-memory-server");
-const { MongoClient, ObjectId } = require("mongodb");
+const { MongoClient, ObjectId } = require("mongoose").mongo;
 const ensureIndex = require("../scripts/ensureDeliveryIdempotencyIndex");
 
 test("startup creates and verifies the delivery retry index without changing legacy orders", async () => {
   const replica = await MongoMemoryReplSet.create({
     replSet: { count: 1, storageEngine: "wiredTiger" },
-    instanceOpts: [{ args: ["--nounixsocket"] }],
+    instanceOpts: [{ args: ["--nounixsocket"], launchTimeout: 60000 }],
   });
   const client = new MongoClient(replica.getUri());
   try {

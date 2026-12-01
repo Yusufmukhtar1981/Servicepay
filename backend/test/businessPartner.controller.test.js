@@ -633,16 +633,19 @@ test("partner customer onboarding is duplicate-safe, hashed, and isolated", asyn
   assert.equal(invalidReset.status, 400);
   assert.equal((await User.findById(customer._id)).activationPending, true);
   const originalSendEmail = emailService.sendEmail;
+  const originalEmailEnabled = emailService.emailEnabled;
   let deliveredEmail;
+  emailService.emailEnabled = () => true;
   emailService.sendEmail = async payload => {
     deliveredEmail = payload;
-    return { success: true, mocked: true };
+    return { success: true, messageId: "isolated-partner-activation", mocked: true };
   };
   const requestedReset = await api({
     method: "POST", path: "/api/auth/forgot-password",
     body: { email: "owned@test.local" },
   });
   emailService.sendEmail = originalSendEmail;
+  emailService.emailEnabled = originalEmailEnabled;
   assert.equal(requestedReset.status, 200);
   assert.equal(deliveredEmail.to, "owned@test.local");
   const possessionToken = new URL(deliveredEmail.text.match(/https?:\/\/\S+/)[0]).searchParams.get("token");

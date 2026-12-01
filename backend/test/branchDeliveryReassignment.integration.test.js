@@ -30,14 +30,21 @@ const delivery = (customer, branch, rider, status = "ASSIGNED") => Delivery.crea
 
 test.before(async () => {
   process.env.JWT_SECRET = "branch-reassign-test";
-  mongo = await MongoMemoryReplSet.create({ replSet: { count: 1, storageEngine: "wiredTiger" } });
+  mongo = await MongoMemoryReplSet.create({
+    replSet: { count: 1, storageEngine: "wiredTiger" },
+    instanceOpts: [{ launchTimeout: 60000 }],
+  });
   await mongoose.connect(mongo.getUri(), { dbName: "branch-reassign" });
   await Promise.all(models.map((model) => model.init()));
   const app = express(); app.use(express.json()); app.use("/api/branches", branchRoutes);
   server = await new Promise((resolve) => { const s = app.listen(0, "127.0.0.1", () => resolve(s)); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
-test.after(async () => { await new Promise((resolve) => server.close(resolve)); await mongoose.disconnect(); await mongo.stop(); });
+test.after(async () => {
+  if (server) await new Promise((resolve) => server.close(resolve));
+  await mongoose.disconnect();
+  if (mongo) await mongo.stop();
+});
 test.beforeEach(async () => { n = 0; await Promise.all(models.map((model) => model.collection.deleteMany({}))); });
 
 test("same-branch reassignment is atomic and updates both counters", async () => {

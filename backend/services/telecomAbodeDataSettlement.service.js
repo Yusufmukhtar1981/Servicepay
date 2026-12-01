@@ -100,6 +100,7 @@ const createTelecomAbodeDataSettlementService = ({
   startSession = () => mongoose.startSession(),
   reverseEntry = reverseLedgerEntry,
   processSuccessCommissionEffect = processTelecomAbodeDataCommissionEffect,
+  processSuccessEffectsInline = true,
 } = {}) => {
   const settleTelecomAbodeDataOutcome = async ({
     requestId,
@@ -132,7 +133,8 @@ const createTelecomAbodeDataSettlementService = ({
       return { status: "NOT_ELIGIBLE" };
     }
 
-    const lookup = await findExactTransaction(transactionModel, normalizedRequestId);
+    const lookup = await timed("db.settlement_lookup",
+      () => findExactTransaction(transactionModel, normalizedRequestId));
     if (lookup.status !== "FOUND") return { status: lookup.status };
     const initial = lookup.transaction;
     if (initial.status !== "PENDING") {
@@ -253,7 +255,7 @@ const createTelecomAbodeDataSettlementService = ({
     const session = await startSession();
     let result = { status: "NOT_CLAIMED" };
     try {
-      await session.withTransaction(async () => {
+      await timed("db.settlement_transaction", () => session.withTransaction(async () => {
         const nextStatus = normalizedOutcome === "SUCCESS" ? "SUCCESSFUL" : "FAILED";
         const nextDispatchStatus = normalizedOutcome === "SUCCESS" ? "SUCCEEDED" : "REFUNDED";
         const current = await transactionModel.findById(initial._id)
@@ -304,10 +306,10 @@ const createTelecomAbodeDataSettlementService = ({
         }
 
         if (normalizedOutcome === "FAILED") {
-          const customerBefore = await userModel.findById(claimed.customerId)
+          const customerBefore = await timed("db.refund_lookup", () => userModel.findById(claimed.customerId)
             .select("walletBalance")
             .session(session)
-            .lean();
+            .lean());
           if (!customerBefore) {
             throw new Error("Customer account for Telecom Abode DATA refund was not found.");
           }
@@ -315,15 +317,15 @@ const createTelecomAbodeDataSettlementService = ({
           if (!Number.isFinite(openingBalance) || openingBalance < 0) {
             throw new Error("Customer wallet balance for Telecom Abode DATA refund is invalid.");
           }
-          const updatedCustomer = await userModel.findOneAndUpdate(
+          const updatedCustomer = await timed("db.refund_wallet_credit", () => userModel.findOneAndUpdate(
             { _id: claimed.customerId },
             { $inc: { walletBalance: claimed.amount } },
             { new: true, session },
-          );
+          ));
           if (!updatedCustomer) {
             throw new Error("Customer wallet could not be credited for Telecom Abode DATA refund.");
           }
-          const reversal = await reverseEntry({
+          const reversal = await timed("db.refund_ledger", () => reverseEntry({
             originalEntryId: originalDebit._id,
             openingBalance,
             closingBalance: Number(updatedCustomer.walletBalance),
@@ -335,7 +337,7 @@ const createTelecomAbodeDataSettlementService = ({
               providerReference: normalizedRequestId,
             },
             session,
-          });
+          }));
           if (reversal.duplicate) {
             throw new Error("Duplicate Telecom Abode DATA reversal ledger entry detected.");
           }
@@ -371,14 +373,15 @@ const createTelecomAbodeDataSettlementService = ({
           session,
         });
         result = { status: "SETTLED", didSettle: true, transaction: claimed };
-      });
+      }));
     } finally {
       await session.endSession();
     }
 
-    if (result.status === "SETTLED" && normalizedOutcome === "SUCCESS") {
+    if (result.status === "SETTLED" && normalizedOutcome === "SUCCESS" && processSuccessEffectsInline) {
       try {
-        const effect = await processSuccessCommissionEffect(initial._id);
+        const effect = await timed("effects.settlement_commission",
+          () => processSuccessCommissionEffect(initial._id));
         if (["RETRY_PENDING", "BLOCKED"].includes(effect?.status)) {
           console.error("TELECOM ABODE DATA COMMISSION EFFECT DEFERRED:", {
             code: effect.errorCode || "DATA_COMMISSION_EFFECT_DEFERRED",
@@ -404,9 +407,13 @@ const createTelecomAbodeDataSettlementService = ({
   return { settleTelecomAbodeDataOutcome };
 };
 
-const defaultService = createTelecomAbodeDataSettlementService();
+// The commit above persists both effect intents. Production's existing leased
+// workers process them; no volatile fire-and-forget callback or purchase retry.
+const defaultService = createTelecomAbodeDataSettlementService({ processSuccessEffectsInline: false });
+const { measureDataStage: timed } = require("./dataPerformance.service");
 
 module.exports = {
   createTelecomAbodeDataSettlementService,
-  settleTelecomAbodeDataOutcome: defaultService.settleTelecomAbodeDataOutcome,
+  settleTelecomAbodeDataOutcome: input =>
+    timed("settlement.total", () => defaultService.settleTelecomAbodeDataOutcome(input)),
 };

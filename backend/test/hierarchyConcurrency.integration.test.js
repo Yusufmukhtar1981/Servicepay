@@ -110,7 +110,7 @@ test("public registration rejects spoofed and stale hierarchy parent IDs", async
   t.after(async () => { await mongoose.disconnect(); await mongo.stop(); });
   const { zonalA, stateA, agent } = await fixture();
   const base = {
-    fullName: "Spoofed Customer", phone: `080${Date.now()}99`, email: "spoof@hierarchy.invalid",
+    fullName: "Spoofed Customer", phone: "08012340001", email: "spoof@hierarchy.invalid",
     password: "Password123!", acceptTerms: true, nin: "12345678901",
     confirmTransactionPin: "7391", transactionPin: "7391",
   };
@@ -120,7 +120,7 @@ test("public registration rejects spoofed and stale hierarchy parent IDs", async
   assert.equal(spoof.status, 409);
   assert.equal(await User.countDocuments({ email: base.email }), 0);
   const stale = await invoke(auth.registerUser, {
-    body: { ...base, email: "stale@hierarchy.invalid", phone: `080${Date.now()}98`, agentId: agent._id, stateManagerId: new mongoose.Types.ObjectId(), zonalManagerId: zonalA._id },
+    body: { ...base, email: "stale@hierarchy.invalid", phone: "08012340002", agentId: agent._id, stateManagerId: new mongoose.Types.ObjectId(), zonalManagerId: zonalA._id },
   });
   assert.equal(stale.status, 409, JSON.stringify(stale));
   assert.equal(await User.countDocuments({ email: "stale@hierarchy.invalid" }), 0);

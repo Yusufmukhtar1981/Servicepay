@@ -35,10 +35,13 @@ const {
 } = require("../middleware/accountRestriction.middleware");
 
 const router = express.Router();
+const { traceDataHandler, traceDataMiddleware: measured } =
+  require("../services/dataPerformance.service");
+const dataTrace = traceDataHandler((req, res, next) => next());
 router.get("/pending-purchase-context", protect,
   require("../controllers/pendingPurchaseContext.controller").getPendingPurchaseContext);
 const { getDataPurchaseStatus, retireUnrecordedDataRequest } = require("../controllers/dataPurchaseStatus.controller");
-router.get("/data/status/:key", protect, getDataPurchaseStatus);
+router.get("/data/status/:key", dataTrace, measured("security.authentication", protect), getDataPurchaseStatus);
 router.post("/data/recovery/:key/retire", protect, retireUnrecordedDataRequest);
 
 const headOfficeOnly = (
@@ -125,10 +128,11 @@ router.get(
 
 router.post(
   "/data",
-  protect,
-  requireNoRestriction("BLOCK_BILL_PURCHASES", "BLOCK_WALLET_DEBIT"),
-  requireSpendableBalance,
-  require("../middleware/transactionPin.middleware").requireTransactionPin,
+  dataTrace,
+  measured("security.authentication", protect),
+  measured("security.restrictions", requireNoRestriction("BLOCK_BILL_PURCHASES", "BLOCK_WALLET_DEBIT")),
+  measured("security.spendable_balance", requireSpendableBalance),
+  measured("security.pin", require("../middleware/transactionPin.middleware").requireDataTransactionPin),
   buyData
 );
 

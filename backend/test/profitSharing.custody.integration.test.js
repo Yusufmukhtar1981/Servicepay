@@ -191,33 +191,41 @@ test("unallocated custody is reported as held, never as a beneficiary credit", a
 });
 test("company HTTP controls require Head Office, explicit permission and fresh authentication", async () => {
   const path = "/commissions/profit-sharing/company";
+  // A distinct actor isolates this scenario from earlier withdrawal challenges
+  // while retaining the real shared, durable authentication rate limiter.
+  const actor = await person("HEAD_OFFICE", { staffRoleId: head.staffRoleId });
   const before = await User.findById(manager._id).lean();
+  const accrualCountBefore = await M.Event.countDocuments({ kind: "ACCRUAL" });
   assert.equal((await call(null, path)).status, 401);
   assert.equal((await call(manager, path)).status, 403);
   const body = { revision: 0, confirmation: true, reason: "Isolated company HTTP security test",
     idempotencyKey: "company-http-test", currentPassword: password,
     percentages: { HEAD_OFFICE: 31, ZONAL_MANAGER: 29, STATE_MANAGER: 23, AGGREGATOR: 17 } };
   assert.equal((await call(wildcard, path, body)).status, 403);
-  assert.equal((await call(head, path, { ...body, currentPassword: "wrong-password" })).status, 401);
-  const state = await call(head, path);
+  assert.equal((await call(actor, path, { ...body, currentPassword: "wrong-password" })).status, 401);
+  const state = await call(actor, path);
   assert.equal(state.status, 200);
   assert.equal(state.body.data.canManage, true);
   assert.equal(state.body.data.enabled, false);
-  const invalid = await call(head, path, { ...body, percentages: { ...body.percentages, HEAD_OFFICE: 32 } });
+  const invalid = await call(actor, path, { ...body, percentages: { ...body.percentages, HEAD_OFFICE: 32 } });
   assert.equal(invalid.status, 409);
   assert.equal(invalid.body.code, "PERCENTAGES_MUST_TOTAL_100");
   assert.equal(await N.Settings.findById("company-profit-sharing").lean(), null);
-  const saved = await call(head, path, body);
+  const saved = await call(actor, path, body);
   assert.equal(saved.status, 200);
   assert.deepEqual(saved.body.data.currentRule.percentages, body.percentages);
-  const enabled = await call(head, `${path}/activation`, { revision: saved.body.data.revision,
+  const enabled = await call(actor, `${path}/activation`, { revision: saved.body.data.revision,
     enabled: true, confirmation: true, reason: "Isolated explicit company activation",
     currentPassword: password });
   assert.equal(enabled.status, 200);
   assert.equal(enabled.body.data.enabled, true);
-  const forbiddenProof = await call(head, path, { ...body, revision: enabled.body.data.revision,
+  const forbiddenProof = await call(actor, path, { ...body, revision: enabled.body.data.revision,
     idempotencyKey: "forged-company-proof", costs: { verified: true } });
   assert.equal(forbiddenProof.status, 400);
-  assert.equal(await M.Event.countDocuments({ kind: "ACCRUAL" }), 0);
+  await User.updateOne({ _id: actor._id }, { $set: { "accountRecoveryAdminRate.count": 12 } });
+  const limited = await call(actor, path, { ...body, revision: enabled.body.data.revision });
+  assert.equal(limited.status, 429);
+  assert.equal((await call(actor, path)).body.data.revision, enabled.body.data.revision);
+  assert.equal(await M.Event.countDocuments({ kind: "ACCRUAL" }), accrualCountBefore);
   assert.equal((await User.findById(manager._id).lean()).walletBalance, before.walletBalance);
 });

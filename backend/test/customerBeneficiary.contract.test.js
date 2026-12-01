@@ -1,4 +1,5 @@
 const fs = require("fs");
+const path = require("node:path");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const CustomerBeneficiary = require("../models/customerBeneficiary.model");
@@ -42,15 +43,15 @@ const response = async (handler, req) => {
 };
 
 test("uses customer-scoped unique phone records", () => {
-    const model = fs.readFileSync("backend/models/customerBeneficiary.model.js", "utf8");
+    const model = fs.readFileSync(path.join(__dirname, "../models/customerBeneficiary.model.js"), "utf8");
     assert.match(model, /customer:\s*\{/);
     assert.match(model, /customer:\s*1,\s*phone:\s*1/);
     assert.match(model, /unique:\s*true/);
 });
 
 test("routes expose authenticated CRUD and controller normalizes numbers", () => {
-    const routes = fs.readFileSync("backend/routes/customerBeneficiary.routes.js", "utf8");
-    const controller = fs.readFileSync("backend/controllers/customerBeneficiary.controller.js", "utf8");
+    const routes = fs.readFileSync(path.join(__dirname, "../routes/customerBeneficiary.routes.js"), "utf8");
+    const controller = fs.readFileSync(path.join(__dirname, "../controllers/customerBeneficiary.controller.js"), "utf8");
     assert.match(routes, /router\.use\(protect\)/);
     assert.match(routes, /router\.get/);
     assert.match(routes, /router\.post/);

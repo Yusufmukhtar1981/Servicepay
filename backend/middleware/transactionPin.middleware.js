@@ -2,7 +2,7 @@ const {
   verifyTransactionPin,
 } = require("../services/transactionPin.service");
 
-const requireTransactionPin = async (req, res, next) => {
+const createTransactionPinMiddleware = (verify = verifyTransactionPin) => async (req, res, next) => {
   try {
     const transactionPin = String(
       req.body?.transactionPin ?? req.body?.pin ?? ""
@@ -26,7 +26,7 @@ const requireTransactionPin = async (req, res, next) => {
       });
     }
 
-    await verifyTransactionPin(userId, transactionPin);
+    await verify(userId, transactionPin);
 
     delete req.body.transactionPin;
     delete req.body.pin;
@@ -35,7 +35,8 @@ const requireTransactionPin = async (req, res, next) => {
   } catch (error) {
     console.error(
       "TRANSACTION PIN VERIFICATION ERROR:",
-      error
+      { code: /^[A-Z0-9_]{1,64}$/.test(error.code || "") ? error.code : "PIN_VERIFICATION_ERROR",
+        status: error.statusCode || 500 }
     );
 
     return res.status(error.statusCode || 500).json({
@@ -50,5 +51,9 @@ const requireTransactionPin = async (req, res, next) => {
 };
 
 module.exports = {
-  requireTransactionPin,
+  createTransactionPinMiddleware,
+  requireTransactionPin: createTransactionPinMiddleware(),
+  requireDataTransactionPin: createTransactionPinMiddleware(
+    require("../services/dataPinAdmission.service").verifyDataTransactionPin
+  ),
 };

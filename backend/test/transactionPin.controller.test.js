@@ -384,9 +384,9 @@ test("registration persists a bcrypt transaction PIN that verifies immediately",
   const response = await callWithResponse(registerUser, {
     body: {
       fullName: "Registered PIN Customer",
-      phone: `0817000${String(userSequence).padStart(5, "0")}`,
+      phone: `0817000${String(userSequence).padStart(4, "0")}`,
       email: `registered-pin-${userSequence}@example.com`,
-      password: "Password123!",
+      password: "PinFixture2026!Quartz",
       transactionPIN: "2580",
       confirmTransactionPin: "2580",
       acceptTerms: true,
@@ -551,6 +551,30 @@ test("parallel PIN guesses fail closed once admission threshold is contested", a
       response.body.code === "TRANSACTION_PIN_LOCKED"),
     true
   );
+});
+
+test("off-thread DATA PIN admission preserves five-guess lockout and rejects a queued correct PIN", async () => {
+  const { verifyDataTransactionPin } = require("../services/dataPinAdmission.service");
+  const user = await createUser({ transactionPin: "2468" });
+  const results = await Promise.allSettled(
+    ["0001", "0002", "0003", "0004", "0005", "2468"].map(pin =>
+      verifyDataTransactionPin(user._id, pin)));
+  assert.ok(results.every(result => result.status === "rejected"));
+  assert.equal(results.at(-1).reason.code, "TRANSACTION_PIN_LOCKED");
+});
+
+test("off-thread DATA PIN admission accepts concurrent correct PINs and isolates customers", async () => {
+  const { verifyDataTransactionPin } = require("../services/dataPinAdmission.service");
+  const first = await createUser({ transactionPin: "2468" });
+  const second = await createUser({ transactionPin: "1357" });
+  const result = await Promise.all([
+    verifyDataTransactionPin(first._id, "2468"),
+    verifyDataTransactionPin(first._id, "2468"),
+    verifyDataTransactionPin(second._id, "1357"),
+  ]);
+  assert.equal(result.length, 3);
+  await assert.rejects(verifyDataTransactionPin(first._id, "1357"),
+    { code: "INCORRECT_TRANSACTION_PIN" });
 });
 
 test("PIN middleware accepts pin alias and removes both aliases", async () => {
