@@ -150,6 +150,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   String fundingAccountNumber = '';
   String fundingAccountName = '';
   String fundingAccountBank = '';
+  int _fundingAccountReadRevision = 0;
 
   int unreadNotifications = 0;
 
@@ -244,6 +245,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _dashboardTabVisible = CustomerDashboardVisibility.of(context);
     if (!wasVisible && _dashboardTabVisible) {
       unawaited(_refreshPromotions());
+      unawaited(_refreshFundingAccount());
     }
     if (!_walletAlertsVisible) unawaited(_alertMedia.stopAll());
     if (MediaQuery.disableAnimationsOf(context)) {
@@ -933,6 +935,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
+  Future<void> _refreshFundingAccount() async {
+    final token = await SessionStore.readToken();
+    if (!mounted || token == null || token.isEmpty) return;
+    await _loadFundingAccount(token);
+  }
+
   Future<void> _refreshWalletAfterData() async {
     if (!mounted) return;
     try {
@@ -951,6 +959,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Future<void> _loadFundingAccount(String token) async {
+    final revision = ++_fundingAccountReadRevision;
     try {
       final http.Response response = await _client.get(
         Uri.parse('$baseUrl/securewave/virtual-account'),
@@ -961,7 +970,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       ).timeout(const Duration(seconds: 20));
       if (response.statusCode < 200 || response.statusCode >= 300) return;
       final dynamic decoded = _decodeDashboardResponse(response.body);
-      if (decoded is! Map) return;
+      if (decoded is! Map || decoded['success'] == false) return;
       final dynamic data = decoded['data'];
       if (data is! Map) return;
       final dynamic account =
@@ -969,11 +978,13 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (account is! Map) return;
       final String status =
           (account['status'] ?? '').toString().trim().toUpperCase();
+      if (!const {'ACTIVE', 'DISABLED', 'PENDING', 'FAILED', 'NOT_CREATED'}
+          .contains(status)) return;
       final String number =
           (account['accountNumber'] ?? account['account_number'] ?? '')
               .toString()
               .trim();
-      if (!mounted) return;
+      if (!mounted || revision != _fundingAccountReadRevision) return;
       setState(() {
         if (status == 'ACTIVE' && number.isNotEmpty) {
           fundingAccountNumber = number;
@@ -987,6 +998,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                   '')
               .toString()
               .trim();
+        } else {
+          fundingAccountNumber = '';
+          fundingAccountName = '';
+          fundingAccountBank = '';
         }
       });
     } catch (_) {
@@ -1795,7 +1810,9 @@ class _DashboardScreenState extends State<DashboardScreen>
         builder: (_) => screen,
       ),
     );
-    if (screen is DataScreen) {
+    if (screen is WalletScreen) {
+      unawaited(route.then((_) => _refreshFundingAccount()));
+    } else if (screen is DataScreen) {
       unawaited(route.then((_) => _refreshWalletAfterData()));
     } else if (screen is ProfileScreen) {
       route.whenComplete(() {

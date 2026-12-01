@@ -15,7 +15,9 @@ import 'services/customer_feature_config_service.dart';
 import 'business_network/merchant_funding_notice.dart';
 
 class WalletScreen extends StatefulWidget {
-  const WalletScreen({super.key});
+  const WalletScreen({super.key, this.virtualAccountClient});
+
+  final http.Client? virtualAccountClient;
 
   @override
   State<WalletScreen> createState() => _WalletScreenState();
@@ -33,6 +35,8 @@ class _WalletScreenState extends State<WalletScreen> {
 
   bool isVirtualAccountLoading = false;
   bool isCreatingVirtualAccount = false;
+  bool _virtualAccountNeedsStatusCheck = false;
+  int _virtualAccountReadRevision = 0;
 
   double walletBalance = 0.0;
 
@@ -230,12 +234,14 @@ class _WalletScreenState extends State<WalletScreen> {
   }) async {
     if (!mounted) return;
 
+    final int revision = ++_virtualAccountReadRevision;
     setState(() {
       isVirtualAccountLoading = true;
     });
 
     try {
-      final http.Response response = await http.get(
+      final get = widget.virtualAccountClient?.get ?? http.get;
+      final http.Response response = await get(
         Uri.parse(
           '$baseUrl/securewave/virtual-account',
         ),
@@ -247,10 +253,14 @@ class _WalletScreenState extends State<WalletScreen> {
         const Duration(seconds: 30),
       );
 
+      if (!mounted || revision != _virtualAccountReadRevision) return;
       final dynamic decoded = _decodeResponse(response.body);
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        _applyVirtualAccountResponse(decoded);
+        if (!_applyVirtualAccountResponse(decoded) && showMessageOnFailure) {
+          _showMessage('Virtual account status could not be confirmed.',
+              isError: true);
+        }
       } else {
         final String message = _extractMessage(
           decoded,
@@ -265,14 +275,14 @@ class _WalletScreenState extends State<WalletScreen> {
         }
       }
     } catch (_) {
-      if (showMessageOnFailure) {
+      if (revision == _virtualAccountReadRevision && showMessageOnFailure) {
         _showMessage(
           'Unable to connect to the virtual account service.',
           isError: true,
         );
       }
     } finally {
-      if (mounted) {
+      if (mounted && revision == _virtualAccountReadRevision) {
         setState(() {
           isVirtualAccountLoading = false;
         });
@@ -280,70 +290,62 @@ class _WalletScreenState extends State<WalletScreen> {
     }
   }
 
-  void _applyVirtualAccountResponse(
+  bool _applyVirtualAccountResponse(
     dynamic decoded,
   ) {
-    if (decoded is! Map) {
-      return;
+    if (decoded is! Map || decoded['success'] != true) {
+      return false;
     }
 
     final dynamic responseData = decoded['data'];
 
     if (responseData is! Map) {
-      return;
+      return false;
     }
 
     final dynamic accountData = responseData['virtualAccount'] ??
         responseData['virtual_account'] ??
         responseData;
 
-    if (accountData is! Map) {
+    return accountData is Map && _applyVirtualAccount(accountData);
+  }
+
+  bool get _hasConfirmedVirtualAccount =>
+      hasVirtualAccount &&
+      RegExp(r'^\d{10}$').hasMatch(virtualAccountNumber) &&
+      virtualAccountName.isNotEmpty &&
+      virtualAccountBank.isNotEmpty;
+
+  Future<void> _checkVirtualAccountStatus() async {
+    if (isCreatingVirtualAccount || isVirtualAccountLoading) return;
+    final token = (await SessionStore.readToken()) ?? '';
+    if (token.trim().isEmpty) {
+      _showMessage('Your session has expired. Please sign in again.',
+          isError: true);
       return;
     }
-
-    if (!mounted) return;
-
-    setState(() {
-      virtualAccountProvider = _stringValue(
-        accountData['provider'],
-      );
-
-      virtualAccountNumber = _stringValue(
-        accountData['accountNumber'] ?? accountData['account_number'],
-      );
-
-      virtualAccountName = _stringValue(
-        accountData['accountName'] ?? accountData['account_name'],
-      );
-
-      virtualAccountBank = _stringValue(
-        accountData['bankName'] ??
-            accountData['bank_name'] ??
-            accountData['bank'],
-      );
-
-      virtualAccountStatus = _stringValue(
-        accountData['status'],
-        fallback: 'NOT_CREATED',
-      ).toUpperCase();
-
-      virtualAccountFailureReason = _stringValue(
-        accountData['failureReason'] ?? accountData['failure_reason'],
-      );
-    });
+    if (isCreatingVirtualAccount || isVirtualAccountLoading) return;
+    await _fetchVirtualAccount(token: token);
   }
 
   Future<void> _createVirtualAccount() async {
-    if (isCreatingVirtualAccount) return;
+    if (isCreatingVirtualAccount ||
+        isVirtualAccountLoading ||
+        hasVirtualAccount ||
+        _virtualAccountNeedsStatusCheck ||
+        !const {'NOT_CREATED', 'FAILED'}.contains(virtualAccountStatus)) {
+      return;
+    }
 
     setState(() {
       isCreatingVirtualAccount = true;
     });
 
+    String token = '';
+    bool dispatched = false;
     try {
-      final SharedPreferences prefs = await SharedPreferences.getInstance();
-
-      final String token = (await SessionStore.readToken()) ?? '';
+      token = (await SessionStore.readToken()) ?? '';
+      if (!mounted) return;
 
       if (token.trim().isEmpty) {
         _showMessage(
@@ -353,7 +355,9 @@ class _WalletScreenState extends State<WalletScreen> {
         return;
       }
 
-      final http.Response response = await http.post(
+      final post = widget.virtualAccountClient?.post ?? http.post;
+      dispatched = true;
+      final http.Response response = await post(
         Uri.parse(
           '$baseUrl/securewave/virtual-account',
         ),
@@ -363,25 +367,23 @@ class _WalletScreenState extends State<WalletScreen> {
           'Authorization': 'Bearer $token',
         },
       ).timeout(
-        const Duration(seconds: 45),
+        const Duration(seconds: 55),
       );
 
       final dynamic decoded = _decodeResponse(response.body);
+      final bool success = response.statusCode >= 200 &&
+          response.statusCode < 300 &&
+          decoded is Map &&
+          decoded['success'] == true;
+      final dynamic details = success ? decoded['data'] : null;
 
-      if (response.statusCode >= 200 && response.statusCode < 300) {
-        final dynamic responseData = decoded is Map ? decoded['data'] : null;
-
-        if (responseData is Map) {
-          _applyDirectVirtualAccount(
-            responseData,
-          );
-        } else {
-          await _fetchVirtualAccount(
-            token: token,
-            showMessageOnFailure: false,
-          );
+      if (details is Map &&
+          _applyVirtualAccount(details, requireConfirmedAccount: true)) {
+        // A concurrent refresh started before the POST completed may be stale.
+        ++_virtualAccountReadRevision;
+        if (isVirtualAccountLoading) {
+          setState(() => isVirtualAccountLoading = false);
         }
-
         _showMessage(
           _extractMessage(
             decoded,
@@ -389,27 +391,20 @@ class _WalletScreenState extends State<WalletScreen> {
           ),
           isError: false,
         );
-      } else {
-        final String message = _extractMessage(
-          decoded,
-          fallback: 'Unable to create your virtual account.',
-        );
-
-        await _fetchVirtualAccount(
-          token: token,
-          showMessageOnFailure: false,
-        );
-
-        _showMessage(
-          message,
-          isError: true,
-        );
+        return;
       }
+      await _verifyVirtualAccountAfterRequest(token,
+          rejectionMessage: response.statusCode >= 400
+              ? _extractMessage(decoded,
+                  fallback: 'Unable to create your virtual account.')
+              : null);
     } catch (_) {
-      _showMessage(
-        'Unable to connect to SecureWaveNG right now.',
-        isError: true,
-      );
+      if (dispatched) {
+        await _verifyVirtualAccountAfterRequest(token);
+      } else {
+        _showMessage('Unable to start the virtual account request.',
+            isError: true);
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -419,37 +414,63 @@ class _WalletScreenState extends State<WalletScreen> {
     }
   }
 
-  void _applyDirectVirtualAccount(
-    Map<dynamic, dynamic> accountData,
-  ) {
+  Future<void> _verifyVirtualAccountAfterRequest(
+    String token, {
+    String? rejectionMessage,
+  }) async {
     if (!mounted) return;
+    setState(() => _virtualAccountNeedsStatusCheck = true);
+    // A transport error may mean the server completed the request. Read the
+    // saved result once; never send another creation request automatically.
+    await _fetchVirtualAccount(token: token, showMessageOnFailure: false);
+    if (_hasConfirmedVirtualAccount) {
+      _showMessage('Your virtual account is ready.', isError: false);
+    } else if (rejectionMessage != null && virtualAccountStatus != 'PENDING') {
+      _showMessage(rejectionMessage, isError: true);
+    } else {
+      _showMessage(
+        'Account creation has not been confirmed. Check your account status before trying again.',
+        isError: true,
+      );
+    }
+  }
 
+  bool _applyVirtualAccount(
+    Map<dynamic, dynamic> accountData, {
+    bool requireConfirmedAccount = false,
+  }) {
+    if (!mounted) return false;
+    final status = _stringValue(accountData['status']).toUpperCase();
+    if (!const {'NOT_CREATED', 'FAILED', 'PENDING', 'DISABLED', 'ACTIVE'}
+        .contains(status)) {
+      return false;
+    }
+    final number =
+        _stringValue(accountData['accountNumber'] ?? accountData['account_number']);
+    final name =
+        _stringValue(accountData['accountName'] ?? accountData['account_name']);
+    final bank = _stringValue(accountData['bankName'] ??
+        accountData['bank_name'] ??
+        accountData['bank']);
+    if (requireConfirmedAccount &&
+        (status != 'ACTIVE' ||
+            !RegExp(r'^\d{10}$').hasMatch(number) ||
+            name.isEmpty ||
+            bank.isEmpty)) {
+      return false;
+    }
     setState(() {
-      virtualAccountProvider = _stringValue(
-        accountData['provider'],
-      );
-
-      virtualAccountNumber = _stringValue(
-        accountData['accountNumber'] ?? accountData['account_number'],
-      );
-
-      virtualAccountName = _stringValue(
-        accountData['accountName'] ?? accountData['account_name'],
-      );
-
-      virtualAccountBank = _stringValue(
-        accountData['bankName'] ?? accountData['bank_name'],
-      );
-
-      virtualAccountStatus = _stringValue(
-        accountData['status'],
-        fallback: 'ACTIVE',
-      ).toUpperCase();
-
+      virtualAccountProvider = _stringValue(accountData['provider']);
+      virtualAccountNumber = number;
+      virtualAccountName = name;
+      virtualAccountBank = bank;
+      virtualAccountStatus = status;
+      _virtualAccountNeedsStatusCheck = false;
       virtualAccountFailureReason = _stringValue(
         accountData['failureReason'] ?? accountData['failure_reason'],
       );
     });
+    return true;
   }
 
   Future<void> _copyAccountNumber() async {
@@ -762,9 +783,12 @@ class _WalletScreenState extends State<WalletScreen> {
   }
 
   String _virtualAccountMessage() {
+    if (_virtualAccountNeedsStatusCheck) {
+      return 'Your request could not be confirmed. Check your account status before trying again.';
+    }
     switch (virtualAccountStatus) {
       case 'PENDING':
-        return 'Your virtual account is being prepared. Please refresh shortly.';
+        return 'Your virtual account request has not been confirmed yet. Check its status before trying again.';
 
       case 'FAILED':
         return virtualAccountFailureReason.isNotEmpty
@@ -1243,12 +1267,24 @@ class _WalletScreenState extends State<WalletScreen> {
             ),
           ),
           const SizedBox(height: 18),
-          if (virtualAccountStatus != 'PENDING')
+          if ((_virtualAccountNeedsStatusCheck ||
+                  virtualAccountStatus == 'PENDING') &&
+              !isCreatingVirtualAccount)
+            OutlinedButton.icon(
+              onPressed: isVirtualAccountLoading
+                  ? null
+                  : _checkVirtualAccountStatus,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Check Account Status'),
+            )
+          else if (const {'NOT_CREATED', 'FAILED'}
+              .contains(virtualAccountStatus))
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed:
-                    isCreatingVirtualAccount ? null : _createVirtualAccount,
+                onPressed: isCreatingVirtualAccount || isVirtualAccountLoading
+                    ? null
+                    : _createVirtualAccount,
                 style: FilledButton.styleFrom(
                   backgroundColor: ServicePayColors.brand,
                   foregroundColor: Colors.white,
