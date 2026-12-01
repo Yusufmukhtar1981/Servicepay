@@ -103,6 +103,7 @@ test("unknown states, hidden prior attempts and orphaned provider references req
     { status: "NOT_CREATED", creationAttemptId: "historical-unresolved-attempt" },
     { status: "NOT_CREATED", customerReference: "historical-provider-reference" },
     { status: "NOT_CREATED", isDeleted: true },
+    { status: "NOT_CREATED", deletedBy: "legacy-staff-actor" },
   ]) {
     await User.collection.updateOne({ _id: customer._id }, { $set: { virtualAccount } });
     const result = await invoke();

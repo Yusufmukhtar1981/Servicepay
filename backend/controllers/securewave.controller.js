@@ -343,7 +343,7 @@ exports.generateVirtualAccount = async (
 
     customer = await User.findById(
       authenticatedUserId
-    );
+    ).select("+virtualAccount.creationAttemptId");
 
     if (!customer) {
       return res.status(404).json({
@@ -378,6 +378,22 @@ exports.generateVirtualAccount = async (
         data: formatVirtualAccount(
           customer.virtualAccount
         ),
+      });
+    }
+
+    const account = customer.virtualAccount || {};
+    const priorIdentity = account.customerReference || account.providerCustomerId ||
+      account.createdAt || account.isDeleted || account.deletedAt || account.deletedBy;
+    const incompleteAttempt = (!account.status || account.status === "NOT_CREATED") &&
+      (account.creationAttemptId || account.failureReason || account.updatedAt);
+    const unknownState = account.status &&
+      !["NOT_CREATED", "FAILED", "PENDING", "ACTIVE", "DISABLED"].includes(account.status);
+    // A legacy default status is not evidence that an earlier creation never ran.
+    // Do not erase or replay incomplete attempts, including hidden claim IDs.
+    if (priorIdentity || incompleteAttempt || unknownState) {
+      return res.status(409).json({
+        success: false,
+        message: VIRTUAL_ACCOUNT_UNAVAILABLE,
       });
     }
 
@@ -463,9 +479,28 @@ exports.generateVirtualAccount = async (
             { "virtualAccount.accountNumber": { $in: [null, ""] } },
           ] },
           { "virtualAccount.status": { $nin: ["PENDING", "ACTIVE", "DISABLED"] } },
-          ...(customer.virtualAccount?.status === "FAILED"
-            ? [{ "virtualAccount.failureReason": customer.virtualAccount.failureReason }]
-            : []),
+          ...["customerReference", "providerCustomerId", "createdAt", "deletedBy"].map(field => ({
+            $or: [
+              { [`virtualAccount.${field}`]: { $exists: false } },
+              { [`virtualAccount.${field}`]: { $in: [null, ""] } },
+            ],
+          })),
+          { "virtualAccount.isDeleted": { $ne: true } },
+          { "virtualAccount.deletedAt": null },
+          ...(account.status === "FAILED"
+            ? [
+              { "virtualAccount.status": "FAILED" },
+              { "virtualAccount.failureReason": account.failureReason },
+            ]
+            : [
+              { "virtualAccount.status": { $in: ["NOT_CREATED", null, ""] } },
+              ...["creationAttemptId", "failureReason", "updatedAt"].map(field => ({
+                $or: [
+                  { [`virtualAccount.${field}`]: { $exists: false } },
+                  { [`virtualAccount.${field}`]: { $in: [null, ""] } },
+                ],
+              })),
+            ]),
         ],
       },
       { $set: {

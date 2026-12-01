@@ -14,7 +14,7 @@ const fail = (statusCode, message) => Object.assign(new Error(message), { status
 const select = "fullName phone email role status isDeleted deletedAt " +
   ["provider", "accountNumber", "accountName", "bankName", "bankCode", "status",
     "failureReason", "createdAt", "updatedAt", "customerReference", "providerCustomerId",
-    "isDeleted", "deletedAt"].map(key => `virtualAccount.${key}`).join(" ") +
+    "isDeleted", "deletedAt", "deletedBy"].map(key => `virtualAccount.${key}`).join(" ") +
   " +virtualAccount.creationAttemptId";
 
 async function target(req, permission) {
@@ -37,7 +37,7 @@ function eligibility(user) {
   const priorEvidence = va.customerReference || va.providerCustomerId || va.createdAt;
   const incompleteAttempt = (!va.status || va.status === "NOT_CREATED") &&
     (va.creationAttemptId || va.failureReason || va.updatedAt);
-  if (va.isDeleted || va.deletedAt || priorEvidence || incompleteAttempt ||
+  if (va.isDeleted || va.deletedAt || va.deletedBy || priorEvidence || incompleteAttempt ||
       va.status && !["NOT_CREATED", "FAILED"].includes(va.status) ||
       va.status === "FAILED" && !safeRetry.has(va.failureReason)) {
     return result("The previous outcome requires provider confirmation. Do not create another account.", true);

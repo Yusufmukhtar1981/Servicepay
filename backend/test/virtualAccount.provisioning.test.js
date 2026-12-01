@@ -100,6 +100,67 @@ test("twenty simultaneous POSTs make exactly one external creation request", asy
   assert.ok(replies.every(r => [200, 201, 409].includes(r.code)));
   assert.equal((await stored()).virtualAccount.status, "ACTIVE");
 });
+
+test("legacy NOT_CREATED records with earlier-attempt evidence never dispatch or erase evidence", async () => {
+  const attempts = [
+    { creationAttemptId: "private-prior-attempt" },
+    { failureReason: "PROVIDER_OUTCOME_UNCONFIRMED" },
+    { updatedAt: new Date("2026-01-01T00:00:00Z") },
+    { customerReference: "prior-customer-reference" },
+    { providerCustomerId: "prior-provider-customer" },
+    { createdAt: new Date("2026-01-01T00:00:00Z") },
+    { isDeleted: true },
+    { deletedAt: new Date("2026-01-01T00:00:00Z") },
+    { deletedBy: "legacy-staff-actor" },
+  ];
+  for (const evidence of attempts) {
+    await saveAccount({ status: "NOT_CREATED", ...evidence });
+    const before = await User.collection.findOne({ _id: customer._id });
+    const response = await invoke();
+    assert.equal(response.code, 409, JSON.stringify(Object.keys(evidence)));
+    assert.equal(calls, 0);
+    const after = await User.collection.findOne({ _id: customer._id });
+    assert.deepEqual(after.virtualAccount, before.virtualAccount);
+    assert.ok(!JSON.stringify(response.body).includes("private-prior-attempt"));
+  }
+});
+
+test("missing and unrecognized legacy lifecycle states cannot hide previous creation evidence", async () => {
+  for (const state of [undefined, "", "UNRECOGNIZED_LEGACY_STATE"]) {
+    const account = { creationAttemptId: "hidden-prior-attempt" };
+    if (state !== undefined) account.status = state;
+    await User.collection.updateOne({ _id: customer._id }, { $set: { virtualAccount: account } });
+    const before = await User.collection.findOne({ _id: customer._id });
+    const response = await invoke();
+    assert.equal(response.code, 409);
+    assert.equal(calls, 0);
+    const after = await User.collection.findOne({ _id: customer._id });
+    assert.deepEqual(after.virtualAccount, before.virtualAccount);
+  }
+});
+
+test("a prior attempt recorded after the initial read defeats the atomic creation claim", async () => {
+  const original = User.findOneAndUpdate;
+  let injected = false;
+  User.findOneAndUpdate = async function (...args) {
+    if (!injected && args[1]?.$set?.["virtualAccount.status"] === "PENDING") {
+      injected = true;
+      await User.collection.updateOne({ _id: customer._id }, {
+        $set: { "virtualAccount.creationAttemptId": "concurrently-recovered-attempt" },
+      });
+    }
+    return original.apply(this, args);
+  };
+  try {
+    const response = await invoke();
+    assert.equal(injected, true);
+    assert.equal(response.code, 409);
+    assert.equal(calls, 0);
+    assert.equal((await stored()).virtualAccount.creationAttemptId, "concurrently-recovered-attempt");
+  } finally {
+    User.findOneAndUpdate = original;
+  }
+});
 test("provider whitelist refusal returns generic message, retains safe retry evidence", async () => {
   dispatch = async () => { throw blocked(); };
   const response = await invoke(); assert.equal(response.code, 503);
