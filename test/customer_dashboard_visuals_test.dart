@@ -8,6 +8,7 @@ import 'package:servicepay_app/main_navigation.dart';
 import 'package:servicepay_app/servicepay_theme.dart';
 import 'package:servicepay_app/transactions_screen.dart';
 import 'package:servicepay_app/widgets/customer_dashboard_visuals.dart';
+import 'package:servicepay_app/widgets/servicepay_brand_logo.dart';
 
 class _RouteObserver extends NavigatorObserver {
   final List<Route<dynamic>> routes = <Route<dynamic>>[];
@@ -66,11 +67,14 @@ void main() {
         header.decoration! as BoxDecoration;
     expect(headerDecoration.color, CustomerDashboardPalette.header);
     expect(headerDecoration.borderRadius, BorderRadius.circular(20));
-    final logo = tester.widget<Image>(
-      find.byKey(const Key('customer-dashboard-logo')),
-    );
+    final logoFinder = find.byKey(const Key('customer-dashboard-logo'));
+    expect(tester.widget(logoFinder), isA<ServicePayBrandLogo>());
+    final logo = tester.widget<Image>(find.descendant(
+      of: logoFinder, matching: find.byType(Image)));
     expect(logo.semanticLabel, 'ServicePay logo');
-    expect(logo.image, isA<ResizeImage>());
+    expect(logo.image, isA<AssetImage>());
+    expect((logo.image as AssetImage).assetName,
+        'assets/image/servicepay_dashboard_mark.png');
     for (final String label in <String>['ServicePay', 'Ada']) {
       expect(
         tester.widget<Text>(find.text(label)).style?.color,

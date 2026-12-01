@@ -195,6 +195,14 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pump();
       expect(find.byType(DataScreen), findsOneWidget);
+      if (finalStatus == 'SUCCESSFUL') {
+        await tester.pump(const Duration(seconds: 30));
+        expect(submits, 1);
+        expect(tester.widget<PurchaseProcessing>(
+            find.byType(PurchaseProcessing)).processing, isTrue);
+        expect(storage.entries, isNotEmpty,
+            reason: 'a legitimate provider wait must survive the old 25s deadline');
+      }
       result.complete({
         'success': finalStatus != 'FAILED',
         'status': finalStatus,
@@ -205,6 +213,13 @@ void main() {
             ? 'Provider rejected the purchase; refund confirmed.'
             : 'Result',
       });
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+          tester.widget<PurchaseProcessing>(
+              find.byType(PurchaseProcessing)).processing,
+          isFalse,
+          reason: 'A returned result must stop processing on the next test '
+              'frame, not wait for the 60-second maximum deadline.');
       await tester.pumpAndSettle();
       expect(
           find.text(
@@ -242,6 +257,57 @@ void main() {
       }
     });
   }
+  testWidgets('new pending DATA becomes successful through GET without resubmitting',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    tester.view.physicalSize = const Size(1000, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final intent = DataPurchaseIntent(
+        storage: MemoryIntent(), accountId: () async => 'foreground-status');
+    var submits = 0;
+    var queries = 0;
+    String? originalKey;
+    await tester.pumpWidget(MaterialApp(home: DataScreen(
+      purchaseIntent: intent,
+      pendingContext: (_) async => {'success': true, 'pendingCount': 0},
+      loadBeneficiaries: () async => [],
+      loadPlans: (_) async => {'success': true, 'plans': [
+        {'code': 'foreground-plan', 'name': '1GB SME', 'price': 100},
+      ]},
+      purchase: (input) async {
+        submits++;
+        originalKey = input['idempotencyKey'] as String;
+        return {'status': 'PENDING', 'pending': true, 'reference': 'DATA-original'};
+      },
+      statusQuery: (key, recordedOnly) async {
+        queries++;
+        // Saved immutable key, not a newly generated purchase identity.
+        if (key != originalKey) throw StateError('Changed request identity');
+        return {'success': true, 'status': 'SUCCESSFUL',
+          'reference': 'DATA-original', 'amount': 100};
+      },
+    )));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '08012345678');
+    await tester.tap(find.text('Buy').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Buy Data').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '0000');
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+    expect(submits, 1);
+    expect(await intent.pending(), isNotNull);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(queries, 1);
+    expect(submits, 1);
+    expect(await intent.pending(), isNull);
+    expect(find.text('Data Purchase Successful'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('DATA timeout remains PROCESSING with its durable key',
       (tester) async {
     tester.view.physicalSize = const Size(1000, 1200);
@@ -279,13 +345,14 @@ void main() {
     await tester.pump();
     expect(submits, 1);
     final key = (await intent.pending())!['key'];
-    await tester.pump(const Duration(seconds: 26));
+    await tester.pump(const Duration(seconds: 61));
     await tester.pumpAndSettle();
     expect(submits, 1, reason: 'timeout must not trigger a resend');
     expect((await intent.pending())!['key'], key);
     expect(find.textContaining('PROCESSING'), findsWidgets);
     expect(find.text('Data Purchase Successful'), findsNothing);
     response.complete({'status': 'PENDING', 'pending': true});
+    await tester.pump();
     await tester.pumpWidget(const SizedBox());
   });
   test('acceptance, a missing reference and unknown failure are not delivery',

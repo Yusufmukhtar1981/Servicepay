@@ -933,6 +933,23 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
+  Future<void> _refreshWalletAfterData() async {
+    if (!mounted) return;
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final token = await getSavedAuthToken(preferences);
+      if (!mounted || token == null || token.isEmpty) return;
+      // Read the authoritative balance after success, refund or uncertainty.
+      // Never subtract the form amount locally or infer a refund from timeout.
+      final refreshed = await _loadWalletBalance(token, preferences);
+      if (mounted) {
+        setState(() => walletBalanceRefreshFailed = !refreshed);
+      }
+    } catch (_) {
+      if (mounted) setState(() => walletBalanceRefreshFailed = true);
+    }
+  }
+
   Future<void> _loadFundingAccount(String token) async {
     try {
       final http.Response response = await _client.get(
@@ -1778,7 +1795,9 @@ class _DashboardScreenState extends State<DashboardScreen>
         builder: (_) => screen,
       ),
     );
-    if (screen is ProfileScreen) {
+    if (screen is DataScreen) {
+      unawaited(route.then((_) => _refreshWalletAfterData()));
+    } else if (screen is ProfileScreen) {
       route.whenComplete(() {
         if (mounted) {
           _championsEntryKey.currentState?.refreshReport();

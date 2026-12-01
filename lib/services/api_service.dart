@@ -11,6 +11,9 @@ class ApiService {
 
   static const Duration requestTimeout = Duration(seconds: 60);
   static const Duration billPaymentTimeout = Duration(seconds: 25);
+  // DATA provider may wait 30s, in addition to admission and settlement.
+  // This changes no other service's deadline and never retries the POST.
+  static const Duration dataPaymentTimeout = Duration(seconds: 60);
   static const Duration secondaryReadTimeout = Duration(seconds: 4);
 
   /// Shares only concurrent, read-only catalog GETs within the same session.
@@ -415,7 +418,7 @@ class ApiService {
             if (deviceId != null) 'deviceId': deviceId,
           }),
         )
-        .timeout(billPaymentTimeout);
+        .timeout(dataPaymentTimeout);
 
     final result = _handleResponse(response);
     if (result['code'] == 'IDEMPOTENCY_KEY_REQUIRED' ||
@@ -444,13 +447,14 @@ class ApiService {
 
   /// Recorded status only; never recreates or redispatches a provider purchase.
   static Future<Map<String, dynamic>> dataPurchaseStatus(
-      String requestKey) async {
+      String requestKey, {bool recordedOnly = false}) async {
     final token = await _getAuthToken();
     final response = await http.get(
       Uri.parse(
-          '$baseUrl/clubkonnect/data/status/${Uri.encodeComponent(requestKey)}'),
+          '$baseUrl/clubkonnect/data/status/${Uri.encodeComponent(requestKey)}')
+          .replace(queryParameters: recordedOnly ? {'recordedOnly': 'true'} : null),
       headers: {'Accept': 'application/json', 'Authorization': 'Bearer $token'},
-    ).timeout(requestTimeout);
+    ).timeout(const Duration(seconds: 20));
     final body = _handleResponse(response);
     if (response.statusCode == 401) return _purchaseAuthenticationRequired();
     if (response.statusCode == 200) return body;

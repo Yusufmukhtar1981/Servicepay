@@ -198,7 +198,7 @@ class _BillPurchaseRecoveryState extends State<BillPurchaseRecovery>
       final result =
           await (widget.dataStatusQuery ?? ApiService.dataPurchaseStatus)(
         request['statusReference']?.toString() ?? key,
-      ).timeout(const Duration(seconds: 12));
+      ).timeout(const Duration(seconds: 20));
       if (!mounted || !_isVisible) return;
       final httpStatus =
           result['httpStatus'] is int ? result['httpStatus'] as int : 0;

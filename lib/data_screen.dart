@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' as developer;
 
 import 'package:flutter/material.dart';
 import 'widgets/servicepay_brand_logo.dart';
@@ -7,6 +8,7 @@ import 'servicepay_theme.dart';
 
 import 'services/api_service.dart';
 import 'services/data_purchase_intent.dart';
+import 'services/data_status_poller.dart';
 import 'services/data_phone.dart';
 import 'services/phone_network_suggestion.dart';
 import 'receipt_screen.dart';
@@ -20,6 +22,7 @@ class DataScreen extends StatefulWidget {
       this.purchaseIntent,
       this.loadPlans,
       this.purchase,
+      this.statusQuery,
       this.pendingContext,
       this.loadBeneficiaries,
       this.saveBeneficiary,
@@ -32,6 +35,8 @@ class DataScreen extends StatefulWidget {
   final Future<Map<String, dynamic>> Function(String network)? loadPlans;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> input)?
       purchase;
+  final Future<Map<String, dynamic>> Function(String key, bool recordedOnly)?
+      statusQuery;
   final PendingPurchaseContextLoader? pendingContext;
   final ContactPhonePicker? contactPicker;
 
@@ -67,6 +72,43 @@ class _DataScreenState extends State<DataScreen> {
   late final ContactPhonePicker _contactPicker;
   PurchasePhase _phase = PurchasePhase.idle;
   String? _pendingKey;
+  DataStatusPoller? _statusPoller;
+
+  void _watchSubmittedRequest({
+    required String network,
+    required String phone,
+    required String code,
+    required String name,
+    required double price,
+  }) {
+    final key = _pendingKey;
+    if (key == null || !mounted) return;
+    _statusPoller?.stop();
+    _statusPoller = DataStatusPoller(
+      query: widget.statusQuery ??
+          (key, recordedOnly) =>
+              ApiService.dataPurchaseStatus(key, recordedOnly: recordedOnly),
+      isVisible: () => mounted &&
+          _pendingKey == key &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          (ModalRoute.of(context)?.isCurrent ?? true),
+      onResult: (result) async {
+        // HTTP/authentication failures are never evidence of a terminal result.
+        final httpStatus = result['httpStatus'];
+        if (result['authenticationRequired'] == true ||
+            (httpStatus is int && (httpStatus < 200 || httpStatus >= 300))) {
+          return false;
+        }
+        final outcome = purchaseOutcome(result);
+        if (outcome != PurchasePhase.success && outcome != PurchasePhase.failed) {
+          return false;
+        }
+        await _presentDataResult(result, network: network, phone: phone,
+            code: code, name: name, price: price, automatic: true);
+        return true;
+      },
+    )..start(key);
+  }
 
   String plansError = '';
 
@@ -92,6 +134,7 @@ class _DataScreenState extends State<DataScreen> {
 
   @override
   void dispose() {
+    _statusPoller?.stop();
     _networkSuggestions.dispose();
     phoneController.dispose();
     _phoneFocus.dispose();
@@ -368,6 +411,9 @@ class _DataScreenState extends State<DataScreen> {
     Map<String, dynamic> plan,
   ) async {
     if (isBusy) return;
+    // A customer's explicitly initiated independent purchase must not receive
+    // another intent's foreground result. That intent remains saved in History.
+    _statusPoller?.stop();
 
     final String phone = normalizeDataPhone(phoneController.text);
 
@@ -572,7 +618,7 @@ class _DataScreenState extends State<DataScreen> {
               'amount': price,
               'acknowledgePendingPurchase': true,
               'idempotencyKey': idempotencyKey
-            }).timeout(const Duration(seconds: 25))
+            }).timeout(ApiService.dataPaymentTimeout)
           : await ApiService.buyData(
               transactionPin: transactionPin,
               network: network,
@@ -586,10 +632,14 @@ class _DataScreenState extends State<DataScreen> {
               // Backend now determines real selling price.
               amount: price,
               idempotencyKey: idempotencyKey,
-            ).timeout(const Duration(seconds: 25));
+            ).timeout(ApiService.dataPaymentTimeout);
 
       await _presentDataResult(result,
           network: network, phone: phone, code: code, name: name, price: price);
+      if (_phase == PurchasePhase.pending) {
+        _watchSubmittedRequest(network: network, phone: phone, code: code,
+            name: name, price: price);
+      }
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -605,6 +655,10 @@ class _DataScreenState extends State<DataScreen> {
                   'No new purchase was started.'
               : 'PROCESSING: The request is not confirmed. Its key remains saved; check History.',
           isError: _pendingKey == null);
+      if (_pendingKey != null) {
+        _watchSubmittedRequest(network: network, phone: phone, code: code,
+            name: name, price: price);
+      }
     } finally {
       try {
         if (preparedKey != null) {
@@ -630,6 +684,7 @@ class _DataScreenState extends State<DataScreen> {
     required double price,
     bool automatic = false,
   }) async {
+    final responseToFrame = Stopwatch()..start();
     if (result['newRequestNotAdmitted'] == true) {
       if (_pendingKey != null) await _purchaseIntent.finish(_pendingKey!);
       if (!mounted) return;
@@ -649,6 +704,15 @@ class _DataScreenState extends State<DataScreen> {
     if (!mounted) return;
     setState(() {
       _phase = outcome;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      developer.Timeline.instantSync('servicepay.data.response_to_frame',
+          arguments: {
+            'microseconds': responseToFrame.elapsedMicroseconds,
+            'terminal': outcome == PurchasePhase.success ||
+                outcome == PurchasePhase.failed,
+          });
     });
 
     String message = result['message']?.toString() ??
