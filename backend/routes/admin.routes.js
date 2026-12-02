@@ -65,6 +65,7 @@ const {
 } = require("../controllers/adminWalletAdjustment.controller");
 
 const router = express.Router();
+router.use("/office-live", require("./officeLive.routes"));
 router.use("/customer-intelligence", require("./customerIntelligence.routes"));
 router.use("/executive-control", require("./executiveControl.routes"));
 // Existing branch constraints remain unchanged for every other staff role.
