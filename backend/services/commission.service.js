@@ -241,6 +241,11 @@ const buildTelecomAbodeDataCommissionRecords = async ({
       await require("./profitSharing.company").ownsTransaction(transaction, session)) {
     return { configured: false, records: [], custody: "PROFIT_SHARING" };
   }
+  if (transaction.providerResponse?.dataSuccessEffects?.commission?.accountingReview?.required) {
+    throw Object.assign(new Error("Historical supplier evidence requires authorized review."), {
+      code: "DATA_COMMISSION_SUPPLIER_COST_UNVERIFIED",
+    });
+  }
   const setting = await getProductCommissionSetting({
     serviceType: "DATA",
     productCode: "DATA",
@@ -265,6 +270,36 @@ const buildTelecomAbodeDataCommissionRecords = async ({
   const providerCost = roundMoney(rawProviderCost);
   const netProfit = roundMoney(transactionAmount - providerCost);
 
+  // A catalogue/sale equality is not an independently verified zero supplier
+  // margin. Never silently complete old jobs or manufacture a payable budget.
+  // Keep the no-profit review separate from an over-budget allocation error.
+  if (netProfit === 0) {
+    throw Object.assign(new Error("Recorded zero margin requires supplier-cost review."), {
+      code: "DATA_COMMISSION_NO_PROFIT_REVIEW",
+    });
+  }
+  for (const value of [setting.agentCommission, setting.stateCommission, setting.zonalCommission]) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      throw Object.assign(new Error("Invalid DATA commission configuration."), {
+        code: "DATA_COMMISSION_INVALID_RULE",
+      });
+    }
+  }
+  // Legacy rules have no immutable version history. Today's mutable setting
+  // cannot authorize a historical award, even when the source purchase worked.
+  if (!setting.updatedAt || !transaction.createdAt ||
+      !Number.isFinite(+new Date(setting.updatedAt)) ||
+      !Number.isFinite(+new Date(transaction.createdAt)) ||
+      +new Date(setting.updatedAt) > +new Date(transaction.createdAt)) {
+    throw Object.assign(new Error("Historical DATA commission rule is unverified."), {
+      code: "DATA_COMMISSION_HISTORICAL_RULE_UNVERIFIED",
+    });
+  }
+  if (!transaction.hierarchyCapturedAt) {
+    throw Object.assign(new Error("Historical DATA commission hierarchy is unverified."), {
+      code: "DATA_COMMISSION_HIERARCHY_UNVERIFIED",
+    });
+  }
   const agentAmount = roundMoney(setting.agentCommission);
   const stateAmount = roundMoney(setting.stateCommission);
   const zonalAmount = roundMoney(setting.zonalCommission);
@@ -272,13 +307,16 @@ const buildTelecomAbodeDataCommissionRecords = async ({
     agentAmount + stateAmount + zonalAmount,
   );
   if (configuredCommissionTotal > netProfit) {
-    throw new Error(
+    throw Object.assign(new Error(
       `Configured commissions ₦${configuredCommissionTotal} exceed net profit ₦${netProfit}.`,
-    );
+    ), { code: "DATA_COMMISSION_BUDGET_EXCEEDS_MARGIN" });
   }
-  if (netProfit === 0) return { configured: true, records: [] };
 
-  const hierarchy = await getCustomerHierarchy(customer, session);
+  const hierarchy = await getCustomerHierarchy({
+    _id: transaction.customerId, agentId: transaction.agentId || null,
+    stateManagerId: transaction.stateManagerId || null,
+    zonalManagerId: transaction.zonalManagerId || null, hierarchyFrozen: true,
+  }, session);
   const allocations = [];
   let distributedToManagers = 0;
   if (hierarchy.agentId && agentAmount > 0) {

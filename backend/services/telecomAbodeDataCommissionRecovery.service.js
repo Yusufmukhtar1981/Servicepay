@@ -11,8 +11,33 @@ const EFFECT_PATH = "providerResponse.dataSuccessEffects.commission";
 const EFFECT_LEASE_MS = 30_000;
 const MAX_RETRY_DELAY_MS = 15 * 60 * 1000;
 const EXISTING_COMMISSION_ERROR = "EXISTING_DATA_COMMISSION_UNVERIFIED";
+const DEFAULT_MAX_ATTEMPTS = 10;
+const FINANCIAL_REVIEW_ERRORS = new Set([
+  EXISTING_COMMISSION_ERROR, "DATA_COMMISSION_INVALID_PROVIDER_COST",
+  "DATA_COMMISSION_NO_PROFIT_REVIEW", "DATA_COMMISSION_BUDGET_EXCEEDS_MARGIN",
+  "DATA_COMMISSION_INVALID_RULE", "DATA_COMMISSION_HISTORICAL_RULE_UNVERIFIED",
+  "DATA_COMMISSION_HIERARCHY_UNVERIFIED", "DATA_COMMISSION_CUSTOMER_NOT_FOUND",
+  "DATA_COMMISSION_BENEFICIARY_NOT_FOUND", "DATA_COMMISSION_SUPPLIER_COST_UNVERIFIED",
+  "DATA_COMMISSION_DUPLICATE_UNVERIFIED",
+]);
+// Only static messages are persisted: provider payloads and arbitrary exception
+// messages can contain credentials, phone numbers or other private information.
+const ERROR_MESSAGES = {
+  DATA_COMMISSION_INVALID_PROVIDER_COST: "Recorded supplier cost is missing, invalid or exceeds the sale; supplier evidence requires review.",
+  DATA_COMMISSION_NO_PROFIT_REVIEW: "Recorded margin is non-positive; verify supplier costs before an audited no-award disposition.",
+  DATA_COMMISSION_BUDGET_EXCEEDS_MARGIN: "Configured fixed commissions exceed the recorded available margin; no award was made.",
+  DATA_COMMISSION_INVALID_RULE: "Commission configuration contains invalid fixed allocations.",
+  DATA_COMMISSION_HISTORICAL_RULE_UNVERIFIED: "Current rule was changed after the purchase or has no historical timestamp.",
+  DATA_COMMISSION_HIERARCHY_UNVERIFIED: "No trustworthy purchase-time beneficiary hierarchy was captured.",
+  DATA_COMMISSION_CUSTOMER_NOT_FOUND: "Source customer record is unavailable.",
+  DATA_COMMISSION_BENEFICIARY_NOT_FOUND: "Captured beneficiary is missing, inactive, deleted or no longer has the authorized role.",
+  DATA_COMMISSION_SUPPLIER_COST_UNVERIFIED: "Independent transaction-scoped supplier debit evidence is missing.",
+  EXISTING_DATA_COMMISSION_UNVERIFIED: "An existing award lacks this job's atomic completion evidence; manual review is required.",
+  DATA_COMMISSION_DUPLICATE_UNVERIFIED: "Duplicate award protection rejected an inconsistent accounting attempt.",
+};
 
 const safeErrorCode = (error) =>
+  error?.code === 11000 ? "DATA_COMMISSION_DUPLICATE_UNVERIFIED" :
   typeof error?.code === "string"
     ? error.code.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "DATA_COMMISSION_ERROR"
     : "DATA_COMMISSION_ERROR";
@@ -33,13 +58,14 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
   sourceFilter = { provider: "TELECOM_ABODE", serviceType: "DATA" },
   processingState = "RUNNING",
   blockedState = "BLOCKED",
-  maxAttempts = Infinity,
+  maxAttempts = DEFAULT_MAX_ATTEMPTS,
   creditBeneficiary = null,
   queryMaxTimeMS = null,
   trackOutcome = false,
 } = {}) => {
-  // Defaults preserve Telecom Abode DATA's existing outbox and settlement
-  // contract. Other legacy services reuse this implementation, not a new queue.
+  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1)
+    throw new Error("Commission recovery requires a finite positive attempt limit.");
+  // Reuse the existing outbox, leases and atomic award/credit transaction.
   const claimEffect = async (transactionId, leaseId, claimedAt) =>
     transactionModel.findOneAndUpdate(
       {
@@ -76,6 +102,14 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
   const releaseForRetry = async ({ claimed, leaseId, error, blocked = false }) => {
     const attempts =
       Number(claimed.providerResponse?.dataSuccessEffects?.commission?.attempts) || 1;
+    const code = safeErrorCode(error);
+    const at = now();
+    const failureClass = FINANCIAL_REVIEW_ERRORS.has(code)
+      ? "PERMANENT_FINANCIAL_REVIEW" : blocked ? "RETRY_EXHAUSTED" : "TRANSIENT";
+    const failure = { at, code, classification: failureClass, attempt: attempts,
+      message: ERROR_MESSAGES[code] || (blocked
+        ? "Accounting retry limit reached; review required without replaying the purchase."
+        : "Temporary accounting failure; a bounded accounting-only retry is scheduled.") };
     await transactionModel.updateOne(
       {
         _id: claimed._id,
@@ -87,13 +121,19 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
       {
         $set: {
           [`${EFFECT_PATH}.status`]: blocked ? blockedState : "PENDING",
-          [`${EFFECT_PATH}.nextAttemptAt`]: new Date(
+          [`${EFFECT_PATH}.nextAttemptAt`]: blocked ? null : new Date(
             now().getTime() + retryDelay(attempts),
           ),
-          [`${EFFECT_PATH}.lastErrorCode`]: safeErrorCode(error),
+          [`${EFFECT_PATH}.lastErrorCode`]: code,
+          [`${EFFECT_PATH}.lastErrorMessage`]: failure.message,
+          [`${EFFECT_PATH}.failureClass`]: failureClass,
+          [`${EFFECT_PATH}.maxAttempts`]: maxAttempts,
+          [`${EFFECT_PATH}.lastAttemptAt`]: at,
+          ...(blocked ? { [`${EFFECT_PATH}.deadLetteredAt`]: at } : {}),
           [`${EFFECT_PATH}.leaseId`]: "",
           [`${EFFECT_PATH}.leaseUntil`]: null,
         },
+        $push: { [`${EFFECT_PATH}.failureHistory`]: { $each: [failure], $slice: -12 } },
       },
     );
   };
@@ -202,8 +242,9 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
           ) {
           const beneficiary = creditBeneficiary
             ? await creditBeneficiary({ record, session, userModel })
-            : await userModel.findByIdAndUpdate(
-              beneficiaryId,
+            : await userModel.findOneAndUpdate(
+              { _id: beneficiaryId, role: record.beneficiaryRole,
+                status: "ACTIVE", isDeleted: { $ne: true } },
               {
                 $inc: {
                   walletBalance: commissionAmount,
@@ -235,7 +276,10 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
               [`${EFFECT_PATH}.status`]: "COMPLETED",
               [`${EFFECT_PATH}.completedAt`]: now(),
               [`${EFFECT_PATH}.lastErrorCode`]: "",
-              ...(trackOutcome ? {
+              [`${EFFECT_PATH}.lastErrorMessage`]: "",
+              [`${EFFECT_PATH}.failureClass`]: "",
+              [`${EFFECT_PATH}.nextAttemptAt`]: null,
+              ...((trackOutcome || transaction.provider === "TELECOM_ABODE" && transaction.serviceType === "DATA") ? {
                 [`${EFFECT_PATH}.recordCount`]: plan.records.length,
                 [`${EFFECT_PATH}.custody`]: plan.custody || "LEGACY_COMMISSION",
               } : {}),
@@ -257,7 +301,7 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
       });
       return { status: "COMPLETED" };
     } catch (error) {
-      const blocked = safeErrorCode(error) === EXISTING_COMMISSION_ERROR ||
+      const blocked = FINANCIAL_REVIEW_ERRORS.has(safeErrorCode(error)) ||
         Number(claimed.providerResponse?.dataSuccessEffects?.commission?.attempts || 0) >= maxAttempts;
       await releaseForRetry({ claimed, leaseId, error, blocked });
       return {
@@ -333,4 +377,6 @@ module.exports = {
     defaultService.processPendingTelecomAbodeDataCommissions,
   startTelecomAbodeDataCommissionRecoveryWorker,
   safeErrorCode,
+  DEFAULT_MAX_ATTEMPTS,
+  FINANCIAL_REVIEW_ERRORS,
 };
