@@ -138,6 +138,7 @@ router.use((req, res, next) => {
 });
 
 const controlCenterBase = [protect, adminOnly("HEAD_OFFICE"), loadStaffRole];
+router.use("/data-accounting-review", require("./dataAccountingReview.routes"));
 const referralProgrammeController = require("../controllers/referralProgramme.controller");
 router.get("/referrals/programme", protect, loadStaffRole, requirePermission(P.REFERRALS_VIEW), referralProgrammeController.getProgramme);
 router.patch("/referrals/programme", protect, loadStaffRole, requirePermission(P.REFERRALS_VIEW), requirePermission(P.SETTINGS_UPDATE), referralProgrammeController.updateProgramme);
