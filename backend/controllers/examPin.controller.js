@@ -6,8 +6,9 @@ const Transaction = require("../models/transaction.model");
 const ExamPin = require("../models/examPin.model");
 
 const {
-  distributeCommission,
-} = require("../services/commission.service");
+  makeLegacyCommissionIntent,
+  invoiceCost,
+} = require("../services/legacyCommissionOutbox.service");
 
 const WAEC_PURCHASE_URL =
   "https://www.nellobytesystems.com/APIWAECV1.asp";
@@ -1041,6 +1042,15 @@ exports.buyExamPin = async (
       responses:
         providerResponses,
     };
+    const invoiceCosts = pinItems.filter(item => item.status === "SUCCESSFUL")
+      .map(item => invoiceCost(item.providerResponse));
+    const verifiedProviderCost = invoiceCosts.length === successfulQuantity &&
+      invoiceCosts.every(cost => cost !== null)
+      ? Math.round(invoiceCosts.reduce((sum, cost) => sum + cost, 0) * 100) / 100 : null;
+    // The intent is part of the canonical success write. Worker outages cannot
+    // lose it; no commission lookup/calculation/credit delays the response.
+    transaction.providerResponse.dataSuccessEffects = { version: 1, commission:
+      makeLegacyCommissionIntent({ transaction, customer, productCode, verifiedProviderCost }) };
 
     await Promise.all([
       purchase.save(),
@@ -1048,42 +1058,6 @@ exports.buyExamPin = async (
     ]);
 
     walletDebited = false;
-
-    try {
-      const commissionResult =
-        await distributeCommission({
-          transaction,
-          customer:
-            updatedCustomer ||
-            customer,
-          serviceType:
-            "EXAM_PIN",
-          productCode,
-          description:
-            "Exam PIN purchase commission",
-          metadata: {
-            productCode,
-            productName:
-              selectedProduct.productName,
-            phone,
-            quantity:
-              successfulQuantity,
-            amount:
-              successfulAmount,
-            reference,
-          },
-        });
-
-      console.log(
-        "EXAM PIN COMMISSION RESULT:",
-        commissionResult
-      );
-    } catch (commissionError) {
-      console.error(
-        "EXAM PIN COMMISSION ERROR:",
-        commissionError
-      );
-    }
 
     return res.status(200).json({
       success: true,

@@ -207,7 +207,13 @@ test("explicit customer-key requery settles once using actual provider cost", as
   assert.equal(result.http, 200);
   assert.equal(result.body.reference, admitted.body.reference);
   assert.equal(result.body.status, "SUCCESSFUL");
-  assert.equal(result.body.accountingStatus, "COMPLETE");
+  assert.equal(result.body.deliveryStatus, "SUCCEEDED",
+    "Existing Customer clients must finish delivery independently of commission accounting.");
+  assert.equal(result.body.accountingStatus, "PENDING");
+  assert.equal(await Commission.countDocuments({}), 0, "Customer success must precede commission processing.");
+  await invoke(controller.requeryAirtime, user, { body: { idempotencyKey: key } });
+  assert.equal(queries, 1, "Known provider success must not be requeried just for accounting.");
+  await controller.lifecycle.processPendingCommissions(10);
   const awards = await Commission.find({});
   assert.equal(awards.length, 1);
   assert.equal(awards[0].providerCost, 98);
@@ -232,7 +238,9 @@ test("initial success retains invoice recovery when the OrderID query has no Req
   const result = await invoke(controller.requeryAirtime, user, { body: { idempotencyKey: key } });
   assert.equal(result.http, 200);
   assert.equal(result.body.status, "SUCCESSFUL");
-  assert.equal(result.body.accountingStatus, "COMPLETE");
+  assert.equal(result.body.accountingStatus, "PENDING");
+  assert.equal(await Commission.countDocuments({}), 0);
+  await controller.lifecycle.processPendingCommissions(10);
   const awards = await Commission.find({});
   assert.equal(awards.length, 1);
   assert.equal(awards[0].providerCost, 98);

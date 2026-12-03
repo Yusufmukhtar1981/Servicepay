@@ -52,14 +52,9 @@ const respondWithTransaction = async (res, transaction) => {
       message: "The Airtime result could not be confirmed. Keep the same request key.",
     });
   }
-  if (transaction.status === "SUCCESSFUL" &&
-      transaction.providerResponse?.airtimeCommissionRecovery?.status !== "COMPLETE" &&
-      typeof transaction.providerResponse?.airtimeLifecycle?.amountCharged === "number") {
-    // A verified invoice is available: attempt the recoverable, atomic effect
-    // now rather than making the customer wait for the bounded worker.
-    await lifecycleFor(transaction).processCommissionEffect(transaction._id);
-    transaction = await Transaction.findById(transaction._id);
-  }
+  // Settlement already persisted its recoverable commission intent. Only the
+  // leased accounting worker may process it; a response/status read must not
+  // await commission calculation, beneficiary crediting or accounting recovery.
   const customer = await User.findById(transaction.customerId).select("walletBalance").lean();
   const successful = transaction.status === "SUCCESSFUL";
   const failed = ["FAILED", "REFUNDED"].includes(transaction.status);
@@ -84,6 +79,8 @@ const respondWithTransaction = async (res, transaction) => {
     requestId: transaction.providerRequestId,
     status: transaction.status,
     dispatchStatus: transaction.dispatchStatus,
+    ...(successful && transaction.dispatchStatus === "SUCCEEDED"
+      ? { deliveryStatus: "SUCCEEDED" } : {}),
     ...require("../services/billPurchaseState.service").billPurchaseState(transaction),
     walletBalance: customer?.walletBalance,
     accountingStatus: transaction.providerResponse?.financialAccounting?.status ||

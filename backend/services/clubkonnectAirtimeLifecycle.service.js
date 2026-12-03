@@ -678,6 +678,9 @@ const createClubKonnectAirtimeLifecycleService = ({
             },
             airtimeCommissionRecovery: {
               status: providerName === "TELECOM_ABODE" && charged === null ? "BLOCKED" : "PENDING",
+              origin: "LEGACY_ASYNC_V1",
+              key: `AIRTIME:${transaction.reference}:COMMISSION`,
+              createdAt: now(),
               attempts: 0,
               nextAttemptAt: now(),
               leaseUntil: null,
@@ -924,7 +927,8 @@ const createClubKonnectAirtimeLifecycleService = ({
       transaction.providerResponse?.airtimeCommissionRecovery?.status;
     if (
       transaction.status === "SUCCESSFUL" &&
-      (commissionState === "COMPLETE" ||
+      (typeof transaction.providerResponse?.airtimeLifecycle?.amountCharged === "number" ||
+        commissionState === "COMPLETE" ||
         !["PENDING", "BLOCKED"].includes(commissionState))
     ) {
       return transaction;
@@ -974,6 +978,14 @@ const createClubKonnectAirtimeLifecycleService = ({
     if (!setting) {
       const error = new Error("No active Airtime commission setting was found.");
       error.code = "AIRTIME_COMMISSION_SETTING_MISSING";
+      throw error;
+    }
+    const intent = transaction.providerResponse?.airtimeCommissionRecovery;
+    const ruleCutoff = intent?.origin === "LEGACY_ASYNC_V1" ? intent.createdAt : transaction.createdAt;
+    if (!setting.updatedAt || !ruleCutoff ||
+        +new Date(setting.updatedAt) > +new Date(ruleCutoff)) {
+      const error = new Error("The original Airtime commission rule needs verification.");
+      error.code = "AIRTIME_COMMISSION_RULE_CHANGED_REVIEW";
       throw error;
     }
 
@@ -1035,6 +1047,7 @@ const createClubKonnectAirtimeLifecycleService = ({
 
   const processCommissionRecovery = async (transactionId) => {
     const leaseNow = now();
+    const leaseId = crypto.randomUUID();
     const claimed = await TransactionModel.findOneAndUpdate(
       {
         _id: transactionId,
@@ -1042,6 +1055,8 @@ const createClubKonnectAirtimeLifecycleService = ({
         provider: providerName,
         "providerResponse.airtimeLifecycle.version": 1,
         status: "SUCCESSFUL",
+        reversalLedgerEntryId: null,
+        dispatchStatus: { $nin: ["REFUNDED", "REVERSED"] },
         "providerResponse.airtimeCommissionRecovery.status": {
           $in: ["PENDING", "RUNNING"],
         },
@@ -1060,6 +1075,7 @@ const createClubKonnectAirtimeLifecycleService = ({
       {
         $set: {
           "providerResponse.airtimeCommissionRecovery.status": "RUNNING",
+          "providerResponse.airtimeCommissionRecovery.leaseId": leaseId,
           "providerResponse.airtimeCommissionRecovery.leaseUntil": new Date(
             leaseNow.getTime() + COMMISSION_LEASE_MS,
           ),
@@ -1078,16 +1094,30 @@ const createClubKonnectAirtimeLifecycleService = ({
           serviceType: "AIRTIME",
           provider: providerName,
           status: "SUCCESSFUL",
+          reversalLedgerEntryId: null,
+          dispatchStatus: { $nin: ["REFUNDED", "REVERSED"] },
           "providerResponse.airtimeCommissionRecovery.status": "RUNNING",
+          "providerResponse.airtimeCommissionRecovery.leaseId": leaseId,
         }).session(session);
         if (!transaction) return { completed: false, lostLease: true };
+        if (transaction.providerResponse?.profitSharingAdmissionId === String(transaction._id) ||
+            await require("./profitSharing.company").ownsTransaction(transaction, session)) {
+          await TransactionModel.updateOne({ _id: transaction._id,
+            "providerResponse.airtimeCommissionRecovery.leaseId": leaseId },
+          { $set: { "providerResponse.airtimeCommissionRecovery.status": "COMPLETE",
+            "providerResponse.airtimeCommissionRecovery.completedAt": now(),
+            "providerResponse.airtimeCommissionRecovery.custody": "PROFIT_SHARING",
+            "providerResponse.airtimeCommissionRecovery.leaseUntil": null } }, { session });
+          return { completed: true, delegated: true, commissionCount: 0 };
+        }
 
         let commissionPlan;
         try {
           commissionPlan = await validateCommissionPlan(transaction, session);
         } catch (error) {
           await TransactionModel.updateOne(
-            { _id: transaction._id, status: "SUCCESSFUL" },
+            { _id: transaction._id, status: "SUCCESSFUL",
+              "providerResponse.airtimeCommissionRecovery.leaseId": leaseId },
             {
               $set: {
                 "providerResponse.airtimeCommissionRecovery.status": "BLOCKED",
@@ -1138,6 +1168,9 @@ const createClubKonnectAirtimeLifecycleService = ({
           actualProviderCost: commissionPlan.providerCost,
           actualNetProfit: commissionPlan.netProfit,
           commissionSettingId: commissionPlan.setting._id,
+          ...(transaction.providerResponse?.airtimeCommissionRecovery?.origin === "LEGACY_ASYNC_V1"
+            ? { commissionOutboxOrigin: "LEGACY_ASYNC_V1",
+              commissionOutboxKey: transaction.providerResponse.airtimeCommissionRecovery.key } : {}),
         };
         const records = commissionPlan.plan.map((item) => ({
           transactionId: transaction._id,
@@ -1167,7 +1200,8 @@ const createClubKonnectAirtimeLifecycleService = ({
           for (const record of records) {
             if (!record.beneficiaryId || record.commissionAmount <= 0) continue;
             const credited = await UserModel.updateOne(
-              { _id: record.beneficiaryId },
+              { _id: record.beneficiaryId,
+                role: record.beneficiaryRole, isDeleted: { $ne: true } },
               {
                 $inc: {
                   walletBalance: record.commissionAmount,
@@ -1187,6 +1221,7 @@ const createClubKonnectAirtimeLifecycleService = ({
             _id: transaction._id,
             status: "SUCCESSFUL",
             "providerResponse.airtimeCommissionRecovery.status": "RUNNING",
+            "providerResponse.airtimeCommissionRecovery.leaseId": leaseId,
           },
           {
             $set: {
@@ -1220,6 +1255,7 @@ const createClubKonnectAirtimeLifecycleService = ({
         {
           _id: claimed._id,
           "providerResponse.airtimeCommissionRecovery.status": "RUNNING",
+          "providerResponse.airtimeCommissionRecovery.leaseId": leaseId,
         },
         {
           $set: {

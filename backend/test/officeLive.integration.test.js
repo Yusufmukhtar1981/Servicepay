@@ -168,8 +168,8 @@ test("concurrent snapshots use single-flight caching, and midnight invalidates t
   try {
     const values = await Promise.all(Array.from({ length: 12 }, () => reporting.snapshot(now)));
     assert.ok(values.every(value => value === values[0]));
-    assert.equal(calls, 2, "One canonical aggregate and one existing revenue aggregate.");
-    await reporting.snapshot(new Date(+now + 1000)); assert.equal(calls, 2);
+    assert.equal(calls, 3, "Canonical, revenue and commission queue aggregates share one cached snapshot.");
+    await reporting.snapshot(new Date(+now + 1000)); assert.equal(calls, 3);
   } finally { Transaction.aggregate = aggregate; }
   reporting.resetCache();
   await reporting.snapshot(new Date("2026-04-02T22:59:59Z"));

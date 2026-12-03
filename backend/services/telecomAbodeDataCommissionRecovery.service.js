@@ -30,13 +30,21 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
   afterCommissionRecord = async () => {},
   leaseMs = EFFECT_LEASE_MS,
   now = () => new Date(),
+  sourceFilter = { provider: "TELECOM_ABODE", serviceType: "DATA" },
+  processingState = "RUNNING",
+  blockedState = "BLOCKED",
+  maxAttempts = Infinity,
+  creditBeneficiary = null,
+  queryMaxTimeMS = null,
+  trackOutcome = false,
 } = {}) => {
+  // Defaults preserve Telecom Abode DATA's existing outbox and settlement
+  // contract. Other legacy services reuse this implementation, not a new queue.
   const claimEffect = async (transactionId, leaseId, claimedAt) =>
     transactionModel.findOneAndUpdate(
       {
         _id: transactionId,
-        provider: "TELECOM_ABODE",
-        serviceType: "DATA",
+        ...sourceFilter,
         status: "SUCCESSFUL",
         [`${EFFECT_PATH}.key`]: { $type: "string" },
         $or: [
@@ -49,14 +57,14 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
             ],
           },
           {
-            [`${EFFECT_PATH}.status`]: "RUNNING",
+            [`${EFFECT_PATH}.status`]: processingState,
             [`${EFFECT_PATH}.leaseUntil`]: { $lte: claimedAt },
           },
         ],
       },
       {
         $set: {
-          [`${EFFECT_PATH}.status`]: "RUNNING",
+          [`${EFFECT_PATH}.status`]: processingState,
           [`${EFFECT_PATH}.leaseId`]: leaseId,
           [`${EFFECT_PATH}.leaseUntil`]: new Date(claimedAt.getTime() + leaseMs),
         },
@@ -71,15 +79,14 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
     await transactionModel.updateOne(
       {
         _id: claimed._id,
-        provider: "TELECOM_ABODE",
-        serviceType: "DATA",
+        ...sourceFilter,
         status: "SUCCESSFUL",
-        [`${EFFECT_PATH}.status`]: "RUNNING",
+        [`${EFFECT_PATH}.status`]: processingState,
         [`${EFFECT_PATH}.leaseId`]: leaseId,
       },
       {
         $set: {
-          [`${EFFECT_PATH}.status`]: blocked ? "BLOCKED" : "PENDING",
+          [`${EFFECT_PATH}.status`]: blocked ? blockedState : "PENDING",
           [`${EFFECT_PATH}.nextAttemptAt`]: new Date(
             now().getTime() + retryDelay(attempts),
           ),
@@ -102,8 +109,7 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
     if (!claimed) {
       const existing = await transactionModel.findOne({
         _id: transactionId,
-        provider: "TELECOM_ABODE",
-        serviceType: "DATA",
+        ...sourceFilter,
         status: "SUCCESSFUL",
       })
         .select(`${EFFECT_PATH}.status`)
@@ -112,7 +118,7 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
       return {
         status: status === "COMPLETED"
           ? "ALREADY_COMPLETED"
-          : status === "BLOCKED"
+          : status === blockedState
             ? "BLOCKED"
             : status || "NOT_CLAIMED",
       };
@@ -125,12 +131,11 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
         const transaction = await transactionModel.findOne({
           _id: claimed._id,
           reference: claimed.reference,
-          provider: "TELECOM_ABODE",
-          serviceType: "DATA",
+          ...sourceFilter,
           status: "SUCCESSFUL",
           [`${EFFECT_PATH}.key`]:
             claimed.providerResponse.dataSuccessEffects.commission.key,
-          [`${EFFECT_PATH}.status`]: "RUNNING",
+          [`${EFFECT_PATH}.status`]: processingState,
           [`${EFFECT_PATH}.leaseId`]: leaseId,
         })
           .session(session)
@@ -143,7 +148,7 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
 
         const existingCommission = await commissionModel.findOne({
           transactionId: transaction._id,
-          serviceType: "DATA",
+          serviceType: transaction.serviceType,
         })
           .session(session)
           .lean();
@@ -195,7 +200,9 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
             commissionAmount > 0 &&
             record.status === "AVAILABLE"
           ) {
-            const beneficiary = await userModel.findByIdAndUpdate(
+          const beneficiary = creditBeneficiary
+            ? await creditBeneficiary({ record, session, userModel })
+            : await userModel.findByIdAndUpdate(
               beneficiaryId,
               {
                 $inc: {
@@ -220,7 +227,7 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
             _id: transaction._id,
             status: "SUCCESSFUL",
             [`${EFFECT_PATH}.key`]: effect.key,
-            [`${EFFECT_PATH}.status`]: "RUNNING",
+            [`${EFFECT_PATH}.status`]: processingState,
             [`${EFFECT_PATH}.leaseId`]: leaseId,
           },
           {
@@ -228,6 +235,10 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
               [`${EFFECT_PATH}.status`]: "COMPLETED",
               [`${EFFECT_PATH}.completedAt`]: now(),
               [`${EFFECT_PATH}.lastErrorCode`]: "",
+              ...(trackOutcome ? {
+                [`${EFFECT_PATH}.recordCount`]: plan.records.length,
+                [`${EFFECT_PATH}.custody`]: plan.custody || "LEGACY_COMMISSION",
+              } : {}),
             },
             $unset: {
               [`${EFFECT_PATH}.leaseId`]: "",
@@ -246,7 +257,8 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
       });
       return { status: "COMPLETED" };
     } catch (error) {
-      const blocked = safeErrorCode(error) === EXISTING_COMMISSION_ERROR;
+      const blocked = safeErrorCode(error) === EXISTING_COMMISSION_ERROR ||
+        Number(claimed.providerResponse?.dataSuccessEffects?.commission?.attempts || 0) >= maxAttempts;
       await releaseForRetry({ claimed, leaseId, error, blocked });
       return {
         status: blocked ? "BLOCKED" : "RETRY_PENDING",
@@ -259,9 +271,8 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
 
   const processPendingTelecomAbodeDataCommissions = async (limit = 50) => {
     const currentTime = now();
-    const pending = await transactionModel.find({
-      provider: "TELECOM_ABODE",
-      serviceType: "DATA",
+    const query = transactionModel.find({
+      ...sourceFilter,
       status: "SUCCESSFUL",
       [`${EFFECT_PATH}.key`]: { $type: "string" },
       $or: [
@@ -270,7 +281,7 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
           [`${EFFECT_PATH}.nextAttemptAt`]: { $lte: currentTime },
         },
         {
-          [`${EFFECT_PATH}.status`]: "RUNNING",
+          [`${EFFECT_PATH}.status`]: processingState,
           [`${EFFECT_PATH}.leaseUntil`]: { $lte: currentTime },
         },
       ],
@@ -279,6 +290,8 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
       .limit(Math.min(Number(limit) || 50, 200))
       .select("_id")
       .lean();
+    if (Number.isInteger(queryMaxTimeMS) && queryMaxTimeMS > 0) query.maxTimeMS(queryMaxTimeMS);
+    const pending = await query;
     return Promise.all(
       pending.map(({ _id }) => processTelecomAbodeDataCommissionEffect(_id)),
     );

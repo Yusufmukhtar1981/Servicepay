@@ -84,7 +84,8 @@ const getCustomerHierarchy = async (customer, session = null) => {
    */
   if (
     agentId &&
-    (!stateManagerId || !zonalManagerId)
+    (!stateManagerId || !zonalManagerId) &&
+    !customerDocument.hierarchyFrozen
   ) {
     const agentQuery = User.findById(agentId).select("stateManagerId zonalManagerId");
     const agent = await (session ? agentQuery.session(session) : agentQuery);
@@ -110,7 +111,8 @@ const getCustomerHierarchy = async (customer, session = null) => {
    */
   if (
     stateManagerId &&
-    !zonalManagerId
+    !zonalManagerId &&
+    !customerDocument.hierarchyFrozen
   ) {
     const stateManagerQuery = User.findById(stateManagerId).select("zonalManagerId");
     const stateManager = await (session
@@ -415,6 +417,9 @@ const distributeCommission = async ({
   status = "AVAILABLE",
   description = "",
   metadata = {},
+  planOnly = false,
+  session = null,
+  settingSnapshot = null,
 }) => {
   if (!transaction?._id) {
     throw new Error(
@@ -422,7 +427,7 @@ const distributeCommission = async ({
     );
   }
   if (transaction.providerResponse?.profitSharingAdmissionId === String(transaction._id) ||
-      await require("./profitSharing.company").ownsTransaction(transaction)) {
+      await require("./profitSharing.company").ownsTransaction(transaction, session)) {
     return { success: true, distributed: false, commissions: [], custody: "PROFIT_SHARING" };
   }
 
@@ -452,11 +457,12 @@ const distributeCommission = async ({
     normalizeText(productCode);
 
   const setting =
-    await getProductCommissionSetting({
+    settingSnapshot || await getProductCommissionSetting({
       serviceType:
         normalizedServiceType,
       productCode:
         normalizedProductCode,
+      session,
     });
 
   if (!setting) {
@@ -527,7 +533,7 @@ const distributeCommission = async ({
   }
 
   const hierarchy =
-    await getCustomerHierarchy(customer);
+    await getCustomerHierarchy(customer, session);
 
   const allocations = [];
 
@@ -671,10 +677,7 @@ const distributeCommission = async ({
         },
       });
 
-    const saved =
-      await saveCommissionRecord(
-        record
-      );
+    const saved = planOnly ? record : await saveCommissionRecord(record);
 
     savedCommissions.push(saved);
   }
@@ -694,6 +697,7 @@ const distributeCommission = async ({
   return {
     success: true,
     distributed: true,
+    ...(planOnly ? { records: savedCommissions } : {}),
 
     serviceType:
       normalizedServiceType,

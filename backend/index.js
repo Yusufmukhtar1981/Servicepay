@@ -512,6 +512,7 @@ async function startServer() {
   edupayAssetReconcileTimer.unref?.();
   startReferralRewardOutboxWorker();
   startTelecomAbodeDataCommissionRecoveryWorker();
+  require("./services/legacyCommissionOutbox.service").startLegacyCommissionWorker();
   startClubkonnectAirtimeRecoveryWorker();
   // A bounded, best-effort pass resumes durable document cleanup without
   // delaying server startup or affecting settlement paths.

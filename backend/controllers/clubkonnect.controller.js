@@ -18,7 +18,7 @@ const {
   getCatalog,
   getPricedCatalog,
 } = require("../services/telecomAbodeDataCatalog.service");
-const { distributeCommission } = require("../services/commission.service");
+const { makeLegacyCommissionIntent, invoiceCost } = require("../services/legacyCommissionOutbox.service");
 const {
   reconcileReferralReward,
   enqueueReferralRewardEvent,
@@ -801,27 +801,6 @@ const runDataSuccessEffects = async ({
   selectedPlan,
 }) => {
   await runDataReferralSuccessEffect({ transaction, customer });
-  try {
-    const commissionResult = await distributeCommission({
-      transaction,
-      customer,
-      serviceType: "DATA",
-      productCode: "DATA",
-      description: "Data purchase commission",
-      metadata: {
-        network: networkCode,
-        phone: mobileNumber,
-        planCode: selectedPlan,
-        amount: transaction.amount,
-        reference: transaction.reference,
-      },
-    });
-    console.log("DATA COMMISSION RECONCILED:", { succeeded: Boolean(commissionResult) });
-  } catch (commissionError) {
-    console.error("DATA COMMISSION ERROR:", {
-      code: safeDataErrorCode(commissionError, "DATA_COMMISSION_ERROR"),
-    });
-  }
 };
 
 const buyData = async (req, res) => {
@@ -1664,6 +1643,10 @@ const buyData = async (req, res) => {
               network: networkCode,
               planCode: selectedPlan,
               response: providerResponse,
+              dataSuccessEffects: { version: 1, commission: makeLegacyCommissionIntent({
+                transaction, customer, productCode: "DATA",
+                verifiedProviderCost: invoiceCost(providerResponse),
+              }) },
             },
           },
         },

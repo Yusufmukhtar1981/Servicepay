@@ -154,12 +154,13 @@ async function revenueSnapshot(w) {
 async function buildSnapshot(now) {
   if (mongoose.connection.readyState !== 1) throw new Error("Database unavailable");
   const w = windows(now), started = Date.now();
-  const [[tx = {}], [users = {}], earnings, [security = {}], errors, configs] = await Promise.all([
+  const [[tx = {}], [users = {}], earnings, [security = {}], errors, configs, commissionQueue] = await Promise.all([
     execute(Transaction, transactionPipeline(w)), execute(User, userPipeline(w)), revenueSnapshot(w),
     execute(Security, [{ $match: { createdAt: { $gte: new Date(+now - 86400000) },
       severity: { $in: ["HIGH", "CRITICAL"] }, workflowStatus: { $ne: "RESOLVED" } } }, { $count: "count" }]),
     Access.countDocuments({ createdAt: { $gte: new Date(+now - 900000) }, statusCode: { $gte: 500 } }).maxTimeMS(MAX_TIME_MS),
     ProviderConfig.find({}).select("service primaryProvider providerStates").maxTimeMS(MAX_TIME_MS).lean(),
+    require("./commissionQueueSnapshot.service").commissionQueueSnapshot({ start: w.start, now }),
   ]);
   const today = tx.today?.[0] || {}, customer = users.totals?.[0] || {};
   // Pass-through principal is never revenue. Missing fee evidence for those
@@ -245,6 +246,7 @@ async function buildSnapshot(now) {
       Object.fromEntries((users.virtual || []).map(row => [row._id, row.count]))),
     staff, recent: (tx.recent || []).map(row => ({ service: safeService(row._id.service),
       status: safeStatus(row._id.status), at: iso(row._id.at), count: row.count, volume: major(row.volumeMinor) })),
+    commissionQueue,
     health: { api: "AVAILABLE", database: "AVAILABLE", databaseQueryMs: Date.now() - started,
       providers: [...providers.values()].sort((a, b) => a.name.localeCompare(b.name)),
       recordedServerErrors15m: errors, openCriticalAlerts: security.count || 0 },

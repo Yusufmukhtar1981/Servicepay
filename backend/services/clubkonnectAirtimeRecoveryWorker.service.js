@@ -1,28 +1,46 @@
 const {
   createClubkonnectAirtimeLifecycleService,
 } = require("./clubkonnectAirtimeLifecycle.service");
+const { createTelecomAbodeAirtimeLifecycle } = require("./telecomAbodeAirtimeLifecycle.service");
 
 let timer = null;
-let running = false;
-const startClubkonnectAirtimeRecoveryWorker = () => {
-  if (timer) return timer;
-  const lifecycle = createClubkonnectAirtimeLifecycleService();
-  const tick = async () => {
+const createAirtimeAccountingWorker = ({ lifecycles = [
+  createClubkonnectAirtimeLifecycleService(),
+  createTelecomAbodeAirtimeLifecycle(),
+], batchSize = 10 } = {}) => {
+  let running = false;
+  const health = { lastStartedAt: null, lastCompletedAt: null, lastErrorCode: null };
+  const runBatch = async () => {
     if (running) return;
     running = true;
+    health.lastStartedAt = new Date();
     try {
-      // Only recover durable accounting intents. Never send/requery paid requests.
-      await lifecycle.processPendingCommissions(25);
+      // Separate provider scopes share the existing transaction outbox and
+      // atomic lifecycle implementation. No purchase/status API is called.
+      const outcomes = await Promise.allSettled(lifecycles.map(lifecycle =>
+        lifecycle.processPendingCommissions(Math.max(1, Math.min(batchSize, 25)))));
+      health.lastErrorCode = outcomes.some(row => row.status === "rejected")
+        ? "AIRTIME_RECOVERY_UNAVAILABLE" : null;
+      health.lastCompletedAt = new Date();
+      return outcomes.map(row => row.status === "fulfilled" ? row.value
+        : { status: "FAILED", code: "AIRTIME_RECOVERY_UNAVAILABLE" });
     } catch (_error) {
-      console.error("AIRTIME ACCOUNTING RECOVERY DEFERRED:", { code: "AIRTIME_RECOVERY_UNAVAILABLE" });
+      health.lastErrorCode = "AIRTIME_RECOVERY_UNAVAILABLE";
     } finally {
       running = false;
     }
   };
-  timer = setInterval(tick, 15000);
+  return { runBatch, health };
+};
+let worker;
+const startClubkonnectAirtimeRecoveryWorker = () => {
+  if (timer) return timer;
+  worker = createAirtimeAccountingWorker();
+  timer = setInterval(() => worker.runBatch(), 15000);
   timer.unref?.();
-  void tick();
+  void worker.runBatch();
   return timer;
 };
 
-module.exports = { startClubkonnectAirtimeRecoveryWorker };
+module.exports = { startClubkonnectAirtimeRecoveryWorker, createAirtimeAccountingWorker,
+  getAirtimeAccountingWorkerHealth: () => worker?.health || null };
