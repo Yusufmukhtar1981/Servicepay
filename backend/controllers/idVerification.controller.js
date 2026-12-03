@@ -598,3 +598,12 @@ exports.getSingleBvnVerification = async (req, res) => {
     });
   }
 };
+
+// BVN has its own lifecycle; the existing NIN handler and slip functions above
+// remain unchanged. The exports below replace the legacy non-atomic BVN path.
+const bvnLifecycle = require("../services/bvnVerification.service");
+exports.verifyBvn = bvnLifecycle.createBvnHandler({
+  getConfig: () => ({ baseUrl: PREMBLY_BASE_URL, key: PREMBLY_SECRET_KEY }),
+});
+exports.getBvnVerificationHistory = bvnLifecycle.createBvnHistoryHandler();
+exports.getSingleBvnVerification = bvnLifecycle.createBvnHistoryHandler(true);

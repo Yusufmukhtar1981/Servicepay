@@ -298,7 +298,7 @@ exports.getCustomerOverview = async (req, res) => {
       kycAllowed
         ? IdVerification.find({ userId: customerId })
             .select(
-              "idType status ninNumberMasked bvnNumberMasked idNumberMasked failureReason createdAt"
+              "idType status reference amountCharged providerOutcome ninNumberMasked bvnNumberMasked idNumberMasked failureReason createdAt"
             )
             .sort({ createdAt: -1 })
             .limit(20)
