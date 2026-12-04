@@ -5,7 +5,7 @@
 const crypto = require("node:crypto");
 const mongoose = require("mongoose");
 const base = require("./marketing.service");
-const provider = require("./aiProvider.service");
+const provider = require("./marketingAiProvider.service");
 const aiDiagnostics = require("./marketingAiDiagnostics.service");
 const ownerOverride = require("./marketingOwnerOverride.service");
 const { Record, fail, id, mutate } = base;
@@ -224,10 +224,6 @@ async function action(req) {
 }
 async function generate(req, generator = input => provider.getProviderReply({
   ...input, budgetAuthorized: true,
-  requester: { post: (url, body, config) => require("axios").post(url, body, {
-    ...config, timeout: Math.min(Number(config.timeout) > 0 ? Number(config.timeout) : 15000, 60000),
-    maxRedirects: 0, maxContentLength: 128 * 1024,
-  }) },
 })) {
   admin(req);
   fields(req.body, ["prompt", "category", "language", "campaignId"]);
