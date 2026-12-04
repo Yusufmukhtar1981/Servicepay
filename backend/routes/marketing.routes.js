@@ -16,6 +16,7 @@ const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch
 const ok = (res, data, status = 200) => res.status(status).json({ success: true, data });
 
 router.use(protect, loadStaffRole);
+router.use("/manager", require("./marketingManager.routes"));
 router.use(wrap(async (req, res, next) => {
   requireGrant(req.staffAccess, "marketing.view");
   // Fail explicitly, never create collections or indexes during first use.

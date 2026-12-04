@@ -6,7 +6,8 @@ const mongoose = require("mongoose");
 const KINDS = Object.freeze(["campaign", "task", "report", "budget", "expense",
   "attribution", "content", "social", "strategy", "proposal", "announcement",
   "target", "attendance", "asset", "activity", "partnership", "contribution",
-  "performance", "archive", "notification", "rankingPolicy"]);
+  "performance", "archive", "notification", "rankingPolicy",
+  "nativeLead", "nativeReferral", "nativeSettings", "nativeQuota", "nativeRequest"]);
 const schema = new mongoose.Schema({
   kind: { type: String, enum: KINDS, required: true, immutable: true },
   title: { type: String, required: true, maxlength: 180 },

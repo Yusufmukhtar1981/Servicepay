@@ -37,7 +37,8 @@ const FIELDS = {
   budget: ["amountNaira", "category", "evidence"],
   expense: ["amountNaira", "category", "budgetId", "assetId", "incurredAt"],
   attribution: ["source", "referralCode", "utmSource", "utmMedium", "utmCampaign", "evidence"],
-  content: ["scheduledAt", "channel", "assetId", "publishedUrl", "publishedAt"],
+  content: ["scheduledAt", "channel", "assetId", "publishedUrl", "publishedAt",
+    "category", "language", "headline", "cta"],
   social: ["channel", "reach", "impressions", "engagements", "evidence", "reportedAt"],
   strategy: ["evidence"], proposal: ["evidence"],
   announcement: [], target: ["metric", "value", "period", "startsAt", "endsAt", "objective", "customMetric", "scope"],
@@ -134,6 +135,8 @@ function parse(kind, body, { patch = false } = {}) {
   if (d.period && !["DAILY", "WEEKLY", "MONTHLY", "YEARLY"].includes(d.period)) throw fail("Invalid reporting period.");
   if (d.startsAt && d.endsAt && d.startsAt >= d.endsAt) throw fail("End date must follow start date.");
   if (d.publishedUrl && !/^https:\/\/[^\s]+$/.test(d.publishedUrl)) throw fail("A secure publication URL is required.");
+  if (kind === "content" && d.category && !["content", "poster", "video", "social"].includes(d.category)) throw fail("Invalid creative category.");
+  if (d.language && !["English", "Hausa"].includes(d.language)) throw fail("Choose English or Hausa.");
   return result;
 }
 async function validateLinks(record, session) {
@@ -254,7 +257,8 @@ async function create(req) {
       return existing;
     }
     await validateLinks(recordData, session);
-    recordData.data = { ...recordData.data, submissionDigest: digest };
+    recordData.data = { ...recordData.data, submissionDigest: digest,
+      contributors: [String(req.user._id)] };
     const [record] = await Record.create([recordData], { session });
     await audit(req, session, "MARKETING_CREATED", record);
     if (kind === "target") await require("./marketingPerformance.service").notify(req, session, record.officerId,
@@ -325,7 +329,11 @@ async function update(req, transition = false) {
         const permission = managementDecision ? "marketing.budgets.approve" : "marketing.content.approve";
         requireGrant(req.staffAccess, permission);
         if (managementDecision && !req.staffAccess.isHeadOffice) throw fail("Only Head Office can authorize management decisions.", 403);
-        if (String(record.createdBy) === String(req.user._id)) throw fail("You cannot approve your own submission.", 403);
+        const contributors = [record.createdBy, ...(record.data?.contributors || [])].map(String);
+        const legacyContribution = await Record.exists({ kind: "activity",
+          title: { $in: ["MARKETING_CREATED", "MARKETING_UPDATED"] },
+          "data.recordId": String(record._id), createdBy: req.user._id }).session(session);
+        if (contributors.includes(String(req.user._id)) || legacyContribution) throw fail("An independent reviewer who did not contribute must approve this submission.", 403);
       }
       const valid = TRANSITIONS[kind]?.[record.status] ||
         (record.status === "SUBMITTED" && needsApproval ? ["APPROVED", "REJECTED"] :
@@ -377,6 +385,13 @@ async function update(req, transition = false) {
       if (patch.data) patch.data = { ...record.data, ...patch.data };
       Object.assign(record, patch);
       await validateLinks(record, session);
+      // Server-owned lineage also covers edits through the original Marketing
+      // endpoints. An editor cannot subsequently approve someone else's work.
+      record.data = { ...record.data, contributors: [...new Set([
+        String(record.createdBy), String(record.updatedBy),
+        ...(record.data?.contributors || []).map(String),
+        String(req.user._id),
+      ])] };
     }
     record.updatedBy = req.user._id;
     if (kind === "target" && req.staffAccess.isHeadOffice) record.data = { ...record.data, authority: "ADMIN" };
