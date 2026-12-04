@@ -10,6 +10,7 @@ const Role = require("../models/role.model");
 const { Record } = require("../services/marketing.service");
 const manager = require("../services/marketingManager.service");
 const provider = require("../services/aiProvider.service");
+const originalGetProviderReply = provider.getProviderReply;
 const router = require("../routes/marketing.routes");
 let mongo, server, url, admin, reviewer, editor, customer, staff, role;
 let calls = 0, seq = 0;
@@ -49,7 +50,12 @@ test.before(async () => {
   process.env.AI_PROVIDER = "openai";
   provider.getProviderReply = async () => {
     calls++;
-    if (mode === "fail") throw new Error("DO-NOT-EXPOSE-PRIVATE-PROVIDER-ERROR");
+    if (mode === "fail") throw Object.assign(new Error("DO-NOT-EXPOSE-PRIVATE-PROVIDER-ERROR"), {
+      code: "ERR_BAD_REQUEST",
+      response: { status: 401, data: { error: {
+        code: "invalid_api_key", message: "DO-NOT-EXPOSE-PRIVATE-PROVIDER-ERROR",
+      } } },
+    });
     if (mode === "slow") { aiStarted?.(); await new Promise(resolve => { releaseAI = resolve; }); }
     return "ServicePay draft for authorized human review. No publication has occurred.";
   };
@@ -165,13 +171,109 @@ test("AI reserves once, persists draft, replays result without another paid call
   assert.equal((await api("/manager/generate", { method: "POST", body: { ...body, prompt: "Different" }, key: k })).status, 409);
   const restored = await Record.findById(r.data._id).lean(); assert.equal(restored.description, r.data.description);
 });
-test("failed AI calls remain reserved, redact provider details, never auto retry or create success", async () => {
+test("failed AI calls remain reserved, redact provider details, never auto retry or create success", async (t) => {
+  const lines = [];
+  t.mock.method(console, "error", line => lines.push(line));
   mode = "fail"; const k = keys(), body = { prompt: "Controlled failure" };
   const before = calls;
+  const quotaBefore = (await api("/manager/workspace")).data.ai.usedToday;
+  const contentBefore = await Record.countDocuments({ kind: "content" });
   const r = await api("/manager/generate", { method: "POST", body, key: k });
   assert.equal(r.status, 502); assert(!JSON.stringify(r).includes("DO-NOT-EXPOSE"));
+  const failed = await Record.findOne({ kind: "nativeRequest", requestKey: k }).lean();
+  assert.equal(failed.status, "FAILED");
+  assert.equal(lines.length, 1);
+  const diagnostic = JSON.parse(lines[0]);
+  assert.equal(diagnostic.event, "MARKETING_AI_PROVIDER_FAILURE");
+  assert.equal(diagnostic.requestId, String(failed._id));
+  assert.equal(diagnostic.kind, "HTTP_ERROR");
+  assert.equal(diagnostic.upstreamStatus, 401);
+  assert.equal(diagnostic.transportCode, "ERR_BAD_REQUEST");
+  assert.equal(diagnostic.providerCode, "invalid_api_key");
+  assert(!lines[0].includes("DO-NOT-EXPOSE"));
+  assert(!JSON.stringify(r).includes("invalid_api_key"), "Upstream diagnostics stay server-side.");
+  assert.equal((await api("/manager/workspace")).data.ai.usedToday, quotaBefore + 1);
+  assert.equal(await Record.countDocuments({ kind: "content" }), contentBefore);
   assert.equal((await api("/manager/generate", { method: "POST", body, key: k })).status, 409);
+  assert.equal(lines.length, 1, "Duplicate status retry must not emit another provider failure.");
   assert.equal(calls, before + 1); mode = "success";
+});
+for (const scenario of [
+  { name: "timeout", code: "ECONNABORTED", kind: "TRANSPORT_ERROR" },
+  { name: "authentication failure", status: 401, providerCode: "invalid_api_key" },
+  { name: "rate limit", status: 429, providerCode: "rate_limit_exceeded" },
+  { name: "provider quota", status: 429, providerCode: "insufficient_quota" },
+  { name: "upstream 5xx", status: 503 },
+]) {
+  test(`real provider adapter with mocked ${scenario.name} preserves failure and duplicate protection`, async t => {
+    const lines = [], sentinel = "PRIVATE-MOCK-RESPONSE-NOT-FOR-LOGS";
+    t.mock.method(console, "error", line => lines.push(line));
+    const ws = await api("/manager/workspace");
+    await settings(ws.data.ai.usedToday + 1);
+    t.mock.method(provider, "getProviderReply", input => originalGetProviderReply({
+      ...input, budgetAuthorized: true, requester: { post: async (url, body, config) => {
+        calls++;
+        assert.equal(url, "https://api.openai.com/v1/chat/completions");
+        assert.equal(body.model, "gpt-4o-mini");
+        assert.equal(body.messages[0].role, "system");
+        assert.equal(body.messages.at(-1).role, "user");
+        assert.equal(config.timeout, 15000);
+        assert.equal(config.headers.Authorization, "Bearer mock-only-not-a-live-key");
+        throw Object.assign(new Error(sentinel), {
+          code: scenario.code || "ERR_BAD_RESPONSE",
+          config: { headers: { Authorization: sentinel }, data: sentinel },
+          ...(scenario.status ? { response: { status: scenario.status,
+            data: { error: { code: scenario.providerCode || sentinel, message: sentinel } } } } : {}),
+        });
+      } },
+    }));
+    const before = calls, quotaBefore = (await api("/manager/workspace")).data.ai.usedToday;
+    const contentBefore = await Record.countDocuments({ kind: "content" });
+    const k = keys(), body = { prompt: "Synthetic adapter failure fixture." };
+    const result = await api("/manager/generate", { method: "POST", body, key: k });
+    assert.equal(result.status, 502);
+    const row = await Record.findOne({ kind: "nativeRequest", requestKey: k }).lean();
+    assert.equal(row.status, "FAILED");
+    assert.equal(row.revision, 1);
+    assert.equal(lines.length, 1);
+    const diagnostic = JSON.parse(lines[0]);
+    assert.equal(diagnostic.requestId, String(row._id));
+    assert.equal(diagnostic.kind, scenario.kind || "HTTP_ERROR");
+    assert.equal(diagnostic.upstreamStatus, scenario.status || null);
+    assert.equal(diagnostic.providerCode, scenario.providerCode || null);
+    assert.equal(diagnostic.transportCode, scenario.code || "ERR_BAD_RESPONSE");
+    for (const serialized of [lines[0], JSON.stringify(result)]) {
+      assert(!serialized.includes(sentinel));
+      assert(!serialized.includes("mock-only-not-a-live-key"));
+    }
+    assert.equal((await api("/manager/workspace")).data.ai.usedToday, quotaBefore + 1);
+    assert.equal(await Record.countDocuments({ kind: "content" }), contentBefore);
+    assert.equal((await api("/manager/generate", { method: "POST", body, key: k })).status, 409);
+    assert.equal((await api("/manager/generate", { method: "POST", body })).status, 429);
+    assert.equal(calls, before + 1);
+    assert.equal(lines.length, 1);
+  });
+}
+test("real provider adapter with mock success creates only an unapproved draft and respects disabled AI", async t => {
+  const ws = await api("/manager/workspace"); await settings(ws.data.ai.usedToday + 1);
+  t.mock.method(provider, "getProviderReply", input => originalGetProviderReply({
+    ...input, budgetAuthorized: true, requester: { post: async () => {
+      calls++; return { data: { choices: [{ message: { content: "Synthetic review-only draft." } }] } };
+    } },
+  }));
+  const before = calls, k = keys(), body = { prompt: "Synthetic successful adapter fixture." };
+  const result = await api("/manager/generate", { method: "POST", body, key: k });
+  assert.equal(result.status, 201); assert.equal(result.data.status, "DRAFT");
+  assert.equal(result.data.description, "Synthetic review-only draft.");
+  const replay = await api("/manager/generate", { method: "POST", body, key: k });
+  assert.equal(replay.data._id, result.data._id);
+  assert.equal(calls, before + 1);
+  await settings(0);
+  const disabled = await api("/manager/workspace");
+  assert.equal(disabled.data.ai.enabled, false);
+  assert.equal(disabled.data.ai.dailyLimit, 0);
+  assert.equal((await api("/manager/generate", { method: "POST", body })).status, 409);
+  assert.equal(calls, before + 1);
 });
 test("concurrent quota reservation allows one remaining call and releases DB lock while AI waits", async () => {
   const ws = await api("/manager/workspace"); await settings(ws.data.ai.usedToday + 1);

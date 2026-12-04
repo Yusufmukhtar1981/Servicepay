@@ -62,6 +62,16 @@ inside MongoDB transactions. Provider calls happen outside transactions,
 have a maximum 60-second timeout, no redirects and no automatic retries.
 Failed/uncertain requests retain their quota reservation.
 
+Provider failures emit one bounded `MARKETING_AI_PROVIDER_FAILURE` server-log
+event. It contains only the server-generated native request ID, a fixed failure
+kind, a numeric upstream HTTP status and exact allowlisted transport/provider
+error codes. Unknown values become null/unclassified. Exceptions, messages,
+stacks, URLs, headers, prompts, response bodies and customer fields are never
+serialized. Log-sink failure cannot change the existing quota, failure or
+no-retry behavior. These diagnostics are not included in client responses,
+Marketing records or shared audit payloads. They cannot recover details from
+requests that failed before this diagnostic patch.
+
 Generation persists an idempotent dispatch record before calling the provider.
 The same key returns its completed draft or a conflict for an already dispatched
 uncertain request; it never generates twice. The UI retains the key following

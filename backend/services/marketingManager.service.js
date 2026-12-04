@@ -6,6 +6,7 @@ const crypto = require("node:crypto");
 const mongoose = require("mongoose");
 const base = require("./marketing.service");
 const provider = require("./aiProvider.service");
+const aiDiagnostics = require("./marketingAiDiagnostics.service");
 const { Record, fail, id, mutate } = base;
 const SETTINGS_ID = new mongoose.Types.ObjectId("6d61726b6574696e67736574");
 const MODULES = [
@@ -273,8 +274,11 @@ Return a ${category === "video" ? "video script and production brief, not a rend
 Human approval is required; never claim you published, spent money, sent messages or accessed customer accounts.`,
       message: prompt,
     });
-    if (typeof reply !== "string" || !reply.trim() || reply.length > 5000) throw new Error("Invalid draft");
-  } catch (_) {
+    if (typeof reply !== "string" || !reply.trim() || reply.length > 5000) {
+      throw Object.assign(new Error("Invalid draft"), { code: "MARKETING_AI_INVALID_RESPONSE" });
+    }
+  } catch (error) {
+    aiDiagnostics.logFailure(error, String(reservation.requestId));
     await mutate(req, async session => {
       const row = await Record.findById(reservation.requestId).session(session);
       row.status = "FAILED"; row.revision++; await row.save({ session });
