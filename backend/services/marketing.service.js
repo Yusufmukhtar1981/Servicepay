@@ -38,7 +38,8 @@ const FIELDS = {
   expense: ["amountNaira", "category", "budgetId", "assetId", "incurredAt"],
   attribution: ["source", "referralCode", "utmSource", "utmMedium", "utmCampaign", "evidence"],
   content: ["scheduledAt", "channel", "assetId", "publishedUrl", "publishedAt",
-    "category", "language", "headline", "cta"],
+    "category", "language", "headline", "cta", "posterTemplate", "posterSize",
+    "posterBackground", "logoPlacement", "posterContact", "posterImagePosition"],
   social: ["channel", "reach", "impressions", "engagements", "evidence", "reportedAt"],
   strategy: ["evidence"], proposal: ["evidence"],
   announcement: [], target: ["metric", "value", "period", "startsAt", "endsAt", "objective", "customMetric", "scope"],
@@ -124,9 +125,10 @@ function parse(kind, body, { patch = false } = {}) {
         if (!Number.isFinite(+date)) throw fail("Invalid date.");
         result.data[key] = date.toISOString();
       } else if (key.endsWith("Id")) {
-        result.data[key] = String(id(value));
+        result.data[key] = kind === "content" && key === "assetId" && value === null
+          ? null : String(id(value));
       } else {
-        result.data[key] = text(value, key === "evidence" ? 2000 : 1000);
+        result.data[key] = text(value, key === "evidence" ? 2000 : key === "posterContact" ? 240 : 1000);
       }
     }
   }
@@ -148,6 +150,26 @@ async function validateLinks(record, session) {
   }).session(session)) throw fail("Active marketing officer not found.");
   const d = record.data || {};
   if (d.assetId && !await Record.exists({ _id: id(d.assetId), kind: "asset" }).session(session)) throw fail("Asset not found.");
+  if (record.kind === "content") {
+    const options = {
+      posterTemplate: ["spotlight", "editorial", "split"],
+      posterSize: ["square", "portrait", "story"],
+      posterBackground: ["forest", "bright", "deep"],
+      logoPlacement: ["left", "center", "right", "hidden"],
+      posterImagePosition: ["top", "right", "background"],
+    };
+    for (const [field, values] of Object.entries(options)) {
+      if (d[field] !== undefined && (d.category !== "poster" || !values.includes(d[field]))) {
+        throw fail("Choose a supported poster design option.");
+      }
+    }
+    if (d.posterContact !== undefined && d.category !== "poster") throw fail("Poster contact is limited to poster creatives.");
+    if (d.category === "poster" && d.assetId &&
+        !await Record.exists({ _id: id(d.assetId), kind: "asset", status: "STORED",
+          "data.mime": { $in: ["image/png", "image/jpeg", "image/webp"] } }).session(session)) {
+      throw fail("A poster image must be an existing private PNG, JPEG or WEBP asset.");
+    }
+  }
   if (["budget", "expense"].includes(record.kind) && !(d.amountNaira > 0)) throw fail("A positive amount is required.");
   if (record.kind === "expense") {
     if (!d.assetId || !d.budgetId) throw fail("Expense requires a receipt and approved budget.");
@@ -367,6 +389,9 @@ async function update(req, transition = false) {
         ...(reportReview ? { reviews: [...(record.data.reviews || []), { status: next,
           reviewerId: String(req.user._id), feedback: req.body.reason, at: now }] } : {}) };
     } else {
+      if (kind === "content" && record.data?.category === "poster" && record.status === "SUBMITTED") {
+        throw fail("Submitted posters are locked for human review. Request rejection before editing.", 409);
+      }
       if (["APPROVED", "COMPLETED", "PUBLISHED", "CONFIRMED", "PAID"].includes(record.status)) {
         if (kind !== "content" || record.status !== "APPROVED" ||
             Object.keys(req.body).some(k => !["revision", "data"].includes(k)) ||

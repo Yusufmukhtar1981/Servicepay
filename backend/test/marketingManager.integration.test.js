@@ -130,6 +130,51 @@ test("lead consent is explicit, auditable, revision-bound and cannot leak throug
     body: { revision: revoked.data.revision, data: { contact: "+2348000000001" } } });
   assert.equal(updated.data.data.consent, false, "Changing contact cannot transfer consent.");
 });
+test("poster designs persist exact layout options, reject invalid assets and enter canonical review safely", async () => {
+  const data = { category: "poster", language: "Hausa", headline: "ServicePay",
+    cta: "Duba yanzu", posterContact: "Contact the campaign team",
+    posterTemplate: "split", posterSize: "story", posterBackground: "deep",
+    logoPlacement: "right", posterImagePosition: "background" };
+  const payload = { title: "Poster Designer fixture", description: "Bincika sabis da ake da su.", data };
+  const requestKey = keys();
+  const created = await create("content", payload, admin, requestKey);
+  assert.equal(created.status, 201);
+  assert.equal(created.data.status, "DRAFT");
+  for (const [key, value] of Object.entries(data)) assert.equal(created.data.data[key], value);
+  assert.equal((await create("content", payload, admin, requestKey)).data._id, created.data._id);
+  const list = await api("/manager/records/content?category=poster");
+  assert(list.data.items.some(row => row._id === created.data._id));
+  const updated = await api(`/manager/records/content/${created.data._id}`, { method: "PATCH",
+    body: { revision: 0, data: { ...data, posterSize: "square", posterTemplate: "editorial" } } });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.data.posterSize, "square");
+  assert.equal((await api(`/manager/records/content/${created.data._id}`, { method: "PATCH",
+    body: { revision: 0, title: "Stale edit" } })).status, 409);
+  for (const field of ["posterTemplate", "posterSize", "posterBackground", "logoPlacement", "posterImagePosition"]) {
+    assert.equal((await create("content", { ...payload, data: { ...data, [field]: "untrusted-choice" } })).status, 400);
+  }
+  assert.equal((await create("content", { ...payload, data: { ...data, posterContact: "x".repeat(241) } })).status, 400);
+  assert.equal((await create("content", { ...payload, data: { ...data, category: "content" } })).status, 400);
+  const [pdf, image] = await Record.create(["application/pdf", "image/png"].map(mime => ({
+    kind: "asset", title: "Isolated asset fixture", status: "STORED",
+    createdBy: admin._id, updatedBy: admin._id, requestKey: keys(), data: { mime },
+  })));
+  assert.equal((await create("content", { ...payload, data: { ...data, assetId: String(pdf._id) } })).status, 400);
+  const withImage = await create("content", { ...payload, data: { ...data, assetId: String(image._id) } });
+  assert.equal(withImage.status, 201);
+  const submitted = await change("content", updated.data, "SUBMITTED", admin);
+  assert.equal(submitted.status, 200);
+  assert.equal((await api(`/manager/records/content/${created.data._id}`, { method: "PATCH",
+    body: { revision: submitted.data.revision, data: { ...data, posterBackground: "bright" } } })).status, 409);
+  assert.equal((await change("content", submitted.data, "APPROVED", admin)).status, 403);
+  const approved = await change("content", submitted.data, "APPROVED", reviewer);
+  assert.equal(approved.status, 200);
+  assert.equal(approved.data.status, "APPROVED");
+  assert.equal(approved.data.data.posterSize, "square");
+  assert(!approved.data.data.publishedAt);
+  assert(!approved.data.data.publishedUrl);
+  assert.equal((await change("content", approved.data, "PUBLISHED", reviewer)).status, 400);
+});
 test("native content reuses canonical records, categories, idempotency and contributor-aware approval", async () => {
   const created = await create("content", { title: "Poster brief", description: "Original draft",
     data: { category: "poster", headline: "Use ServicePay", cta: "Learn more", language: "English" } });
@@ -148,7 +193,9 @@ test("native content reuses canonical records, categories, idempotency and contr
   assert.equal((await change("content", approved.data, "PUBLISHED")).status, 400, "No invented publication evidence.");
   assert.equal((await api("/manager/records/content/" + created.data._id, { method: "PATCH",
     body: { revision: approved.data.revision, description: "Cannot change approved copy" } })).status, 409);
-  assert.equal((await api("/manager/records/content?category=poster")).data.total, 1);
+  const posters = await api("/manager/records/content?category=poster");
+  assert(posters.data.items.some(row => row._id === created.data._id));
+  assert(posters.data.items.every(row => row.data.category === "poster"));
   assert.equal((await api("/manager/records/content?page=0")).status, 400);
   assert.equal((await api("/manager/records/content?category=unknown")).status, 400);
 });
