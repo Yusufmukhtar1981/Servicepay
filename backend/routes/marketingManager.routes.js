@@ -2,6 +2,7 @@
 const express = require("express");
 const manager = require("../services/marketingManager.service");
 const base = require("../services/marketing.service");
+const burstLimit = require("../services/marketingManagerRateLimit.service").createLimiter();
 const router = express.Router();
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 router.use(wrap(async (req, res, next) => {
@@ -9,6 +10,10 @@ router.use(wrap(async (req, res, next) => {
   // storage probes so non-admin callers cannot inspect manager state.
   manager.admin(req);
   res.set("Cache-Control", "private, no-store");
+  next();
+}));
+router.use(burstLimit);
+router.use(wrap(async (req, res, next) => {
   if (!await base.ready()) throw base.fail("Marketing storage is not provisioned. No data was changed.", 503);
   next();
 }));
