@@ -2,6 +2,7 @@
 const express = require("express");
 const manager = require("../services/marketingManager.service");
 const base = require("../services/marketing.service");
+const ownerOverride = require("../services/marketingOwnerOverride.service");
 const burstLimit = require("../services/marketingManagerRateLimit.service").createLimiter();
 const router = express.Router();
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -23,6 +24,7 @@ router.get("/records/:kind", wrap(async (req, res) => ok(res, await manager.reco
 router.post("/records/:kind", wrap(async (req, res) => ok(res, await manager.save(req), 201)));
 router.patch("/records/:kind/:id", wrap(async (req, res) => ok(res, await manager.save(req, true))));
 router.post("/records/:kind/:id/action", wrap(async (req, res) => ok(res, await manager.action(req))));
+router.post("/records/:kind/:id/owner-override", wrap(async (req, res) => ok(res, await ownerOverride.approve(req))));
 router.patch("/settings", wrap(async (req, res) => ok(res, await manager.settings(req))));
 router.post("/generate", wrap(async (req, res) => ok(res, await manager.generate(req), 201)));
 module.exports = router;

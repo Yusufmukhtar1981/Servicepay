@@ -7,6 +7,7 @@ const mongoose = require("mongoose");
 const base = require("./marketing.service");
 const provider = require("./aiProvider.service");
 const aiDiagnostics = require("./marketingAiDiagnostics.service");
+const ownerOverride = require("./marketingOwnerOverride.service");
 const { Record, fail, id, mutate } = base;
 const SETTINGS_ID = new mongoose.Types.ObjectId("6d61726b6574696e67736574");
 const MODULES = [
@@ -77,7 +78,9 @@ async function workspace(req) {
     Record.countDocuments({ kind: "nativeReferral" }),
   ]);
   const view = settingsView(settings);
-  return { actorId: String(req.user._id), modules: MODULES, settings: view,
+  return { actorId: String(req.user._id),
+    capabilities: { ownerOverrideApproval: Boolean(await ownerOverride.authorization(req)) },
+    modules: MODULES, settings: view,
     ai: { configured: configured(), enabled: configured() && view.dailyLimit > 0 && !!view.approvedFacts,
       usedToday: quota?.data?.calls || 0, dailyLimit: view.dailyLimit },
     integrations: INTEGRATIONS, summary: { content, pendingReviews, leads, referralPlans },

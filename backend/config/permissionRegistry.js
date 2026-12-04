@@ -40,6 +40,7 @@ const STAFF_PERMISSION_CATALOG = Object.freeze([
   permission("MARKETING_BUDGETS_APPROVE", "marketing.budgets.approve", "MARKETING", "Approve marketing allocations", "Head Office only; never approve own requests or modify wallets.", "PRIVILEGED"),
   permission("MARKETING_CONTENT_MANAGE", "marketing.content.manage", "MARKETING", "Manage marketing materials", "Private uploads, calendar and actual publication records."),
   permission("MARKETING_CONTENT_APPROVE", "marketing.content.approve", "MARKETING", "Review marketing content and reports", "Approve another submitter's content and reports.", "PRIVILEGED"),
+  permission("MARKETING_OWNER_OVERRIDE_APPROVE", "marketing.owner_override.approve", "MARKETING", "Owner override approval of own marketing content", "Explicit grant on the owner's dedicated active global Administration role only. Requires reason and confirmation; never publishes or authorizes spending.", "CRITICAL"),
   permission("MARKETING_ATTRIBUTION_MANAGE", "marketing.attribution.manage", "MARKETING", "Confirm evidenced acquisition", "Create immutable evidenced attribution; not all registrations.", "PRIVILEGED"),
   permission("MARKETING_TARGETS_MANAGE", "marketing.targets.manage", "MARKETING", "Set marketing performance targets", "Head Office-only performance target configuration."),
   permission("MARKETING_EXPORT", "marketing.export", "MARKETING", "Export marketing reports", "Bounded PDF/Excel exports without customer contact data."),

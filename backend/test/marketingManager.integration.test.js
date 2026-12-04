@@ -322,3 +322,136 @@ test("session revocation applies to native APIs; no customer or financial record
   assert.equal(await mongoose.connection.db.collection("transactions").countDocuments(), 0,
     "Native manager creates no financial transaction records; importing legacy auth may initialize its model indexes.");
 });
+
+test("secure owner override uses explicit existing authorization records and preserves ordinary review", async t => {
+  const ownerRole = await Role.create({
+    name: "DISPOSABLE_OWNER_OVERRIDE", displayName: "Disposable owner authorization",
+    department: "ADMINISTRATION", status: "ACTIVE", scopeType: "GLOBAL",
+    permissions: ["marketing.owner_override.approve"],
+  });
+  const owner = await fixture("Disposable authorized owner", "HEAD_OFFICE", { staffRoleId: ownerRole._id });
+  const branch = await fixture("Disposable branch", "BRANCH_MANAGER");
+  const ownerPath = row => `/manager/records/content/${row._id}/owner-override`;
+  const bodyFor = row => ({
+    revision: row.revision, reason: "Sole available administrator; reviewed this exact content.",
+    confirmed: true, noIndependentReviewer: true,
+  });
+  async function submitted(actor = owner) {
+    const created = await create("content", { title: "Disposable own content", description: "Local-only safe draft." }, actor);
+    assert.equal(created.status, 201);
+    const sent = await change("content", created.data, "SUBMITTED", actor);
+    assert.equal(sent.status, 200);
+    return sent.data;
+  }
+  const send = (row, actor = owner, body = bodyFor(row)) =>
+    api(ownerPath(row), { method: "POST", actor, body });
+  const workspace = await api("/manager/workspace", { actor: owner });
+  assert.equal(workspace.data.capabilities.ownerOverrideApproval, true);
+  const zero = await api("/manager/settings", { method: "PATCH", actor: owner,
+    body: { ...workspace.data.settings, dailyLimit: 0 } });
+  assert.equal(zero.status, 200);
+  const settingsBefore = zero.data;
+  const customerBefore = await User.findById(customer._id).lean();
+  const providerCallsBefore = calls;
+
+  await t.test("owner approval records authenticated identity, exact revisions, reason and immutable audit without publishing", async () => {
+    const row = await submitted();
+    assert.equal((await change("content", row, "APPROVED", owner)).status, 403, "Normal self-approval must remain forbidden.");
+    const result = await send(row);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.status, "APPROVED");
+    assert.equal(result.data.revision, row.revision + 1);
+    const proof = result.data.data.ownerOverride;
+    assert.equal(proof.actorId, String(owner._id));
+    assert.equal(proof.authorizationRoleId, String(ownerRole._id));
+    assert.equal(proof.contentId, row._id);
+    assert.equal(proof.submittedRevision, row.revision);
+    assert.equal(proof.approvedRevision, row.revision + 1);
+    assert.equal(proof.action, "OWNER_OVERRIDE_APPROVED");
+    assert.equal(proof.reason, bodyFor(row).reason);
+    assert(Number.isFinite(Date.parse(proof.timestamp)));
+    assert.equal(result.data.data.publishedAt, undefined);
+    const activity = await Record.findOne({
+      title: "MARKETING_OWNER_OVERRIDE_APPROVED", "data.recordId": row._id,
+    }).lean();
+    assert.equal(String(activity.createdBy), String(owner._id));
+    assert.equal(activity.data.before.status, "SUBMITTED");
+    assert.equal(activity.data.after.status, "APPROVED");
+    assert.equal(activity.data.after.data.ownerOverride.reason, bodyFor(row).reason);
+    const tamper = await api(`/records/activity/${activity._id}`, { actor: owner, method: "PATCH",
+      body: { revision: activity.revision, description: "Attempted audit tamper" } });
+    assert(tamper.status >= 400);
+    assert.deepEqual(await Record.findById(activity._id).lean(), activity);
+  });
+  await t.test("mandatory reason, confirmation and independent-reviewer unavailability cannot be omitted or forged", async () => {
+    const row = await submitted();
+    for (const patch of [
+      { reason: "" }, { reason: "  " }, { reason: "x".repeat(1001) },
+      { confirmed: false }, { confirmed: "true" },
+      { noIndependentReviewer: false }, { revision: -1 },
+      { actorId: String(owner._id) }, { status: "PUBLISHED" },
+    ]) {
+      assert.equal((await send(row, owner, { ...bodyFor(row), ...patch })).status, 400);
+    }
+    assert.equal((await Record.findById(row._id)).status, "SUBMITTED");
+    assert.equal(await Record.countDocuments({ title: "MARKETING_OWNER_OVERRIDE_APPROVED", "data.recordId": row._id }), 0);
+  });
+  await t.test("anonymous, customer, branch, staff and ordinary Head Office cannot override", async () => {
+    const row = await submitted();
+    for (const actor of [null, customer, branch, staff, reviewer]) {
+      assert.equal((await send(row, actor)).status, actor ? 403 : 401);
+    }
+    assert.equal((await api("/manager/workspace", { actor: reviewer })).data.capabilities.ownerOverrideApproval, false,
+      "Head Office wildcard is not explicit owner authority.");
+  });
+  await t.test("shared or inactive roles and revoked explicit grants fail closed immediately", async () => {
+    const row = await submitted();
+    const other = await fixture("Other role holder", "HEAD_OFFICE", { staffRoleId: ownerRole._id });
+    assert.equal((await send(row)).status, 403);
+    await User.updateOne({ _id: other._id }, { $unset: { staffRoleId: "" } });
+    await Role.updateOne({ _id: ownerRole._id }, { $set: { status: "INACTIVE" } });
+    assert.equal((await send(row)).status, 403);
+    await Role.updateOne({ _id: ownerRole._id }, { $set: { status: "ACTIVE", permissions: [] } });
+    assert.equal((await send(row)).status, 403);
+    await Role.updateOne({ _id: ownerRole._id }, { $set: { permissions: ["marketing.owner_override.approve"] } });
+    assert.equal((await send(row)).status, 200);
+  });
+  await t.test("other authors, non-content records and unsubmitted content are ineligible", async () => {
+    const other = await submitted(reviewer);
+    assert.equal((await send(other)).status, 403);
+    const draft = await create("content", { title: "Unsubmitted disposable" }, owner);
+    assert.equal((await send(draft.data)).status, 409);
+    const referral = await create("referral", { title: "Disposable referral" }, owner);
+    assert.equal((await api(`/manager/records/referral/${referral.data._id}/owner-override`,
+      { method: "POST", actor: owner, body: bodyFor(referral.data) })).status, 400);
+  });
+  await t.test("stale revisions and duplicate approvals are rejected", async () => {
+    const row = await submitted();
+    assert.equal((await send(row, owner, { ...bodyFor(row), revision: row.revision - 1 })).status, 409);
+    assert.equal((await send(row)).status, 200);
+    assert.equal((await send(row)).status, 409);
+    assert.equal(await Record.countDocuments({ title: "MARKETING_OWNER_OVERRIDE_APPROVED", "data.recordId": row._id }), 1);
+  });
+  await t.test("concurrent approvals commit exactly one decision and one audit event", async () => {
+    const row = await submitted();
+    const results = await Promise.all([send(row), send(row)]);
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+    assert.equal(await Record.countDocuments({ title: "MARKETING_OWNER_OVERRIDE_APPROVED", "data.recordId": row._id }), 1);
+  });
+  await t.test("normal independent approval still works without using the override", async () => {
+    const row = await submitted();
+    const result = await change("content", row, "APPROVED", reviewer);
+    assert.equal(result.status, 200);
+    assert.equal(result.data.status, "APPROVED");
+    assert.equal(result.data.data.ownerOverride, undefined);
+  });
+  await t.test("AI remains disabled at zero; provider, customer and transaction state are unchanged", async () => {
+    const after = await api("/manager/workspace", { actor: owner });
+    assert.deepEqual(after.data.settings, settingsBefore);
+    assert.equal(after.data.ai.enabled, false);
+    assert.equal(calls, providerCallsBefore);
+    assert(after.data.integrations.every(i => i.status === "NOT_CONNECTED"));
+    assert.deepEqual(await User.findById(customer._id).lean(), customerBefore);
+    assert.equal(await mongoose.connection.db.collection("transactions").countDocuments(), 0);
+  });
+});
