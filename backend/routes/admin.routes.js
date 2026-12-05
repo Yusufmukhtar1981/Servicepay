@@ -175,6 +175,9 @@ const HEAD_OFFICE_ROLES = [
   "HEAD_OFFICE_ADMIN",
 ];
 
+// One display-only feed for customer financial records and existing postings.
+router.use("/transaction-history", require("./adminTransactionHistory.routes"));
+
 const MANAGEMENT_ROLES = [
   ...HEAD_OFFICE_ROLES,
   "ZONAL_MANAGER",
