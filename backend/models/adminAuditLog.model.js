@@ -89,6 +89,7 @@ const adminAuditLogSchema =
           "SYSTEM_SETTING_UPDATED",
            "FEATURE_CONTROL_UPDATED",
           "EMAIL_CAMPAIGN_TESTED",
+          "PUSH_CAMPAIGN_QUEUED",
            "AMANA_REQUEST_REVIEWED",
            "AMANA_INFORMATION_REQUESTED",
            "AMANA_PROVIDER_UPDATED",

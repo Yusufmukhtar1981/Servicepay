@@ -345,6 +345,7 @@ app.use(
   "/api/admin/communications",
   adminCommunicationsRoutes
 );
+app.use("/api/admin/push-notifications", require("./routes/adminPush.routes"));
 app.use("/api/support", supportRoutes.customer);
 app.use("/api/admin/support", supportRoutes.admin);
 app.use("/api/admin/staff-workspace", require("./routes/staffWorkspace.routes"));
@@ -528,6 +529,7 @@ async function startServer() {
   });
   console.log(`ServicePay API listening on 0.0.0.0:${PORT}`);
   require("./services/revenueAccount.service").startWorker();
+  require("./services/pushCampaign.service").start();
   require("./services/manualRefundEmail.service").startWorker();
   require("./services/operationsVirtualAccountJobs.service").startWorker();
   require("./services/pendingResolutionMonitor.service").start();

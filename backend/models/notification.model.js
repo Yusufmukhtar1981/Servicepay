@@ -126,6 +126,22 @@ const notificationSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Prospective outbox: legacy documents without this field are never replayed.
+    // Persisted with the in-app event, including inside financial transactions.
+    // The worker only sees committed records and never posts financial entries.
+    customerPush: {
+      type: new mongoose.Schema({
+        state: { type: String, enum: ["PENDING", "CLAIMED", "ACCEPTED", "FAILED", "UNKNOWN", "SKIPPED"], default: "PENDING" },
+        queuedAt: { type: Date, default: Date.now },
+        claimedAt: Date,
+        completedAt: Date,
+        acceptedCount: Number,
+        failedCount: Number,
+        outcome: String,
+      }, { _id: false }),
+      default: () => process.env.CUSTOMER_PUSH_DELIVERY_ENABLED === "true" ? {} : undefined,
+      select: false,
+    },
   },
   {
     timestamps: true,
@@ -136,6 +152,7 @@ notificationSchema.index({
   userId: 1,
   createdAt: -1,
 });
+notificationSchema.index({ "customerPush.state": 1, "customerPush.queuedAt": 1 });
 notificationSchema.index({
   userId: 1,
   category: 1,
