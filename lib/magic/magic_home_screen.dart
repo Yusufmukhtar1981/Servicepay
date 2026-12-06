@@ -1,4 +1,6 @@
 import 'dart:math' as math;
+import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +12,10 @@ import 'magic_input.dart';
 import '../services/magic_api.dart';
 import 'magic_speech.dart';
 import 'magic_intent.dart';
+import 'magic_voice_controller.dart';
+import 'magic_voice_panel.dart';
+import 'magic_voice_platform.dart';
+import '../services/magic_voice_api.dart';
 
 /// ServicePay Magic Lite: a bilingual guide that points customers to the
 /// existing bill-payment screens. It never pays, never navigates on its own
@@ -23,6 +29,7 @@ class MagicHomeScreen extends StatefulWidget {
     this.speech,
     this.loadPlans,
     this.onLaunch,
+    this.voice,
   });
 
   final Future<void> Function(MagicIntent intent) onOpen;
@@ -36,6 +43,7 @@ class MagicHomeScreen extends StatefulWidget {
   final MagicSpeech? speech;
   final MagicPlanLoader? loadPlans;
   final Future<void> Function(MagicLaunch launch)? onLaunch;
+  final MagicVoiceController? voice;
 
   @override
   State<MagicHomeScreen> createState() => _MagicHomeScreenState();
@@ -74,6 +82,9 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
   bool _billConfirmed = false;
 
   MagicAssistantController? _assistant;
+  MagicVoiceController? _voiceController;
+  int _voiceReply = 0;
+  final _random = math.Random.secure();
 
   String t(String en, String ha) => _hausa ? ha : en;
 
@@ -81,19 +92,62 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.api != null && widget.loadPlans != null && widget.onLaunch != null) {
+    if (widget.api != null &&
+        widget.loadPlans != null &&
+        widget.onLaunch != null) {
+      if (widget.voice != null || magicVoicePlatformSupported) {
+        _voiceController = widget.voice ??
+            MagicVoiceController(
+              recorder: createMagicRecorder(),
+              player: createMagicPlayer(),
+              api: MagicVoiceApi(),
+              onTranscript: (text) async {
+                if (_voiceController?.language == 'ha') _hausa = true;
+                if (_voiceController?.language == 'en') _hausa = false;
+                _assistant?.hausa = _hausa;
+                await _assistant?.send(text);
+              },
+              newRequestId: () => base64UrlEncode(
+                      List<int>.generate(24, (_) => _random.nextInt(256)))
+                  .replaceAll('=', ''),
+              onSessionChanged: () => _assistant?.invalidateVoiceSession(),
+            );
+        _voiceController!.addListener(_voiceChanged);
+      }
       _assistant = MagicAssistantController(
         api: widget.api!,
         loadPlans: widget.loadPlans!,
-        onLaunch: widget.onLaunch!,
+        onLaunch: (launch) async {
+          await _voiceController?.interrupt();
+          await widget.onLaunch!(launch);
+        },
         speech: widget.speech, // null by default: no spoken replies
+        onResponse: _voiceController == null
+            ? null
+            : (message, ha) {
+                // Do not spend on cloud speech merely for opening the catalogue.
+                if (!(_assistant?.messages.any((m) => m.fromCustomer) ??
+                    false)) {
+                  return Future<void>.value();
+                }
+                return _voiceController!.speakResponse('reply-${++_voiceReply}',
+                    magicSpeakable(message.text), ha ? 'ha' : 'en');
+              },
       );
       _assistant!.loadCatalogue();
     }
   }
 
+  void _voiceChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_voiceController?.interrupt() ?? Future<void>.value());
+    }
     // The camera activity and permission dialogs legitimately suspend Flutter.
     // Do not discard a scan merely because its camera is in the foreground.
     if ((state == AppLifecycleState.paused ||
@@ -105,6 +159,7 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
 
   @override
   void deactivate() {
+    unawaited(_voiceController?.interrupt() ?? Future<void>.value());
     _cancelActive(notify: false);
     super.deactivate();
   }
@@ -122,6 +177,9 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
     }
     _assistant?.dispose();
     _assistant = null;
+    _voiceController?.removeListener(_voiceChanged);
+    if (widget.voice == null) _voiceController?.dispose();
+    _voiceController = null;
     _request.dispose();
     _billRaw.dispose();
     _billAccount.dispose();
@@ -183,6 +241,10 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
   }
 
   Future<void> _voice() async {
+    if (_voiceController != null) {
+      await _voiceController!.startRecording();
+      return;
+    }
     if (_busy != _Busy.none) return;
     final int session = ++_session;
     setState(() {
@@ -318,7 +380,9 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
     final bool still = MediaQuery.of(context).disableAnimations;
     final Duration d =
         still ? Duration.zero : const Duration(milliseconds: 260);
-    final bool idle = _busy == _Busy.none;
+    final bool idle = _busy == _Busy.none &&
+        !(_voiceController?.busy ?? false) &&
+        _voiceController?.phase != MagicVoicePhase.review;
     final TextTheme tt = Theme.of(context).textTheme;
 
     return Scaffold(
@@ -373,23 +437,27 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
                   style: tt.bodyMedium,
                 ),
                 const SizedBox(height: 22),
+                if (_voiceController != null)
+                  MagicVoicePanel(controller: _voiceController!, hausa: _hausa),
                 Row(children: <Widget>[
-                  Expanded(
-                    child: _ActionTile(
-                      key: const Key('magic-voice'),
-                      icon: _busy == _Busy.voice
-                          ? Icons.stop_circle_outlined
-                          : Icons.mic_none_rounded,
-                      label: _busy == _Busy.voice
-                          ? t('Stop', 'Tsaya')
-                          : t('Voice', 'Murya'),
-                      busy: _busy == _Busy.voice,
-                      onTap: _busy == _Busy.voice
-                          ? _cancelActive
-                          : (idle ? _voice : null),
+                  if (_voiceController == null) ...<Widget>[
+                    Expanded(
+                      child: _ActionTile(
+                        key: const Key('magic-voice'),
+                        icon: _busy == _Busy.voice
+                            ? Icons.stop_circle_outlined
+                            : Icons.mic_none_rounded,
+                        label: _busy == _Busy.voice
+                            ? t('Stop', 'Tsaya')
+                            : t('Voice', 'Murya'),
+                        busy: _busy == _Busy.voice,
+                        onTap: _busy == _Busy.voice
+                            ? _cancelActive
+                            : (idle ? _voice : null),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
+                    const SizedBox(width: 10),
+                  ],
                   Expanded(
                     child: _ActionTile(
                       key: const Key('magic-scan'),
@@ -402,16 +470,22 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
                 ]),
                 const SizedBox(height: 8),
                 Text(
-                  _assistant != null
-                      ? t('Voice uses English. Switch to HA to use Hausa speech if your device has it; this has not been verified on real devices. You can always type.',
-                          'Zabi HA don amfani da muryar Hausa idan wayarka tana da ita; ba a tabbatar a waya ta gaske ba. Kana iya rubutawa koyaushe.')
-                      : t('Voice understands English only. Hausa speech recognition has not been verified on devices.',
-                          'Murya tana fahimtar Turanci kawai. Ba a tabbatar da gane Hausa a waya ba tukuna.'),
+                  _voiceController != null
+                      ? t('Record up to one minute, including pauses. Review your complete transcript before sending.',
+                          'Yi nadin murya har minti daya tare da hutawa. Duba cikakkun kalmomi kafin aikawa.')
+                      : _assistant != null
+                          ? t('Voice uses English. Switch to HA to use Hausa speech if your device has it; this has not been verified on real devices. You can always type.',
+                              'Zabi HA don amfani da muryar Hausa idan wayarka tana da ita; ba a tabbatar a waya ta gaske ba. Kana iya rubutawa koyaushe.')
+                          : t('Voice understands English only. Hausa speech recognition has not been verified on devices.',
+                              'Murya tana fahimtar Turanci kawai. Ba a tabbatar da gane Hausa a waya ba tukuna.'),
                   style: tt.labelSmall?.copyWith(fontSize: 12.5),
                 ),
                 Text(
-                  t('Your device speech service may use the internet. Bill text recognition stays on your device.',
-                      'Sabis na murya na waya na iya amfani da intanet. Ana karanta takardar a wayarka kawai.'),
+                  _voiceController != null
+                      ? t('Voice audio and spoken guidance use ElevenLabs over the internet. Do not speak a PIN, password, NIN or BVN. Bill text recognition stays on your device.',
+                          'Ana amfani da ElevenLabs ta intanet don murya. Kada ka fadi PIN, kalmar sirri, NIN ko BVN. Ana karanta takarda a wayarka.')
+                      : t('Your device speech service may use the internet. Bill text recognition stays on your device.',
+                          'Sabis na murya na waya na iya amfani da intanet. Ana karanta takardar a wayarka kawai.'),
                   style: tt.labelSmall?.copyWith(fontSize: 12.5),
                 ),
                 const SizedBox(height: 18),
@@ -457,7 +531,9 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
                           error: _noticeIsError),
                 ),
                 if (_assistant != null)
-                  MagicAssistantPanel(controller: _assistant!),
+                  IgnorePointer(
+                      ignoring: !idle,
+                      child: MagicAssistantPanel(controller: _assistant!)),
                 if (_assistant != null && _billOpen) _billCard(tt),
                 if (_assistant != null)
                   const SizedBox.shrink()
@@ -614,7 +690,8 @@ class _MagicHomeScreenState extends State<MagicHomeScreen>
             controlAffinity: ListTileControlAffinity.leading,
             value: _billConfirmed,
             onChanged: (bool? v) => setState(() => _billConfirmed = v ?? false),
-            title: Text(t('I checked these details', 'Na duba wadannan bayanai'),
+            title: Text(
+                t('I checked these details', 'Na duba wadannan bayanai'),
                 style: tt.bodyLarge),
           ),
         ),

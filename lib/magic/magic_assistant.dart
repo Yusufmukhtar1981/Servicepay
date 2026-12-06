@@ -35,10 +35,12 @@ class MagicAssistantController extends ChangeNotifier {
     required this.loadPlans,
     required this.onLaunch,
     this.speech,
+    this.onResponse,
   });
 
   /// Optional native spoken guidance; tap-only.
   final MagicSpeech? speech;
+  final Future<void> Function(MagicMessage message, bool hausa)? onResponse;
 
   final MagicApi api;
   final MagicPlanLoader loadPlans;
@@ -65,17 +67,31 @@ class MagicAssistantController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  void _say(String text) => messages.add(MagicMessage(false, text));
+  void _say(String text) {
+    final message = MagicMessage(false, text);
+    messages.add(message);
+    final speak = onResponse;
+    if (speak != null) {
+      unawaited(speak(message, hausa).catchError((Object _) {}));
+    }
+  }
 
-  List<MagicService> get availableServices => (catalogue?.services ??
-          const <MagicService>[])
-      .where((MagicService s) => s.available && magicHandlerFor(s) != null)
-      .toList();
+  void invalidateVoiceSession() {
+    _wipe();
+    busy = false;
+    catalogueError = 'Your session changed. Sign in again to use Magic.';
+    _notify();
+  }
 
-  List<MagicService> get unavailableServices => (catalogue?.services ??
-          const <MagicService>[])
-      .where((MagicService s) => !s.available || magicHandlerFor(s) == null)
-      .toList();
+  List<MagicService> get availableServices =>
+      (catalogue?.services ?? const <MagicService>[])
+          .where((MagicService s) => s.available && magicHandlerFor(s) != null)
+          .toList();
+
+  List<MagicService> get unavailableServices =>
+      (catalogue?.services ?? const <MagicService>[])
+          .where((MagicService s) => !s.available || magicHandlerFor(s) == null)
+          .toList();
 
   Future<void> loadCatalogue() async {
     final int epoch = _epoch;
@@ -94,7 +110,8 @@ class MagicAssistantController extends ChangeNotifier {
     } catch (_) {
       if (epoch != _epoch || _disposed) return;
       catalogue = null;
-      catalogueError = t('Magic services could not load. Nothing is available until they do.',
+      catalogueError = t(
+          'Magic services could not load. Nothing is available until they do.',
           'Ba a iya loda sabis na Magic ba. Babu abin da ke aiki har sai an loda.');
     } finally {
       if (epoch == _epoch) loadingCatalogue = false;
@@ -164,7 +181,8 @@ class MagicAssistantController extends ChangeNotifier {
     _notify();
     MagicExtraction turn = local;
     try {
-      if (local.handler == null && conversation.handler == null &&
+      if (local.handler == null &&
+          conversation.handler == null &&
           catalogue!.aiEnabled) {
         final MagicInterpretation i = await api.interpret(
           message: MagicExtractor.redactSensitive(clean),
@@ -218,7 +236,8 @@ class MagicAssistantController extends ChangeNotifier {
   }
 
   MagicService? _serviceFor(MagicHandler h) {
-    for (final MagicService s in catalogue?.services ?? const <MagicService>[]) {
+    for (final MagicService s
+        in catalogue?.services ?? const <MagicService>[]) {
       if (magicHandlerFor(s) == h) return s;
     }
     return null;
@@ -227,7 +246,8 @@ class MagicAssistantController extends ChangeNotifier {
   Future<void> _advance(int epoch) async {
     final MagicHandler? h = conversation.handler;
     if (h == null) {
-      _say(t('I did not catch which service you need. Choose one below or say it another way.',
+      _say(t(
+          'I did not catch which service you need. Choose one below or say it another way.',
           'Ban gane sabis din ba. Zabi daya a kasa ko fada ta wata hanya.'));
       _notify();
       return;
@@ -245,7 +265,8 @@ class MagicAssistantController extends ChangeNotifier {
       return;
     }
     if (magicNoSecureWorkflow.contains(h)) {
-      _say(t('${s.title} payments do not have a live secure checkout in this app yet. Nothing was started or paid.',
+      _say(t(
+          '${s.title} payments do not have a live secure checkout in this app yet. Nothing was started or paid.',
           '${s.label(true)}: babu biya mai tsaro a manhajar nan tukuna. Ba a fara ko biya komai ba.'));
       conversation.reset();
       service = null;
@@ -278,7 +299,8 @@ class MagicAssistantController extends ChangeNotifier {
       res = await loadPlans(network).timeout(const Duration(seconds: 12));
     } catch (_) {
       if (epoch != _epoch || _disposed) return;
-      _say(t('Live $network plans could not load. Nothing was paid. Try again shortly.',
+      _say(t(
+          'Live $network plans could not load. Nothing was paid. Try again shortly.',
           'Ba a iya loda tsare-tsaren $network ba. Ba a biya komai ba.'));
       _notify();
       return;
@@ -363,7 +385,8 @@ class MagicAssistantController extends ChangeNotifier {
         plan: matchedPlan,
       ));
       if (epoch != _epoch || _disposed) return;
-      _say(t('Back in Magic. Check the screen you used for the real result; Magic never reports success on its own.',
+      _say(t(
+          'Back in Magic. Check the screen you used for the real result; Magic never reports success on its own.',
           'Ka dawo Magic. Duba sakamakon gaske a shafin da ka yi amfani da shi.'));
       conversation.reset();
       service = null;

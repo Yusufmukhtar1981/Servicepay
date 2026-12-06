@@ -46,6 +46,8 @@ dependencies:
 
   # Incoming ride ringing while Rider screen is open.
   audioplayers: ^6.4.0
+  # App-controlled PCM capture: never ends on a recognizer silence event.
+  record: 6.1.2
   flutter_tts: ^4.2.5
   image_picker: ^1.1.2
   # Magic Lite: platform speech service + bundled, on-device Latin-script OCR.
