@@ -15,7 +15,11 @@ import 'services/transaction_authorization_service.dart';
 import 'services/biometric_auth_service.dart';
 
 class ElectricityScreen extends StatefulWidget {
-  const ElectricityScreen({super.key});
+  const ElectricityScreen({super.key, this.magicPrefill});
+  /// Optional reviewed Magic suggestions (memory only). Never auto-submits;
+  /// every field stays editable and passes the screen's own validation.
+  final Map<String, String>? magicPrefill;
+
 
   @override
   State<ElectricityScreen> createState() => _ElectricityScreenState();
@@ -59,6 +63,15 @@ class _ElectricityScreenState extends State<ElectricityScreen> {
   @override
   void initState() {
     super.initState();
+    final Map<String, String>? magic = widget.magicPrefill;
+    if (magic != null) {
+      meterController.text = magic['meter'] ?? '';
+      amountController.text = magic['amount'] ?? '';
+      final String type = (magic['meterType'] ?? '').toLowerCase();
+      for (final Map<String, String> t in meterTypes) {
+        if (t['name']!.toLowerCase() == type) selectedMeterTypeCode = t['code']!;
+      }
+    }
     _initializeElectricity();
   }
 
@@ -154,6 +167,17 @@ class _ElectricityScreenState extends State<ElectricityScreen> {
         discos = rows;
         if (!rows.any((row) => row['code'] == selectedDiscoCode))
           selectedDiscoCode = rows.first['code']!;
+        // Magic provider applies only when it names exactly one live disco.
+        final String wanted =
+            (widget.magicPrefill?['provider'] ?? '').trim().toLowerCase();
+        if (wanted.isNotEmpty) {
+          final List<Map<String, String>> hits = rows
+              .where((Map<String, String> r) =>
+                  r['name']!.toLowerCase().contains(wanted) ||
+                  r['shortName']!.toLowerCase() == wanted)
+              .toList();
+          if (hits.length == 1) selectedDiscoCode = hits.single['code']!;
+        }
         _catalogLoaded = true;
         _purchaseBlocked = data['purchaseBlocked'] == true;
         _catalogMessage = _purchaseBlocked

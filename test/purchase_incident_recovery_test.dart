@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:servicepay_app/airtime_screen.dart';
 import 'package:servicepay_app/services/data_purchase_intent.dart';
-import 'package:servicepay_app/widgets/bill_purchase_recovery.dart';
+import 'package:servicepay_app/widgets/bill_purchase_reconciler.dart';
 
 class _DataStorage implements DataPurchaseIntentStorage {
   final values = <String, String>{};
@@ -93,7 +93,7 @@ void main() {
         network: 'MTN', phone: '08012345678', planCode: 'x', price: 100);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
-        body: BillPurchaseRecovery(
+        body: BillPurchaseReconciler(
           isActive: true,
           dataIntent: intent,
           airtimeIntent: AirtimePurchaseIntent(
@@ -108,8 +108,8 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('Sign in again'), findsOneWidget);
-    expect(find.textContaining('Its key remains saved'), findsOneWidget);
+    expect(find.text('Sign in again'), findsNothing);
+    expect(find.textContaining('Its key remains saved'), findsNothing);
     expect(find.text('Start a separate purchase'), findsNothing);
     expect((await intent.pending())!['key'], key);
   });
@@ -132,7 +132,7 @@ void main() {
     await intent.markSubmitted(second);
     await intent.retainForSeparatePurchase(second);
     final queried = <String>[];
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: BillPurchaseRecovery(
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: BillPurchaseReconciler(
       isActive: true, dataIntent: intent,
       airtimeIntent: AirtimePurchaseIntent(storage: _AirtimeStorage()),
       dataStatusQuery: (reference) async {
@@ -150,7 +150,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('hide confirmation and restore preserve a pending request without dispatch', (tester) async {
+  testWidgets('legacy notice preferences never produce cards or alter pending custody', (tester) async {
     tester.view.physicalSize = const Size(420, 1000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -159,38 +159,28 @@ void main() {
     final key = await intent.keyForSubmission(
         network: 'MTN', phone: '08012345678', planCode: 'x', price: 100);
     final airtime = AirtimePurchaseIntent(storage: _AirtimeStorage());
-    Widget page(bool hidden) => MaterialApp(home: Scaffold(body: BillPurchaseRecovery(
-      isActive: true, showHidden: hidden, dataIntent: intent, airtimeIntent: airtime,
+    await intent.setHistoryRequestHidden(key, true);
+    final before = await intent.pending();
+    Widget page() => MaterialApp(home: Scaffold(body: BillPurchaseReconciler(
+      isActive: true, dataIntent: intent, airtimeIntent: airtime,
       dataStatusQuery: (_) async => {
         'httpStatus': 200, 'status': 'PENDING', 'pending': true,
         'statusVerificationAvailable': false, 'supportReviewRequired': true,
       },
     )));
-    await tester.pumpWidget(page(false));
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Check request'), findsOneWidget);
-    expect(tester.widget<IconButton>(find.ancestor(
-      of: find.byTooltip('Check request'), matching: find.byType(IconButton))).onPressed, isNull);
-    await tester.tap(find.text('Hide notice'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(await intent.hiddenHistoryRequests(), isEmpty);
-    await tester.tap(find.text('Hide notice'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Confirm'));
+    await tester.pumpWidget(page());
     await tester.pumpAndSettle();
     expect(find.text('DATA request'), findsNothing);
-    expect((await intent.pending())?['key'], key);
-    await tester.pumpWidget(page(true));
+    expect(find.byTooltip('Check request'), findsNothing);
+    expect(find.text('Hide notice'), findsNothing);
+    expect(find.text('Restore notice'), findsNothing);
+    expect(await intent.pending(), before);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(page());
     await tester.pumpAndSettle();
-    expect(find.text('Restore notice'), findsOneWidget);
-    await tester.tap(find.text('Restore notice'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Confirm'));
-    await tester.pumpAndSettle();
-    expect(await intent.hiddenHistoryRequests(), isEmpty);
-    expect((await intent.pending())?['key'], key);
+    expect(find.text('DATA request'), findsNothing);
+    expect(await intent.pending(), before);
+    expect(await intent.hiddenHistoryRequests(), contains(key));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

@@ -5,7 +5,7 @@ import 'package:servicepay_app/airtime_screen.dart';
 import 'package:servicepay_app/data_screen.dart';
 import 'package:servicepay_app/services/data_phone.dart';
 import 'package:servicepay_app/services/data_purchase_intent.dart';
-import 'package:servicepay_app/widgets/bill_purchase_recovery.dart';
+import 'package:servicepay_app/widgets/bill_purchase_reconciler.dart';
 
 class IntentStorage implements DataPurchaseIntentStorage {
   final entries = <String, String>{};
@@ -228,7 +228,7 @@ void main() {
     var purchases = 0;
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
-            body: BillPurchaseRecovery(
+            body: BillPurchaseReconciler(
       isActive: true,
       dataIntent: intent,
       airtimeIntent: AirtimePurchaseIntent(storage: TestAirtimeStorage()),
@@ -248,9 +248,10 @@ void main() {
       },
     ))));
     await tester.pumpAndSettle();
-    expect(find.text('Purchase verification'), findsOneWidget);
-    expect(find.textContaining('Still verifying'), findsOneWidget);
-    await tester.tap(find.byTooltip('Check request').first);
+    expect(find.text('Purchase verification'), findsNothing);
+    expect(find.textContaining('Still verifying'), findsNothing);
+    expect(find.byTooltip('Check request'), findsNothing);
+    await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
     expect(checked, 2);
     expect(purchases, 0);
@@ -272,7 +273,7 @@ void main() {
     var checks = 0;
     Widget recovery(bool active) => MaterialApp(
           home: Scaffold(
-            body: BillPurchaseRecovery(
+            body: BillPurchaseReconciler(
               isActive: active,
               dataIntent: DataPurchaseIntent(
                   storage: IntentStorage(), accountId: () async => 'empty'),
@@ -297,7 +298,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(checks, 1);
     expect(await airtimeIntent.pendingKey(), key);
-    expect(find.textContaining('Still verifying'), findsOneWidget);
+    expect(find.textContaining('Still verifying'), findsNothing);
     expect(find.textContaining('Successful'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
@@ -318,7 +319,7 @@ void main() {
     final status = Completer<Map<String, dynamic>>();
     Widget recovery(bool active) => MaterialApp(
           home: Scaffold(
-            body: BillPurchaseRecovery(
+            body: BillPurchaseReconciler(
               isActive: active,
               dataIntent: intent,
               airtimeIntent:
@@ -359,7 +360,7 @@ void main() {
       int refreshes = 0;
       await tester.pumpWidget(MaterialApp(
           home: Scaffold(
-        body: BillPurchaseRecovery(
+        body: BillPurchaseReconciler(
           isActive: true,
           dataIntent: intent,
           airtimeIntent: AirtimePurchaseIntent(storage: TestAirtimeStorage()),
@@ -394,7 +395,7 @@ void main() {
     int checks = 0;
     await tester.pumpWidget(MaterialApp(
         home: Scaffold(
-      body: BillPurchaseRecovery(
+      body: BillPurchaseReconciler(
         isActive: true,
         dataIntent: intent,
         airtimeIntent: AirtimePurchaseIntent(storage: TestAirtimeStorage()),
@@ -442,7 +443,7 @@ void main() {
     final status = Completer<Map<String, dynamic>>();
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
-        body: BillPurchaseRecovery(
+        body: BillPurchaseReconciler(
           isActive: true,
           dataIntent: intent,
           airtimeIntent: AirtimePurchaseIntent(storage: TestAirtimeStorage()),
@@ -477,7 +478,7 @@ void main() {
     );
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
-        body: BillPurchaseRecovery(
+        body: BillPurchaseReconciler(
           isActive: true,
           dataIntent: intent,
           airtimeIntent: AirtimePurchaseIntent(storage: TestAirtimeStorage()),
@@ -493,12 +494,14 @@ void main() {
     expect((await intent.pending())!['key'], key);
     expect(find.textContaining('not fulfilled'), findsNothing);
     expect(
-        find.textContaining('Status could not be confirmed'), findsOneWidget);
+        find.textContaining(
+            'Pending — your request is saved while we check the outcome.'),
+        findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets(
-      'History retirement refusal retains key; only server confirmation retires it',
+      'History cannot retire an unrecorded request through removed notice actions',
       (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final intent = DataPurchaseIntent(
@@ -511,11 +514,9 @@ void main() {
       planCode: 'x',
       price: 100,
     );
-    final refusal = Completer<Map<String, dynamic>>();
-    var retireCalls = 0;
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
-        body: BillPurchaseRecovery(
+        body: BillPurchaseReconciler(
           isActive: true,
           dataIntent: intent,
           airtimeIntent: AirtimePurchaseIntent(storage: TestAirtimeStorage()),
@@ -525,46 +526,17 @@ void main() {
             'pending': true,
             'canRetireUnrecordedRequest': true,
           },
-          dataRetireRequest: (_) {
-            retireCalls++;
-            return retireCalls == 1
-                ? refusal.future
-                : Future.value({
-                    'requestRetired': true,
-                    'status': 'FAILED',
-                    'message': 'The server confirmed no purchase was admitted.',
-                  });
-          },
         ),
       ),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Resolve unrecorded request'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Resolve request'));
-    await tester.pump();
-    expect(retireCalls, 1);
-    expect(find.text('Resolving request…'), findsOneWidget);
-    await tester.tap(find.text('Resolving request…'), warnIfMissed: false);
-    await tester.pump();
-    expect(retireCalls, 1, reason: 'retirement requests must not overlap');
-
-    refusal.complete({
-      'requestRetired': false,
-      'status': 'UNKNOWN',
-      'message': 'Still uncertain',
-    });
+    expect(find.text('Resolve unrecorded request'), findsNothing);
+    expect(find.text('Resolve request'), findsNothing);
+    expect(find.text('Resolving request…'), findsNothing);
+    await tester.pump(const Duration(seconds: 30));
     await tester.pumpAndSettle();
     expect((await intent.pending())!['key'], key);
-    expect(find.textContaining('did not confirm retirement'), findsOneWidget);
-
-    await tester.tap(find.text('Resolve unrecorded request'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Resolve request'));
-    await tester.pumpAndSettle();
-    expect(retireCalls, 2);
-    expect(await intent.pending(), isNull);
-    expect(find.text('The server confirmed no purchase was admitted.'),
-        findsOneWidget);
+    expect(find.textContaining('did not confirm retirement'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 }

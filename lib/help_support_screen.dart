@@ -780,6 +780,7 @@ class SupportRequestScreen extends StatefulWidget {
     super.key,
     this.initialCategory = 'OTHER',
     this.initialSubject = '',
+    this.initialDescription = '',
     this.transactionLookupId,
     this.transactionSummary,
     this.idempotencyKey,
@@ -787,6 +788,9 @@ class SupportRequestScreen extends StatefulWidget {
   });
   final String initialCategory;
   final String initialSubject;
+
+  /// Editable prefill (e.g. a Magic complaint). Never auto-submitted.
+  final String initialDescription;
   final String? transactionLookupId;
   final String? transactionSummary;
   final String? idempotencyKey;
@@ -798,7 +802,8 @@ class SupportRequestScreen extends StatefulWidget {
 
 class _SupportRequestScreenState extends State<SupportRequestScreen> {
   late final _subject = TextEditingController(text: widget.initialSubject);
-  final _description = TextEditingController();
+  late final _description =
+      TextEditingController(text: widget.initialDescription);
   final _api = SupportApiService();
   late final String _idempotencyKey = widget.idempotencyKey ??
       'support-${DateTime.now().microsecondsSinceEpoch}';

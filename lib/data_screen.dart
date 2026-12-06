@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 
 import 'package:flutter/material.dart';
+import 'magic/magic_prefill.dart';
 import 'widgets/servicepay_brand_logo.dart';
 import 'widgets/pending_purchase_warning.dart';
 import 'servicepay_theme.dart';
@@ -27,7 +28,10 @@ class DataScreen extends StatefulWidget {
       this.loadBeneficiaries,
       this.saveBeneficiary,
       this.businessKind,
-      this.contactPicker});
+      this.contactPicker,
+      this.magicPrefill});
+  /// Optional reviewed Magic suggestion. Never auto-submits.
+  final MagicPurchasePrefill? magicPrefill;
   final String? businessKind;
   final BeneficiaryLoader? loadBeneficiaries;
   final BeneficiarySaver? saveBeneficiary;
@@ -116,6 +120,11 @@ class _DataScreenState extends State<DataScreen> {
   void initState() {
     super.initState();
     _purchaseIntent = widget.purchaseIntent ?? DataPurchaseIntent();
+    final MagicPurchasePrefill? magic = widget.magicPrefill;
+    if (magic != null) {
+      if (magic.safeNetwork != null) selectedNetwork = magic.safeNetwork!;
+      if (magic.safePhone != null) phoneController.text = magic.safePhone!;
+    }
     _contactPicker = widget.contactPicker ?? ContactPhonePicker();
     _networkSuggestions = PhoneNetworkSuggestionController(
       phoneController: phoneController,
@@ -869,6 +878,54 @@ class _DataScreenState extends State<DataScreen> {
     }
   }
 
+  /// Shows the Magic-matched live plan. The customer taps to open the
+  /// existing review, confirmation and PIN flow; nothing is submitted here.
+  Widget _magicPlanBanner() {
+    final String? code = widget.magicPrefill?.planCode;
+    if (code == null || code.isEmpty || isLoadingPlans) {
+      return const SizedBox.shrink();
+    }
+    Map<String, dynamic>? plan;
+    for (final Map<String, dynamic> p in dataPlans) {
+      if (getPlanCode(p) == code) plan = p;
+    }
+    final Map<String, dynamic>? matched = plan;
+    return Container(
+      key: const Key('magic-data-banner'),
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: ServicePayColors.brandSoft,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: ServicePayColors.accent),
+      ),
+      child: matched == null
+          ? const Text(
+              'The plan Magic matched is no longer listed. Please choose a plan below.',
+              style: TextStyle(color: ServicePayColors.warning))
+          : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Magic matched this live plan',
+                  style: TextStyle(
+                      color: ServicePayColors.muted,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text(
+                  '${getPlanName(matched)} - NGN ${formatAmount(matched['price'])}',
+                  style: const TextStyle(
+                      color: ServicePayColors.ink,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 16)),
+              const SizedBox(height: 10),
+              FilledButton(
+                key: const Key('magic-data-review'),
+                onPressed: isBusy ? null : () => buyPlan(matched),
+                child: const Text('Review and confirm'),
+              ),
+            ]),
+    );
+  }
+
   Widget buildNetworkSelector() {
     return SizedBox(
       height: 46,
@@ -1102,6 +1159,7 @@ class _DataScreenState extends State<DataScreen> {
               slivers: <Widget>[
                 SliverToBoxAdapter(
                     child: Column(children: [
+                  _magicPlanBanner(),
                   Container(
                     width: double.infinity,
                     color: ServicePayColors.surface,

@@ -8,9 +8,20 @@ class MarketplaceProductDetailsScreen extends StatelessWidget {
   const MarketplaceProductDetailsScreen({
     super.key,
     required this.product,
+    this.quantity = 1,
   });
 
   final Map<String, dynamic> product;
+
+  /// Units added by Add to Cart / Buy Now (1-20). Checkout still validates.
+  final int quantity;
+
+  void _addToCart() {
+    final int units = quantity.clamp(1, 20);
+    for (int i = 0; i < units; i++) {
+      MarketplaceCartStore.add(product);
+    }
+  }
 
   static const Color primary = ServicePayColors.brand;
   static const Color softGreen = ServicePayColors.brandSoft;
@@ -232,12 +243,12 @@ class MarketplaceProductDetailsScreen extends StatelessWidget {
               Expanded(
                 child: OutlinedButton.icon(
                   onPressed: () {
-                    MarketplaceCartStore.add(product);
+                    _addToCart();
 
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
+                      SnackBar(
                         content: Text(
-                          'Product added to cart.',
+                          quantity > 1 ? '$quantity units added to cart.' : 'Product added to cart.',
                         ),
                       ),
                     );
@@ -255,7 +266,7 @@ class MarketplaceProductDetailsScreen extends StatelessWidget {
                     backgroundColor: ServicePayColors.accent, foregroundColor: ServicePayColors.onAccent,
                   ),
                   onPressed: () {
-                    MarketplaceCartStore.add(product);
+                    _addToCart();
 
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(

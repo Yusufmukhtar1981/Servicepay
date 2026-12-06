@@ -5,7 +5,7 @@ import 'package:servicepay_app/data_screen.dart';
 import 'package:servicepay_app/airtime_screen.dart';
 import 'package:servicepay_app/services/data_purchase_intent.dart';
 import 'package:servicepay_app/widgets/purchase_processing.dart';
-import 'package:servicepay_app/widgets/bill_purchase_recovery.dart';
+import 'package:servicepay_app/widgets/bill_purchase_reconciler.dart';
 
 class MemoryIntent implements DataPurchaseIntentStorage {
   final entries = <String, String>{};
@@ -234,7 +234,7 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await tester.pumpWidget(MaterialApp(
             home: Scaffold(
-          body: BillPurchaseRecovery(
+          body: BillPurchaseReconciler(
             isActive: true,
             dataIntent: DataPurchaseIntent(
                 storage: storage, accountId: () async => 'test-customer'),
@@ -248,8 +248,9 @@ void main() {
           ),
         )));
         await tester.pumpAndSettle();
-        expect(find.textContaining('Still verifying'), findsOneWidget);
-        await tester.tap(find.byTooltip('Check request'));
+        expect(find.textContaining('Still verifying'), findsNothing);
+        expect(find.byTooltip('Check request'), findsNothing);
+        await tester.pump(const Duration(seconds: 30));
         await tester.pumpAndSettle();
         expect(submits, 1,
             reason: 'reopening and checking status never purchases again');

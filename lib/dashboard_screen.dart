@@ -24,6 +24,13 @@ import 'notifications_screen.dart';
 import 'transactions_screen.dart';
 import 'wallet_screen.dart';
 import 'customer_experience_screen.dart';
+import 'magic/magic_home_screen.dart';
+import 'magic/magic_intent.dart';
+import 'magic/magic_assistant.dart';
+import 'magic/magic_conversation.dart';
+import 'magic/magic_router.dart';
+import 'services/magic_api.dart';
+import 'services/api_service.dart';
 
 import 'community_agent_locator_screen.dart';
 import 'help_support_screen.dart';
@@ -1821,6 +1828,69 @@ class _DashboardScreenState extends State<DashboardScreen>
         }
       });
     }
+  }
+
+  Future<void> _openMagicService(MagicIntent intent) async {
+    if (!mounted) return;
+    if (intent == MagicIntent.cable || intent == MagicIntent.unknown) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('This service is not available through Magic. Please choose an available service.'),
+      ));
+      return;
+    }
+    final title = switch (intent) {
+      MagicIntent.airtime => 'Airtime',
+      MagicIntent.data => 'Data',
+      MagicIntent.electricity => 'Electricity',
+      MagicIntent.wallet => 'Wallet',
+      MagicIntent.history => 'Transactions',
+      _ => '',
+    };
+    final feature = _featureForTitle(title);
+    if (feature.isBlocked || !feature.visible) {
+      // Reuse the Dashboard's existing availability handling.
+      _guardFeatureTap(title, () {})();
+      return;
+    }
+    final Widget destination = switch (intent) {
+      MagicIntent.airtime => const AirtimeScreen(),
+      MagicIntent.data => const DataScreen(),
+      MagicIntent.electricity =>
+        widget.electricityScreenBuilder?.call() ?? const ElectricityScreen(),
+      MagicIntent.wallet => const WalletScreen(),
+      MagicIntent.history => const TransactionsScreen(),
+      _ => throw StateError('Unsupported Magic destination'),
+    };
+    // No extracted data is payment authority. Existing forms retain recipient,
+    // catalogue/quote, review, PIN, idempotency and reconciliation controls.
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => destination,
+    ));
+    if (!mounted) return;
+    if (intent == MagicIntent.data) {
+      await _refreshWalletAfterData();
+    } else if (intent == MagicIntent.wallet) {
+      await _refreshFundingAccount();
+    }
+  }
+
+  /// Reviewed Magic hand-off into the existing secure workflow. Server Magic
+  /// availability AND the ordinary feature gate must both allow it.
+  Future<void> _openMagicLaunch(MagicLaunch launch) async {
+    if (!mounted || !launch.service.available) return;
+    final feature = _featureForKey(magicGateKey(launch));
+    if (feature.isBlocked) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('This service is temporarily unavailable.'),
+      ));
+      return;
+    }
+    await Navigator.of(context).push<void>(MaterialPageRoute<void>(
+      builder: (_) => magicDestination(launch,
+          electricity: widget.electricityScreenBuilder),
+    ));
+    if (!mounted) return;
+    if (launch.handler == MagicHandler.data) await _refreshWalletAfterData();
   }
 
   List<_DashboardService> popularServices() {
@@ -6223,6 +6293,22 @@ class _DashboardScreenState extends State<DashboardScreen>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
                       buildHeader(),
+                      const SizedBox(height: 14),
+                      OutlinedButton.icon(
+                        key: const Key('customer-magic-entry'),
+                        onPressed: () => openScreen(
+                          MagicHomeScreen(
+                            onOpen: _openMagicService,
+                            api: MagicApi(client: widget.client),
+                            loadPlans: (String network) =>
+                                ApiService.getDataPlans(network: network),
+                            onLaunch: _openMagicLaunch,
+                          ),
+                          routeName: '/magic',
+                        ),
+                        icon: const Icon(Icons.auto_awesome_rounded),
+                        label: const Text('ServicePay Magic'),
+                      ),
                       const SizedBox(height: 14),
                       if (isLoading)
                         const LinearProgressIndicator(

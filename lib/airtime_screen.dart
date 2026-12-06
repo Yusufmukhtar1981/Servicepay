@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'magic/magic_prefill.dart';
 import 'servicepay_theme.dart';
 import 'widgets/pending_purchase_warning.dart';
 import 'widgets/purchase_processing.dart';
@@ -25,8 +26,12 @@ class AirtimeScreen extends StatefulWidget {
     this.pendingContext,
     this.contactPicker,
     this.businessKind,
+    this.magicPrefill,
   });
   final String? businessKind;
+
+  /// Optional reviewed Magic suggestion. Never auto-submits.
+  final MagicPurchasePrefill? magicPrefill;
 
   final AirtimePurchaseIntent? purchaseIntent;
   final Future<Map<String, dynamic>> Function()? loadNetworks;
@@ -54,6 +59,7 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
   bool isLoading = false;
   bool _processingPurchase = false;
   bool _purchasePending = false;
+  String? _magicNetworkNotice;
   late final AirtimePurchaseIntent _purchaseIntent;
   late final PhoneNetworkSuggestionController _networkSuggestions;
   late final ContactPhonePicker _contactPicker;
@@ -62,6 +68,12 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
   void initState() {
     super.initState();
     _purchaseIntent = widget.purchaseIntent ?? AirtimePurchaseIntent();
+    final MagicPurchasePrefill? magic = widget.magicPrefill;
+    if (magic != null) {
+      if (magic.safeNetwork != null) selectedNetwork = magic.safeNetwork!;
+      if (magic.safePhone != null) phoneController.text = magic.safePhone!;
+      if (magic.safeAmount != null) amountController.text = magic.safeAmount!;
+    }
     _contactPicker = widget.contactPicker ?? ContactPhonePicker();
     _networkSuggestions = PhoneNetworkSuggestionController(
       phoneController: phoneController,
@@ -113,6 +125,11 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
         providerNetworkIds.addAll(mapped);
         networks = mapped.keys.toList();
         if (!networks.contains(selectedNetwork)) {
+          final String? wanted = widget.magicPrefill?.safeNetwork;
+          if (wanted != null && wanted == selectedNetwork) {
+            _magicNetworkNotice =
+                '$wanted Airtime is not available right now. Choose a network.';
+          }
           selectedNetwork = networks.first;
         }
         _catalogLoading = false;
@@ -471,6 +488,15 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (_magicNetworkNotice != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(_magicNetworkNotice!,
+                          key: const Key('magic-airtime-notice'),
+                          style: const TextStyle(
+                              color: ServicePayColors.warning,
+                              fontWeight: FontWeight.w700)),
+                    ),
                   const Text(
                     'Select Network',
                     style: TextStyle(

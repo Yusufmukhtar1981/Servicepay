@@ -14,7 +14,7 @@ import 'transaction_presentation.dart';
 import 'servicepay_theme.dart';
 import 'services/data_purchase_intent.dart';
 import 'airtime_screen.dart' show AirtimePurchaseIntent;
-import 'widgets/bill_purchase_recovery.dart';
+import 'widgets/bill_purchase_reconciler.dart';
 import 'airtime_result_screen.dart';
 import 'airtime_receipt_screen.dart';
 
@@ -56,19 +56,21 @@ class TransactionsScreen extends StatefulWidget {
   const TransactionsScreen({
     super.key,
     this.isActive = true,
+    this.initialSearch = '',
     this.dataIntent,
     this.airtimeIntent,
     this.dataStatusQuery,
-    this.dataRetireRequest,
     this.airtimeStatusQuery,
   });
 
   final bool isActive;
+
+  /// Optional reference/keyword filter (e.g. from Magic). Read-only.
+  final String initialSearch;
   final DataPurchaseIntent? dataIntent;
   final AirtimePurchaseIntent? airtimeIntent;
   final Future<Map<String, dynamic>> Function(String reference)?
       dataStatusQuery;
-  final Future<Map<String, dynamic>> Function(String key)? dataRetireRequest;
   final Future<Map<String, dynamic>> Function(String key)? airtimeStatusQuery;
 
   @override
@@ -116,6 +118,10 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialSearch.trim().isNotEmpty) {
+      searchQuery = widget.initialSearch.trim();
+      searchController.text = searchQuery;
+    }
     loadTransactions();
     _pendingRefreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (!mounted ||
@@ -1109,7 +1115,14 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           ),
         ],
       ),
-      body: Center(
+      body: BillPurchaseReconciler(
+        isActive: widget.isActive,
+        dataIntent: widget.dataIntent,
+        airtimeIntent: widget.airtimeIntent,
+        dataStatusQuery: widget.dataStatusQuery,
+        airtimeStatusQuery: widget.airtimeStatusQuery,
+        onTerminalStatusConfirmed: _refreshAfterBillVerification,
+        child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 900),
           child: isLoading
@@ -1135,17 +1148,6 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                       30,
                     ),
                     children: [
-                      BillPurchaseRecovery(
-                        showHidden: _showHidden,
-                        isActive: widget.isActive,
-                        dataIntent: widget.dataIntent,
-                        airtimeIntent: widget.airtimeIntent,
-                        dataStatusQuery: widget.dataStatusQuery,
-                        dataRetireRequest: widget.dataRetireRequest,
-                        airtimeStatusQuery: widget.airtimeStatusQuery,
-                        onTerminalStatusConfirmed:
-                            _refreshAfterBillVerification,
-                      ),
                       TextField(
                         controller: searchController,
                         onChanged: (value) {
@@ -1383,6 +1385,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     ],
                   ),
                 ),
+        ),
         ),
       ),
     );

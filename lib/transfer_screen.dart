@@ -23,8 +23,12 @@ bool retainServicePayTransferRequestKey({
 }
 
 class TransferScreen extends StatefulWidget {
-  const TransferScreen({super.key, this.client});
+  const TransferScreen({super.key, this.client, this.magicPrefill});
   final http.Client? client;
+  /// Optional reviewed Magic suggestions (memory only). Never auto-submits;
+  /// every field stays editable and passes the screen's own validation.
+  final Map<String, String>? magicPrefill;
+
 
   @override
   State<TransferScreen> createState() => _TransferScreenState();
@@ -117,6 +121,12 @@ class _TransferScreenState extends State<TransferScreen> {
   @override
   void initState() {
     super.initState();
+    final Map<String, String>? magic = widget.magicPrefill;
+    if (magic != null) {
+      // An unresolved durable transfer intent restored below still wins.
+      phoneController.text = magic['recipient'] ?? '';
+      amountController.text = magic['amount'] ?? '';
+    }
     _restorePendingIntent();
   }
 

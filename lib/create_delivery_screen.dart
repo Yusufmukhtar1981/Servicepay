@@ -3,19 +3,52 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'services/saved_numbers_cache.dart';
 import 'services/session_store.dart';
 import 'servicepay_theme.dart';
+import 'feature_transaction_pin_dialog.dart';
+
+/// Memory-only Magic suggestions for the delivery form.
+class MagicDeliveryPrefill {
+  const MagicDeliveryPrefill({
+    this.pickupAddress = '',
+    this.deliveryAddress = '',
+    this.receiverName = '',
+    this.receiverPhone = '',
+    this.packageDescription = '',
+    this.pickupState = '',
+    this.deliveryState = '',
+  });
+
+  /// Optional state codes; applied only if the live coverage lists them.
+  final String pickupState;
+  final String deliveryState;
+  final String pickupAddress;
+  final String deliveryAddress;
+  final String receiverName;
+  final String receiverPhone;
+  final String packageDescription;
+}
 
 class CreateDeliveryScreen extends StatefulWidget {
   const CreateDeliveryScreen({
     super.key,
     this.httpClient,
+    this.magicMode = false,
+    this.magicPrefill,
   });
 
   final http.Client? httpClient;
+
+  /// Magic-only mode: explicit fee review, existing transaction PIN dialog and
+  /// submission to the PIN-protected `POST /magic/delivery` endpoint.
+  /// Default (false) leaves the legacy flow byte-for-byte unchanged.
+  final bool magicMode;
+  final MagicDeliveryPrefill? magicPrefill;
 
   @override
   State<CreateDeliveryScreen> createState() => _CreateDeliveryScreenState();
@@ -67,6 +100,15 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
   @override
   void initState() {
     super.initState();
+    final MagicDeliveryPrefill? prefill = widget.magicPrefill;
+    if (widget.magicMode && prefill != null) {
+      // Memory-only suggestions. Every field stays editable and validated.
+      pickupController.text = prefill.pickupAddress;
+      deliveryController.text = prefill.deliveryAddress;
+      receiverNameController.text = prefill.receiverName;
+      receiverPhoneController.text = prefill.receiverPhone;
+      packageDescriptionController.text = prefill.packageDescription;
+    }
 
     loadInitialInformation();
   }
@@ -328,6 +370,21 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
 
         isLoadingCoverage = false;
         coverageError = '';
+        final MagicDeliveryPrefill? magic = widget.magicPrefill;
+        if (widget.magicMode && magic != null) {
+          bool listed(String code) => states.any((Map<String, dynamic> s) =>
+              text(s['stateCode']).toUpperCase() == code.toUpperCase());
+          if (selectedPickupStateCode.isEmpty &&
+              magic.pickupState.isNotEmpty &&
+              listed(magic.pickupState)) {
+            selectedPickupStateCode = magic.pickupState.toUpperCase();
+          }
+          if (selectedDeliveryStateCode.isEmpty &&
+              magic.deliveryState.isNotEmpty &&
+              listed(magic.deliveryState)) {
+            selectedDeliveryStateCode = magic.deliveryState.toUpperCase();
+          }
+        }
       });
     } on TimeoutException {
       if (!mounted) {
@@ -607,12 +664,47 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
       isLoading = true;
     });
 
+    Map<String, Object?> magicFields = const <String, Object?>{};
+    String? magicOwner;
+    if (widget.magicMode) {
+      magicOwner = SavedNumbersCache.ownerForToken(token);
+      if (magicOwner == null) {
+        setState(() => isLoading = false);
+        showMessage('Your login session could not be confirmed. Please log in again.');
+        return;
+      }
+      final Map<String, Object?>? approved = await _magicReviewAndAuthorize();
+      if (approved == null) {
+        if (mounted) setState(() => isLoading = false);
+        return;
+      }
+      // The session must be unchanged after the review and PIN dialogs.
+      if (!await _sameSession(token)) {
+        if (mounted) setState(() => isLoading = false);
+        showMessage('Your session changed. Nothing was sent.');
+        return;
+      }
+      magicFields = approved;
+    }
+
     try {
-      final String idempotencyKey = await getDeliveryIdempotencyKey();
+      final String idempotencyKey;
+      if (widget.magicMode) {
+        final String? durable = await _persistMagicRequest(magicOwner!);
+        if (durable == null) return; // message already shown, nothing sent
+        // Final check immediately before dispatch.
+        if (!await _sameSession(token)) {
+          showMessage('Your session changed. Nothing was sent.');
+          return;
+        }
+        idempotencyKey = durable;
+      } else {
+        idempotencyKey = await getDeliveryIdempotencyKey();
+      }
       final http.Response response = await _httpClient
           .post(
             Uri.parse(
-              '$baseUrl/delivery',
+              widget.magicMode ? '$baseUrl/magic/delivery' : '$baseUrl/delivery',
             ),
             headers: {
               'Accept': 'application/json',
@@ -631,6 +723,7 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
               'receiverPhone': receiverPhoneController.text.trim(),
               'packageDescription': packageDescriptionController.text.trim(),
               'deliveryPriceVersion': deliveryPriceVersion,
+              ...magicFields,
             }),
           )
           .timeout(
@@ -641,7 +734,11 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final Map<String, dynamic> root = decodeResponse(response);
-        await clearDeliveryIdempotencyKey();
+        if (widget.magicMode) {
+          await _clearMagicRequest(magicOwner!);
+        } else {
+          await clearDeliveryIdempotencyKey();
+        }
 
         final Map<String, dynamic> delivery = mapFromDynamic(
           root['delivery'] ??
@@ -758,7 +855,11 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
             response.statusCode < 500 &&
             response.statusCode != 408 &&
             response.statusCode != 409) {
-          await clearDeliveryIdempotencyKey();
+          if (widget.magicMode) {
+            await _clearMagicRequest(magicOwner!);
+          } else {
+            await clearDeliveryIdempotencyKey();
+          }
         }
 
         showMessage(
@@ -784,6 +885,148 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
         });
       }
     }
+  }
+
+  static const String magicPendingPrefix = 'delivery_magic_pending_v2';
+
+  Future<bool> _sameSession(String token) async {
+    try {
+      return (await SessionStore.readToken())?.trim() == token;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// SHA-256 digest of every mutable request field (never the PIN), so
+  /// addresses and names are not stored in plaintext.
+  String _magicFingerprint() => sha256
+      .convert(utf8.encode(jsonEncode(<Object?>[
+        selectedPickupStateCode,
+        selectedDeliveryStateCode,
+        pickupController.text.trim(),
+        deliveryController.text.trim(),
+        senderNameController.text.trim(),
+        senderPhoneController.text.trim(),
+        receiverNameController.text.trim(),
+        receiverPhoneController.text.trim(),
+        packageDescriptionController.text.trim(),
+        deliveryPrice,
+        deliveryPriceVersion,
+      ])))
+      .toString();
+
+  /// Durably (re)persists the retained key + fingerprint for the token owner
+  /// before EVERY Magic POST. Returns the key, or null (nothing may be sent)
+  /// when persistence fails or an unresolved request has different details.
+  /// A retained key is never replaced: only success or a terminal 4xx clears.
+  Future<String?> _persistMagicRequest(String owner) async {
+    try {
+      final SharedPreferences preferences = await SharedPreferences.getInstance();
+      final String slot = '$magicPendingPrefix-$owner';
+      final String fp = _magicFingerprint();
+      String key;
+      final String? raw = preferences.getString(slot);
+      if (raw != null) {
+        final Object? stored = jsonDecode(raw);
+        if (stored is! Map ||
+            stored['key'] is! String ||
+            !RegExp(r'^[a-f0-9]{48}$').hasMatch(stored['key'] as String)) {
+          showMessage('A previous delivery request could not be verified. '
+              'Check Delivery History before sending another.');
+          return null;
+        }
+        if (stored['fp'] != fp) {
+          showMessage('An earlier delivery request with different details is '
+              'still unresolved. Check Delivery History before sending another.');
+          return null;
+        }
+        key = stored['key'] as String;
+      } else {
+        final Random random = Random.secure();
+        key = List<int>.generate(24, (_) => random.nextInt(256))
+            .map((int b) => b.toRadixString(16).padLeft(2, '0'))
+            .join();
+      }
+      final String record = jsonEncode(<String, String>{'key': key, 'fp': fp});
+      final bool ok = await preferences.setString(slot, record);
+      if (!ok || preferences.getString(slot) != record) {
+        throw StateError('not persisted');
+      }
+      return key;
+    } catch (_) {
+      showMessage('This request could not be saved safely on this device. '
+          'Nothing was sent. Please try again.');
+      return null;
+    }
+  }
+
+  Future<void> _clearMagicRequest(String owner) async {
+    try {
+      final SharedPreferences preferences = await SharedPreferences.getInstance();
+      await preferences.remove('$magicPendingPrefix-$owner');
+    } catch (_) {
+      // Retained key stays bound; a later identical retry reuses it.
+    }
+  }
+
+  /// Explicit fee review then the existing secure PIN dialog. The PIN is sent
+  /// only to the server for verification; nothing is verified on the client.
+  Future<Map<String, Object?>?> _magicReviewAndAuthorize() async {
+    final double? fee = deliveryPrice;
+    final int? version = deliveryPriceVersion;
+    if (fee == null || version == null) return null;
+    final String feeText = NumberFormat.currency(
+            locale: 'en_NG', symbol: '\u20A6', decimalDigits: 2)
+        .format(fee);
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('Review delivery'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text('From: ${pickupController.text.trim()}'),
+            const SizedBox(height: 6),
+            Text('To: ${deliveryController.text.trim()}'),
+            const SizedBox(height: 6),
+            Text('Recipient: ${receiverNameController.text.trim()}, '
+                '${receiverPhoneController.text.trim()}'),
+            const SizedBox(height: 6),
+            Text('Package: ${packageDescriptionController.text.trim()}'),
+            const SizedBox(height: 12),
+            Text('Total charge from wallet: $feeText',
+                key: const Key('magic-delivery-fee'),
+                style: const TextStyle(fontWeight: FontWeight.w800)),
+            const SizedBox(height: 6),
+            const Text('A rider is assigned by ServicePay after the request '
+                'is accepted. You will see the real status in Delivery History.'),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              key: const Key('magic-delivery-confirm'),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Confirm and enter PIN')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return null;
+    final String? pin = await showFeatureTransactionPinDialog(
+      context,
+      message: 'Enter your 4-digit transaction PIN to pay $feeText for this delivery.',
+    );
+    if (pin == null || pin.isEmpty) return null;
+    return <String, Object?>{
+      'confirmed': true,
+      'transactionPin': pin,
+      'confirmedDeliveryFee': fee,
+      'confirmedPricingVersion': version,
+    };
   }
 
   String? validateRequired(

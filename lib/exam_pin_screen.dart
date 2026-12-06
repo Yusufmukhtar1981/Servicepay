@@ -11,7 +11,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'servicepay_theme.dart';
 
 class ExamPinScreen extends StatefulWidget {
-  const ExamPinScreen({super.key});
+  const ExamPinScreen({super.key, this.magicPrefill});
+  /// Optional reviewed Magic suggestions (memory only). Never auto-submits;
+  /// every field stays editable and passes the screen's own validation.
+  final Map<String, String>? magicPrefill;
+
 
   @override
   State<ExamPinScreen> createState() => _ExamPinScreenState();
@@ -40,6 +44,14 @@ class _ExamPinScreenState extends State<ExamPinScreen> {
   @override
   void initState() {
     super.initState();
+    final Map<String, String>? magic = widget.magicPrefill;
+    if (magic != null) {
+      final int? q = int.tryParse(magic['quantity'] ?? '');
+      if (q != null && q >= 1 && q <= 10) quantityController.text = '$q';
+      if (RegExp(r'^0[789][01]\d{8}$').hasMatch(magic['phone'] ?? '')) {
+        phoneController.text = magic['phone']!;
+      }
+    }
     loadInitialData();
   }
 
@@ -218,6 +230,19 @@ class _ExamPinScreenState extends State<ExamPinScreen> {
 
           if (!selectedStillExists) {
             selectedProductCode = products.first['productCode']?.toString();
+          }
+          // Magic exam type applies only when it names exactly one live product.
+          final String wanted =
+              (widget.magicPrefill?['examType'] ?? '').trim().toLowerCase();
+          if (wanted.isNotEmpty) {
+            final hits = products
+                .where((item) => '${item['productName'] ?? ''} ${item['productCode'] ?? ''}'
+                    .toLowerCase()
+                    .contains(wanted))
+                .toList();
+            if (hits.length == 1) {
+              selectedProductCode = hits.single['productCode']?.toString();
+            }
           }
         }
       });

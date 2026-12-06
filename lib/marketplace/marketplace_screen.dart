@@ -13,7 +13,12 @@ import 'marketplace_cart_store.dart';
 import 'marketplace_shops_screen.dart';
 
 class MarketplaceScreen extends StatefulWidget {
-  const MarketplaceScreen({super.key});
+  const MarketplaceScreen({super.key, this.initialQuery = '', this.initialQuantity = 1});
+
+  /// Optional Magic search and quantity. Search uses the existing catalogue
+  /// endpoint; quantity only presets the existing Add to Cart action.
+  final String initialQuery;
+  final int initialQuantity;
 
   @override
   State<MarketplaceScreen> createState() => _MarketplaceScreenState();
@@ -25,13 +30,22 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   bool isLoading = true;
   String errorMessage = '';
   String searchQuery = '';
+  late final TextEditingController _searchController =
+      TextEditingController(text: widget.initialQuery.trim());
 
   List<Map<String, dynamic>> products = [];
 
   @override
   void initState() {
     super.initState();
+    searchQuery = widget.initialQuery.trim();
     loadProducts();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> loadProducts() async {
@@ -233,6 +247,8 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
             ),
             const SizedBox(height: 18),
             TextField(
+              key: const Key('marketplace-search'),
+              controller: _searchController,
               textInputAction: TextInputAction.search,
               onSubmitted: (value) {
                 searchQuery = value.trim();
@@ -345,6 +361,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                         MaterialPageRoute(
                           builder: (_) => MarketplaceProductDetailsScreen(
                             product: Map<String, dynamic>.from(product),
+                            quantity: widget.initialQuantity,
                           ),
                         ),
                       );
