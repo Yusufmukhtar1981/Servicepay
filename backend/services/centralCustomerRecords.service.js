@@ -125,9 +125,8 @@ async function directExport(req) {
   if (Object.keys(req.query || {}).length) throw fail("Official exports use only their immutable recorded scope.");
   if (!await User.exists({ _id: row.customer, role: "CUSTOMER" })) throw fail("Customer not found.", 404);
   const types = row.informationTypes || ["TRANSACTIONS"];
-  if (types.includes("KYC_SUMMARY") && !req.staffRole?.permissions?.includes("customer360.kyc")) {
-    throw fail("An explicit customer360.kyc permission is also required for the protected KYC summary.", 403);
-  }
+  // Direct Head Office release includes only allowlisted KYC status. It never
+  // grants access to the existing private identity/document workflows.
   const data = types.includes("TRANSACTIONS") ? await history.list({ customerId: String(row.customer), from: row.start, to: row.end,
     timeZone: "Africa/Lagos", serviceTypes: row.categories.join(",") }, true) : { items: [] };
   const rows = data.items;

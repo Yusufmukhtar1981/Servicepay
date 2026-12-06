@@ -91,7 +91,9 @@ const sections = {
   account: { model: "../models/user.model", owner: "_id",
     fields: "customerId accountNumber status kycVerified createdAt updatedAt zone state lga virtualAccount.accountNumber virtualAccount.accountName virtualAccount.bankName virtualAccount.status", permission: P.CUSTOMER360_VIEW },
   kyc: { model: "../models/kycProfile.model", owner: "user",
-    fields: "level requestedLevel status rejectionReason ninVerified ninVerifiedAt bvnVerified bvnVerifiedAt createdAt updatedAt", permission: P.CUSTOMER360_KYC, explicit: true },
+    // This new Head Office-only view exposes status, never identity numbers or
+    // private documents. Existing full KYC tooling keeps its own permissions.
+    fields: "level requestedLevel status rejectionReason ninVerified ninVerifiedAt bvnVerified bvnVerifiedAt createdAt updatedAt", permission: P.CUSTOMER360_VIEW },
   wallet: { model: "../models/ledgerEntry.model", owner: "user",
     fields: "reference service direction amount openingBalance closingBalance status createdAt reversalOf transactionId",
     permission: P.CUSTOMER360_FINANCIAL },
@@ -102,7 +104,8 @@ const sections = {
     fields: "caseReference type category subject description status priority transactionContext createdAt updatedAt",
     permission: P.SUPPORT_VIEW },
   security: { model: "../models/loginSecurityEvent.model", owner: "user",
-    fields: "eventType outcome severity workflowStatus actor ipAddress userAgent createdAt", permission: P.CUSTOMER360_SECURITY, explicit: true },
+    // Allowlisted event metadata only; no passwords, tokens or session secrets.
+    fields: "eventType outcome severity workflowStatus actor ipAddress userAgent createdAt", permission: P.CUSTOMER360_VIEW },
   actions: { model: "../models/adminAuditLog.model", owner: "targetUserId",
     fields: "actorId actorRole action reason status createdAt previousData.walletBalance newData.walletBalance previousData.status newData.status metadata.reference metadata.amount metadata.operation metadata.before.status metadata.after.status",
     permission: P.AUDIT_VIEW },

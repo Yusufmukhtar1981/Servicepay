@@ -200,8 +200,10 @@ test("existing customer sections enforce sensitive permissions and index prepara
     assert.equal(result.http, 200, section + ": " + JSON.stringify(result.body));
     assert(Array.isArray(result.body.data.items));
   }
-  assert.equal((await api(`/customers/${owner._id}/sections/kyc`, { actor: wildcard })).http, 403);
-  assert.equal((await api(`/customers/${owner._id}/sections/security`, { actor: wildcard })).http, 403);
+  assert.equal((await api(`/customers/${owner._id}/sections/kyc`, { actor: wildcard })).http, 200);
+  assert.equal((await api(`/customers/${owner._id}/sections/security`, { actor: wildcard })).http, 200);
+  assert.equal((await api(`/customers/${owner._id}/sections/kyc`, { actor: manager })).http, 403);
+  assert.equal((await api(`/customers/${owner._id}/sections/security`, { actor: manager })).http, 403);
   const kyc = await api(`/customers/${owner._id}/sections/kyc`);
   assert(kyc.body.data.items.some(r => r.bvnVerified === true));
   assert(!JSON.stringify(kyc.body).includes("PRIVATE-LOCAL-IDENTITY"));
@@ -210,6 +212,20 @@ test("existing customer sections enforce sensitive permissions and index prepara
   const security = await api(`/customers/${owner._id}/sections/security`);
   assert(security.body.data.items.some(r => r.eventType === "LOGIN_SUCCESS"));
   assert.equal((await indexes.apply(mongoose.connection.db)).created.length, 0);
+});
+test("Head Office directly exports allowlisted KYC status without an extra grant or identity secrets", async () => {
+  const created = await api("/official-requests", {actor: wildcard, method: "POST", body: {
+    customerId: String(owner._id), requestKey: "local-status-summary-request-002",
+    authority: "Disposable local status test", authorityReference: "LOCAL-STATUS-002",
+    legalBasis: "Isolated test only", requestedInformation: "KYC status summary only",
+    requestedAt: "2026-12-01", start: "2026-12-01", end: "2026-12-01",
+    categories: ["DATA"], informationTypes: ["KYC_SUMMARY"], preservation: false,
+  }});
+  assert.equal(created.http, 201);
+  const exported = await api(`/official-requests/${created.body.data._id}/export.csv`, {actor: wildcard});
+  assert.equal(exported.http, 200);
+  assert.match(exported.body, /Current KYC summary/);
+  assert(!exported.body.includes("PRIVATE-LOCAL-IDENTITY"));
 });
 test("deposit and transfer sections include recorded financial categories without changing custody", async () => {
   const deposits = await api(`/customers/${owner._id}/history?group=DEPOSITS_WITHDRAWALS`);
