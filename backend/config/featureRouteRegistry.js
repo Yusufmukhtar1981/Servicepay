@@ -103,6 +103,7 @@ const FEATURE_ROUTE_REGISTRY = Object.freeze([
     methods: ["POST"],
     patterns: [
       /^\/api\/delivery$/,
+      /^\/api\/magic\/delivery$/,
       /^\/api\/delivery\/pay\/[^/]+$/,
       /^\/api\/logistics\/interstate\/quote$/,
       /^\/api\/logistics\/interstate\/shipments$/,

@@ -438,6 +438,7 @@ app.use("/api/empowerment", empowermentRoutes);
 app.use("/api/amana", amanaRoutes);
 app.use("/api/admin/amana", adminAmanaRoutes);
 app.use("/api/ai-support", aiSupportRoutes);
+app.use("/api/magic", require("./routes/magicAssistant.routes"));
 app.use("/api/servicepay-features", servicepayFeaturesRoutes);
 app.use("/api/business-wallet", businessWalletRoutes);
 app.use("/api/airtime-to-cash", airtimeToCashRoutes);

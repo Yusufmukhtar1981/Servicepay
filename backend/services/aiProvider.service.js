@@ -20,9 +20,9 @@ const getProviderReply = async ({
   history = [],
   requester = axios,
   budgetAuthorized = false,
+  config = getProviderConfig(),
+  timeoutMs,
 } = {}) => {
-  const config = getProviderConfig();
-
   if (!budgetAuthorized || !config.provider || !config.apiKey) {
     return null;
   }
@@ -68,7 +68,9 @@ const getProviderReply = async ({
       ],
     },
     {
-      timeout: Number(process.env.AI_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS,
+      timeout: timeoutMs === undefined
+        ? Number(process.env.AI_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS
+        : Math.min(DEFAULT_TIMEOUT_MS, Math.max(1000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS)),
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
