@@ -31,9 +31,11 @@ const serve = async (options, callback) => {
 
 test("all Marketing/staff/anonymous identities are denied customer Magic access", async () => {
   await serve({}, async request => {
-    for (const route of ["/services", "/interpret", "/delivery"]) {
+    for (const route of ["/services", "/interpret", "/delivery",
+      "/voice/capabilities", "/voice/transcribe", "/voice/speak"]) {
       for (const role of [undefined, "HEAD_OFFICE", "DELIVERY_RIDER", "ADMIN"]) {
-        const result = await request(route, role, route === "/services" ? undefined : {});
+        const result = await request(route, role,
+          ["/services", "/voice/capabilities"].includes(route) ? undefined : {});
         assert.equal(result.status, role ? 403 : 401);
       }
     }

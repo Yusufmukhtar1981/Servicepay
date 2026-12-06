@@ -77,3 +77,14 @@ test("actual budget reservations survive ambiguous provider failure and cannot b
   assert.equal(calls, 1);
   assert.equal((await RateLimit.findOne({ user: magic.BUDGET_ID }).lean()).count, 100000);
 });
+
+test("voice and interpretation share one atomic two-dollar daily cap", async () => {
+  const amounts = [500000, 500000, 500000, 500000, ...Array(20).fill(100000)];
+  const admitted = await Promise.all(amounts.map(reservationMicroUsd =>
+    magic.reserveBudget({ now, reservationMicroUsd })));
+  const total = amounts.reduce((sum, value, index) => sum + (admitted[index] ? value : 0), 0);
+  assert.equal(total, 2000000);
+  assert.equal((await RateLimit.findOne({ user: magic.BUDGET_ID }).lean()).count, total);
+  await assert.rejects(magic.reserveBudget({ now, reservationMicroUsd: 1 }), { statusCode: 400 });
+  assert.equal(await magic.reserveBudget({ now }), false);
+});

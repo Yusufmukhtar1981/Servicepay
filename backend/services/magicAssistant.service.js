@@ -141,7 +141,13 @@ async function loadRegistry(settingsModel = AppSettings) {
   return registryFrom(settings);
 }
 
-async function reserveBudget({ model = RateLimit, now = Date.now() } = {}) {
+async function reserveBudget({ model = RateLimit, now = Date.now(),
+  reservationMicroUsd = RESERVATION_MICRO_USD } = {}) {
+  // Server-owned voice operations share the SAME approved $2 daily budget.
+  // Never accept a reservation amount from an HTTP request.
+  if (![RESERVATION_MICRO_USD, 500000].includes(reservationMicroUsd)) {
+    throw Object.assign(new Error("Invalid Magic budget reservation."), { statusCode: 400 });
+  }
   const indexes = await model.collection.listIndexes().toArray();
   if (!indexes.some(i => i.unique === true && Object.keys(i.key).length === 2
       && i.key.user === 1 && i.key.bucket === 1)) {
@@ -154,8 +160,8 @@ async function reserveBudget({ model = RateLimit, now = Date.now() } = {}) {
       expiresAt: new Date((day + 2) * DAY_MS) } }, { upsert: true });
   } catch (error) { if (error.code !== 11000) throw error; }
   return !!await model.findOneAndUpdate(
-    { ...filter, count: { $lte: DAILY_LIMIT_USD * 1000000 - RESERVATION_MICRO_USD } },
-    { $inc: { count: RESERVATION_MICRO_USD } }, { returnDocument: "after" });
+    { ...filter, count: { $lte: DAILY_LIMIT_USD * 1000000 - reservationMicroUsd } },
+    { $inc: { count: reservationMicroUsd } }, { returnDocument: "after" });
 }
 
 async function admitRequest({ userId, model = RateLimit, now = Date.now() }) {

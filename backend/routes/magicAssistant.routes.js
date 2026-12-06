@@ -2,6 +2,7 @@
 const express = require("express");
 const { protect } = require("../middleware/auth.middleware");
 const magic = require("../services/magicAssistant.service");
+const { createService: createVoiceService } = require("../services/magicVoice.service");
 
 const customerOnly = (req, res, next) => {
   if (String(req.user?.role || "").toUpperCase() !== "CUSTOMER") {
@@ -14,7 +15,8 @@ const fail = (res, error) => res.status(error.statusCode || 503).json({
   success: false, code: error.code || "MAGIC_UNAVAILABLE",
   message: error.statusCode ? error.message : "Magic is temporarily unavailable. No purchase was submitted.",
 });
-const createRouter = ({ authenticate = protect, service = magic, delivery = {} } = {}) => {
+const createRouter = ({ authenticate = protect, service = magic, delivery = {},
+  voice = createVoiceService() } = {}) => {
   const router = express.Router();
   router.use(authenticate, customerOnly);
   router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
@@ -41,6 +43,26 @@ const createRouter = ({ authenticate = protect, service = magic, delivery = {} }
       const result = await service.interpret({ message: req.body?.message,
         language: req.body?.language, context: req.body?.context, services });
       return res.json(result);
+    } catch (error) { return fail(res, error); }
+  });
+  router.get("/voice/capabilities", (_req, res) => res.json({
+    success: true, voice: voice.capabilities(),
+  }));
+  router.post("/voice/transcribe", express.raw({ type: "audio/wav", limit: "2mb" }),
+    async (req, res) => {
+      try {
+        const text = await voice.transcribe({ userId: req.user._id || req.user.id,
+          requestId: req.get("X-Magic-Request-Id"), bytes: req.body,
+          language: req.query.language || "auto" });
+        return res.json({ success: true, text, reviewRequired: true });
+      } catch (error) { return fail(res, error); }
+    });
+  router.post("/voice/speak", express.json({ limit: "8kb" }), async (req, res) => {
+    try {
+      const bytes = await voice.synthesize({ userId: req.user._id || req.user.id,
+        requestId: req.get("X-Magic-Request-Id"), text: req.body?.text,
+        language: req.body?.language });
+      return res.type("audio/mpeg").send(bytes);
     } catch (error) { return fail(res, error); }
   });
   // The model cannot invoke this route. It needs a separate user-confirmed
