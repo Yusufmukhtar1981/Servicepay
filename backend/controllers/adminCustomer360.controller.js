@@ -213,6 +213,8 @@ exports.searchCustomers = async (req, res) => {
       { phone: exact },
       { email: exact },
       { accountNumber: exact },
+      { customerId: exact },
+      { "virtualAccount.accountNumber": exact },
     ];
     if (mongoose.Types.ObjectId.isValid(query)) or.push({ _id: query });
     if (identityUserIds.length) or.push({ _id: { $in: identityUserIds } });

@@ -16,6 +16,8 @@ const deletionProcessor = createDeletionProcessor({
   deviceSessions: require("../models/deviceSession.model"),
   requests: PrivacyRequest, audits: AdminAuditLog,
   startSession: () => mongoose.startSession(),
+  hasPreservation: (customerId, session) =>
+    require("../services/centralCustomerRecords.service").preservationActive(customerId, session),
   reauthenticate: (actor, password) => require("../services/accountRecovery.service").reauthenticate(actor, password),
 });
 

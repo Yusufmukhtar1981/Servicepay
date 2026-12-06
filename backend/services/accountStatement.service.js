@@ -21,7 +21,7 @@ function reconcileRows({ entries, previous, transactions, customer, currentPerio
     if (opening !== 0) throw fail("A complete opening-balance anchor is unavailable for this period.", 409);
   } else if (!transactions.length && moneyMinor(customer.walletBalance) === 0) opening = 0;
   else throw fail("No authoritative opening-balance evidence is available for this period.", 409);
-  let balance = opening, credits = 0, debits = 0;
+  let balance = opening, credits = 0, debits = 0, knownFees = 0, unknownFees = 0;
   const byReference = new Map(transactions.map(t => [t.reference, t]));
   const represented = new Set();
   const rows = entries.map(entry => {
@@ -35,10 +35,15 @@ function reconcileRows({ entries, previous, transactions, customer, currentPerio
     balance = after;
     if (signed > 0) credits += amount; else debits += amount;
     const t = byReference.get(entry.reference);
+    const feeMinor = typeof t?.fee === "number" ? moneyMinor(t.fee) : null;
+    if (!represented.has(entry.reference)) {
+      if (feeMinor === null) unknownFees++; else knownFees += feeMinor;
+    }
     represented.add(entry.reference);
     return {
       date: entry.createdAt, reference: entry.reference, description: entry.narration || t?.serviceType || entry.service,
       type: entry.direction, debitMinor: signed < 0 ? amount : 0, creditMinor: signed > 0 ? amount : 0,
+      serviceType: t?.serviceType || entry.service, feeMinor,
       status: t?.status || entry.status, balanceBeforeMinor: before,
       balanceAfterMinor: after, balanceMinor: balance,
     };
@@ -49,6 +54,7 @@ function reconcileRows({ entries, previous, transactions, customer, currentPerio
       throw fail("Some historical transactions lack matching immutable wallet entries. A balanced PDF cannot yet be certified.", 409);
     }
     rows.push({ date: t.createdAt, reference: t.reference, description: t.serviceType,
+      serviceType: t.serviceType, feeMinor: null,
       type: "INFORMATION", debitMinor: 0, creditMinor: 0, status: t.status,
       balanceBeforeMinor: null, balanceAfterMinor: null, balanceMinor: null });
   }
@@ -59,7 +65,8 @@ function reconcileRows({ entries, previous, transactions, customer, currentPerio
     if (!Number.isSafeInteger(amount)) throw fail("Statement totals exceed the supported range.", 409);
   }
   rows.sort((a, b) => new Date(a.date) - new Date(b.date) || a.reference.localeCompare(b.reference));
-  return { openingMinor: opening, closingMinor: balance, creditsMinor: credits, debitsMinor: debits, rows };
+  return { openingMinor: opening, closingMinor: balance, creditsMinor: credits, debitsMinor: debits,
+    knownFeesMinor: knownFees, unknownFeeRecords: unknownFees, rows };
 }
 async function statement(customerId, start, end) {
   const { from, to } = dates(start, end);
@@ -77,9 +84,10 @@ async function statement(customerId, start, end) {
       const previous = await Ledger.findOne({ user: customerId, createdAt: { $lt: from } })
         .sort({ createdAt: -1, _id: -1 }).session(session).lean();
       const transactions = await Transaction.find({ customerId, createdAt: { $gte: from, $lt: to } })
-        .select("reference serviceType amount status createdAt").sort({ createdAt: 1, _id: 1 }).limit(5001).session(session).lean();
+        .select("reference serviceType amount status fee createdAt").sort({ createdAt: 1, _id: 1 }).limit(5001).session(session).lean();
       if (entries.length > 5000 || transactions.length > 5000) throw fail("Choose a shorter statement period (maximum 5,000 entries).", 422);
-      result = { customer, start, end, ...reconcileRows({
+      result = { customer, start, end, statementReference: "SP-STMT-" + require("node:crypto").randomUUID(),
+        generatedAt: new Date(), ...reconcileRows({
         entries, previous, transactions, customer, currentPeriod: to > new Date(),
       }) };
     }, { readConcern: { level: "snapshot" }, maxCommitTimeMS: 10000 });
@@ -106,10 +114,14 @@ function pdf(data) {
     const va = data.customer.virtualAccount;
     if (va?.accountNumber) doc.text(`Account: ${va.bankName || ""} ${va.accountNumber}`);
     doc.text(`Period: ${data.start} to ${data.end} (Africa/Lagos)`);
+    if (data.statementReference) doc.text(`Statement reference: ${data.statementReference}`);
+    if (data.generatedAt) doc.text(`Generated (UTC): ${new Date(data.generatedAt).toISOString()}`);
     doc.moveDown();
     doc.text(`Opening balance: ${cash(data.openingMinor)}`);
     doc.text(`Total credits: ${cash(data.creditsMinor)}   |   Total debits: ${cash(data.debitsMinor)}`);
     doc.text(`Closing balance: ${cash(data.closingMinor)}`);
+    if (data.knownFeesMinor != null) doc.text(`Recorded fees (included where posted): ${cash(data.knownFeesMinor)}; records with unavailable fees: ${data.unknownFeeRecords || 0}`);
+    if (data.filtered) doc.text("Filtered transaction display. Opening/closing balances and totals describe the complete period; excluded movements still affect balances.");
     doc.moveDown().fontSize(8).text("Pending and failed records retain their actual status. Only posted ledger movements affect totals.");
     doc.moveDown();
     for (const row of data.rows) {

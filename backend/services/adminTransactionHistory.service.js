@@ -20,6 +20,11 @@ const sources = [
   { key: "ledger", model: Ledger, owner: "user", type: { $cond: [{ $eq: ["$service", "WALLET_ADJUSTMENT"] }, "ADMIN_ADJUSTMENT", "$service"] }, ref: "$reference" },
   { key: "audit", model: Audit, owner: "targetUserId", type: "ADMIN_ADJUSTMENT", ref: "$metadata.reference", amount: "$metadata.amount",
     match: { action: { $in: ["WALLET_CREDITED", "WALLET_DEBITED"] } } },
+  // Commission attribution is not a debit to the customer's wallet. Keep it
+  // searchable as distinct non-additive evidence with no invented direction.
+  { key: "commission", model: require("../models/commission.model"), owner: "customerId",
+    type: "COMMISSION", ref: { $ifNull: ["$reference", "$_id"] },
+    amount: "$commissionAmount", displayAmount: "$commissionAmount", direction: "UNKNOWN" },
 ];
 const byKey = Object.fromEntries(sources.map(s => [s.key, s]));
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -43,7 +48,7 @@ function safeText(value, max = 500, maskNumbers = true) {
   let result = text(value, max)
     .replace(/(?:bearer\s+|(?:api[_ -]?key|password|passcode|pin|otp|token|secret|authorization|bvn|nin)["']?\s*[:=]\s*["']?)[^\s,;"'}]+/gi, "[REDACTED]")
     .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[masked email]")
-    .replace(/\b(?:sk|rk)-[a-zA-Z0-9_-]+\b/g, "[REDACTED]")
+    .replace(/\b(?:sk|rk)[_-][a-zA-Z0-9_-]+\b/g, "[REDACTED]")
     .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED]")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u202a-\u202e\u2066-\u2069]/g, "");
   if (maskNumbers) result = result.replace(/\d{6,}/g, v => "*".repeat(Math.min(12, v.length - 4)) + v.slice(-4));
@@ -84,10 +89,19 @@ function statusExpr(s) {
 }
 function options(query = {}) {
   const q = {};
-  for (const field of ["search", "status", "serviceType", "provider", "source"]) {
+  q.timeZone = query.timeZone || "UTC";
+  if (!["UTC", "Africa/Lagos"].includes(q.timeZone)) throw fail("Unsupported reporting timezone.");
+  for (const field of ["search", "status", "serviceType", "provider", "source", "direction", "group"]) {
     if (query[field] !== undefined && typeof query[field] !== "string") throw fail("Invalid history filter.");
     q[field] = text(query[field], field === "search" ? 150 : 100);
     if (q[field] === "ALL") q[field] = "";
+  }
+  if (!["", "DEPOSITS_WITHDRAWALS", "TRANSFERS"].includes(q.group)) throw fail("Invalid history group.");
+  if (q.direction && !["CREDIT", "DEBIT", "UNKNOWN"].includes(q.direction)) throw fail("Invalid transaction direction.");
+  if (query.serviceTypes !== undefined) {
+    if (typeof query.serviceTypes !== "string") throw fail("Invalid service categories.");
+    q.serviceTypes = [...new Set(query.serviceTypes.split(",").map(v => v.trim()).filter(Boolean))];
+    if (q.serviceTypes.length > 50 || q.serviceTypes.some(v => v.length > 100)) throw fail("Too many service categories.");
   }
   q.customerId = query.customerId ? oid(query.customerId) : null;
   for (const field of ["page", "limit"]) {
@@ -104,8 +118,9 @@ function options(query = {}) {
   for (const field of ["from", "to"]) {
     if (!query[field]) continue;
     if (typeof query[field] !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(query[field])) throw fail("Use YYYY-MM-DD dates.");
-    const value = new Date(query[field] + "T00:00:00.000Z");
-    if (!Number.isFinite(value.getTime()) || value.toISOString().slice(0, 10) !== query[field]) throw fail("Invalid date.");
+    const value = new Date(query[field] + (q.timeZone === "Africa/Lagos" ? "T00:00:00+01:00" : "T00:00:00.000Z"));
+    if (!Number.isFinite(value.getTime()) ||
+        new Date(value.getTime() + (q.timeZone === "Africa/Lagos" ? 3600000 : 0)).toISOString().slice(0, 10) !== query[field]) throw fail("Invalid date.");
     q[field] = value;
   }
   if (q.from && q.to && q.from > q.to) throw fail("Start date exceeds end date.");
@@ -151,12 +166,21 @@ function pipelineFor(s, q) {
     originId: "$_id", recordSource: literal(s.key === "tx" ? "TRANSACTION" : s.key.toUpperCase().replaceAll("-", "_")),
     sourceKey: literal(s.key), reference: { $convert: { input: { $ifNull: [s.ref, "$_id"] }, to: "string", onError: "", onNull: "" } },
     serviceType: typeExpr(literal(s.type)), direction: directionExpr(s),
-    amount: numberExpr(s.key === "audit" ? s.amount : s.key === "tx" ? { $ifNull: ["$amount", { $ifNull: ["$totalAmount", "$value"] }] } : "$amount"),
+    amount: numberExpr(s.displayAmount || (s.key === "audit" ? s.amount : s.key === "tx" ? { $ifNull: ["$amount", { $ifNull: ["$totalAmount", "$value"] }] } : "$amount")),
     movementAmount: numberExpr(s.amount || "$amount"), statusRaw: upperExpr({ $ifNull: ["$status", "$paymentStatus"] }),
     source: literal(s.key === "audit" || s.key === "ledger" ? s.key === "audit" ? "ADMIN_ADJUSTMENT" : "WALLET_LEDGER" : s.key === "tx" ? "TRANSACTION" : s.key.toUpperCase().replaceAll("-", "_")),
     provider: { $convert: { input: { $ifNull: ["$provider", { $ifNull: ["$metadata.provider", ""] }] }, to: "string", onError: "", onNull: "" } },
+    providerReference: { $convert: { input: { $ifNull: ["$providerReference",
+      { $ifNull: ["$providerTransactionId", { $ifNull: ["$externalReference",
+        { $ifNull: ["$providerResponse.reference", "$providerResponse.transaction_id"] }] }] }] },
+      to: "string", onError: "", onNull: "" } },
     createdAt: { $ifNull: ["$createdAt", "$updatedAt"] },
   } });
+  if (q.accessScope) stages.push({ $lookup: {
+    from: User.collection.name, localField: "customerId", foreignField: "_id",
+    pipeline: [{ $match: { ...q.accessScope, role: "CUSTOMER" } }, { $project: { _id: 1 } }],
+    as: "_authorizedCustomer",
+  } }, { $match: { "_authorizedCustomer.0": { $exists: true } } }, { $unset: "_authorizedCustomer" });
   if (s.key === "tx") stages.push({ $set: { source: {
     $let: { vars: { channel: upperExpr({ $ifNull: ["$channel", { $ifNull: ["$providerResponse.channel", "$providerResponse.source"] }] }) },
       in: { $cond: [{ $in: ["$$channel", ["ANDROID", "IOS", "WEB", "MOBILE", "API", "PARTNER_API", "ADMIN", "CUSTOMER", "SYSTEM", "SCHEDULED"]] }, "$$channel", "$source"] } },
@@ -170,7 +194,8 @@ function pipelineFor(s, q) {
   }
   if (s.key === "audit") stages.push(...overlap(s, byKey.ledger, "_historyLedger"));
   stages.push({ $project: { _id: 0, originId: 1, recordSource: 1, sourceKey: 1, customerId: 1, reference: 1,
-    serviceType: 1, direction: 1, amount: 1, movementAmount: 1, status: 1, statusRaw: 1, source: 1, provider: 1, createdAt: 1 } });
+    serviceType: 1, direction: 1, amount: 1, movementAmount: 1, status: 1, statusRaw: 1, source: 1, provider: 1,
+    providerReference: 1, createdAt: 1 } });
   return stages;
 }
 function buildPipeline(q, exporting = false) {
@@ -181,12 +206,17 @@ function buildPipeline(q, exporting = false) {
   const match = {};
   if (q.from || q.to) match.createdAt = { ...(q.from ? { $gte: q.from } : {}),
     ...(q.to ? { $lt: new Date(q.to.getTime() + 86400000) } : {}) };
-  for (const field of ["status", "serviceType", "provider", "source"]) if (q[field]) match[field] = q[field];
+  for (const field of ["status", "serviceType", "provider", "source", "direction"]) if (q[field]) match[field] = q[field];
+  if (q.serviceTypes?.length) {
+    if (q.serviceType) throw fail("Use one service filter at a time.");
+    match.serviceType = { $in: q.serviceTypes };
+  }
   if (q.minAmount !== null || q.maxAmount !== null) match.amount = {
     ...(q.minAmount !== null ? { $gte: q.minAmount } : {}), ...(q.maxAmount !== null ? { $lte: q.maxAmount } : {}) };
   // Date/customer scope is shared by rows and filter choices. Selected
   // type/status/provider/source must not erase the other dropdown choices.
   const dateOnly = match.createdAt ? { createdAt: match.createdAt } : {};
+  if (q.group) match.$and = [{ serviceType: q.group === "TRANSFERS" ? /TRANSFER/ : /FUND|DEPOSIT|WITHDRAW|PAYOUT/ }];
   delete match.createdAt;
   p.push({ $match: dateOnly });
   if (q.search) {
@@ -196,9 +226,12 @@ function buildPipeline(q, exporting = false) {
       /^234\d{10}$/.test(digits) ? [digits, "0" + digits.slice(3)] : [];
     const phoneRegex = variants.length ? new RegExp("^(?:\\+?" + variants.join("|\\+?") + ")$") : regex;
     p.push({ $lookup: { from: User.collection.name, localField: "customerId", foreignField: "_id",
-      pipeline: [{ $project: { fullName: 1, name: 1, phone: 1 } }], as: "_searchCustomer" } },
-    { $match: { $or: [{ reference: regex }, { "_searchCustomer.fullName": regex },
-      { "_searchCustomer.name": regex }, { "_searchCustomer.phone": phoneRegex },
+       pipeline: [{ $project: { fullName: 1, name: 1, phone: 1, customerId: 1, accountNumber: 1, "virtualAccount.accountNumber": 1 } }], as: "_searchCustomer" } },
+    { $match: { $or: [{ reference: regex }, { providerReference: regex }, { "_searchCustomer.fullName": regex },
+       { "_searchCustomer.name": regex }, { "_searchCustomer.phone": phoneRegex },
+       { "_searchCustomer.customerId": regex }, { "_searchCustomer.accountNumber": regex },
+       { "_searchCustomer.virtualAccount.accountNumber": regex },
+       ...(/^\d+(?:\.\d+)?$/.test(q.search) ? [{ amount: Number(q.search) }] : []),
       ...(/^[a-f\d]{24}$/i.test(q.search) ? [{ customerId: oid(q.search) }, { originId: oid(q.search) }] : [])] } },
     { $unset: "_searchCustomer" });
   }
@@ -207,6 +240,17 @@ function buildPipeline(q, exporting = false) {
   p.push({ $facet: { items: [{ $match: match }, { $sort: sort }, ...(exporting ? [{ $limit: 5001 }] : [
     { $skip: (q.page - 1) * q.limit }, { $limit: q.limit }])],
     count: [{ $match: match }, { $count: "total" }],
+     summary: [{ $match: match }, { $group: { _id: null, entries: { $sum: 1 },
+       successful: { $sum: { $cond: [{ $in: ["$status", ["SUCCESS", "SUCCESSFUL", "COMPLETED"]] }, 1, 0] } },
+       failed: { $sum: { $cond: [{ $in: ["$status", ["FAILED", "REJECTED"]] }, 1, 0] } },
+       pending: { $sum: { $cond: [{ $in: ["$status", ["PENDING", "PROCESSING", "IN_PROGRESS", "QUEUED"]] }, 1, 0] } },
+       reversed: { $sum: { $cond: [{ $in: ["$status", ["REVERSED", "REFUNDED"]] }, 1, 0] } },
+       cancelled: { $sum: { $cond: [{ $eq: ["$status", "CANCELLED"] }, 1, 0] } },
+        other: { $sum: { $cond: [{ $not: [{ $in: ["$status", [
+          "SUCCESS", "SUCCESSFUL", "COMPLETED", "FAILED", "REJECTED", "PENDING",
+          "PROCESSING", "IN_PROGRESS", "QUEUED", "REVERSED", "REFUNDED", "CANCELLED",
+        ]] }] }, 1, 0] } },
+       recordedValue: { $sum: "$amount" } } }],
     options: [{ $group: { _id: null, types: { $addToSet: "$serviceType" }, providers: { $addToSet: "$provider" },
       sources: { $addToSet: "$source" }, statuses: { $addToSet: "$status" } } }],
   } });
@@ -257,30 +301,37 @@ function serialize(row, h) {
     recordSource: row.recordSource, transactionId: row.sourceKey === "tx" ? id(raw._id) : id(raw.transactionId) || null,
     ledgerEntryId: row.sourceKey === "ledger" ? id(raw._id) : posting.balanceSnapshot.ledgerEntryId || null,
     reference: safeText(row.reference, 180, false), customer: { id: id(row.customerId),
-      name: safeText(user?.fullName || user?.name || "Historical customer"), phoneMasked: mask(user?.phone), emailMasked: maskEmail(user?.email) },
+      name: safeText(user?.fullName || user?.name || "Not available in historical record"), phoneMasked: mask(user?.phone), emailMasked: maskEmail(user?.email) },
     serviceType: safeText(row.serviceType, 100, false), status: safeText(row.status, 80, false),
     statusRaw: safeText(row.statusRaw, 80, false), direction: row.direction,
     amount: row.amount, fee, totalAmount: numeric(raw.totalDebit ?? raw.totalAmount) ??
       posting.walletMovementAmount,
     balanceBefore: posting.balanceBefore, balanceAfter: posting.balanceAfter,
     createdAt: row.createdAt || null, source: safeText(row.source, 100, false), provider: safeText(row.provider, 100, false),
-    providerReference: safeText(raw.providerReference || meta.providerReference || meta.transactionId || "", 180, false),
+    providerReference: safeText(row.providerReference || raw.providerReference || meta.providerReference || meta.transactionId || "", 180, false),
     description: safeText(raw.description || raw.narration || raw.note || meta.description || ""),
     reason: safeText(audit?.reason || raw.narration || raw.reason || raw.failureReason || meta.failureReason || meta.reason || ""),
     actor: actorId ? { id: actorId, name: safeText(audit?.actorName || h.actors.get(actorId)?.fullName ||
       h.actors.get(actorId)?.name || "Administrator (name not recorded)", 150) } : null,
   };
 }
-async function list(query = {}, exporting = false) {
-  const q = options(query), result = await fetchRows(q, exporting), h = await hydrate(result.items);
+async function list(query = {}, exporting = false, accessScope) {
+  const q = options(query);
+  // Only trusted server callers supply scope; query-string scope is ignored.
+  if (accessScope) q.accessScope = accessScope;
+  const result = await fetchRows(q, exporting), h = await hydrate(result.items);
   const total = result.count[0]?.total || 0;
   const opts = result.options[0] || {};
   return { items: result.items.map(r => serialize(r, h)),
+    summary: { ...(result.summary?.[0] || { entries: 0, successful: 0, failed: 0,
+       pending: 0, reversed: 0, cancelled: 0, other: 0, recordedValue: 0 }),
+      metric: "CUSTOMER_RECORD_ENTRIES", valueIsNonAdditive: true,
+      note: "Transfers may have two customer perspectives. Recorded value is not company revenue or reconciled wallet movement." },
     pagination: { page: q.page, limit: q.limit, total, totalPages: Math.max(1, Math.ceil(total / q.limit)) },
     options: Object.fromEntries(["types", "providers", "sources", "statuses"].map(k =>
       [k, [...new Set((opts[k] || []).filter(Boolean).map(v => safeText(v, 100, false)))].sort()])) };
 }
-async function detail(entryId) {
+async function detail(entryId, accessScope) {
   const [key, rawId, customer] = String(entryId || "").split(":");
   const s = byKey[key]; if (!s) throw fail("Unknown transaction source.", 404);
   const record = await s.model.findById(oid(rawId)).lean();
@@ -288,6 +339,9 @@ async function detail(entryId) {
   if (s.match && !s.match.action.$in.includes(record.action)) throw fail("Transaction record not found.", 404);
   const customerId = customer ? oid(customer) : record[s.owner];
   if (!customerId || ![record[s.owner], ...(s.other ? [record[s.other]] : [])].some(v => id(v) === id(customerId))) throw fail("Transaction record not found.", 404);
+   if (accessScope && !await User.exists({ $and: [{ _id: customerId, role: "CUSTOMER" }, accessScope] })) {
+    throw fail("Transaction record not found.", 404);
+  }
   const [row] = await s.model.aggregate([...pipelineFor(s, { customerId }),
     { $match: { originId: record._id, customerId: new mongoose.Types.ObjectId(id(customerId)) } }]).option({ maxTimeMS: 30000 });
   if (!row) throw fail("This record is represented by its linked transaction. Reload the history.", 409);
@@ -295,10 +349,14 @@ async function detail(entryId) {
   const add = (label, value) => { if (value !== undefined && value !== null && value !== "" &&
     ["string", "number", "boolean"].includes(typeof value)) details.push({
     label, value: typeof value === "number" ? value : safeText(String(value), 500, !/(?: ID|reference)$/i.test(label)),
-  }); };
+   }); else details.push({ label, value: "Not available in historical record" }); };
   const meta = record.providerResponse && typeof record.providerResponse === "object" ? record.providerResponse : record.metadata || {};
   const providerData = meta.data && typeof meta.data === "object" && !Array.isArray(meta.data) ? meta.data : {};
   add("Original record ID", id(record._id)); add("Original status", record.status);
+   add("External reference", record.externalReference || meta.externalReference);
+   add("Failure reason", record.failureReason || record.lastError || meta.failureReason || meta.errorMessage);
+   add("Transaction charges", numeric(record.charges ?? meta.charges));
+   add("Recorded commission", numeric(record.commissionAmount));
   add("Customer ID", id(customerId)); add("Payment method", meta.paymentMethod || record.paymentMethod || record.method);
   add("Funding source", meta.fundingSource); add("Initiating channel", meta.channel || meta.source || record.channel);
   add("Provider status", record.providerStatus || meta.status); add("Provider code", meta.code || meta.responseCode);
@@ -339,8 +397,36 @@ async function detail(entryId) {
   if (summary.balanceBefore === null) notes.push("No unique, consistent immutable wallet posting was found. Historical balances are not reconstructed.");
   if (key === "ledger") notes.push("Ledger status describes a wallet posting, not independent provider fulfillment.");
   if (key === "audit") notes.push("Legacy audit evidence only: no matching wallet-ledger record was found. No new transaction or wallet credit was created.");
-  const ledgerEvents = h.ledger.filter(e => id(e.user) === id(customerId) &&
+   const ledgerEvents = h.ledger.filter(e => id(e.user) === id(customerId) &&
     (e.reference === row.reference || key === "tx" && id(e.transactionId) === id(record._id)));
+   const reversals = ledgerEvents.length ? await Ledger.find({
+     user: customerId, reversalOf: { $in: ledgerEvents.map(e => e._id) },
+   }).limit(1001).lean() : [];
+   if (reversals.length > 1000) throw fail("Linked reversal history exceeds the safe detail limit; request an authorized scoped export.", 422);
+   for (const e of reversals) if (!ledgerEvents.some(v => id(v._id) === id(e._id))) ledgerEvents.push(e);
+   const commissionTransaction = key === "tx" ? record._id : record.transactionId;
+   const commissions = commissionTransaction ? await require("../models/commission.model").find({
+     customerId, transactionId: commissionTransaction,
+   }).select("_id commissionAmount beneficiaryRole status").limit(101).lean() : key === "commission" ? [record] : [];
+   if (commissions.length > 100) throw fail("Commission evidence requires a narrower scoped report.", 422);
+   commissions.forEach((entry, i) => add(`Commission allocation ${i + 1}`,
+     `${entry._id} | ${entry.beneficiaryRole || "role not recorded"} | ${entry.commissionAmount} | ${entry.status}`));
+   const receiver = await User.findById(customerId).select("virtualAccount.accountNumber").lean();
+   const account = receiver?.virtualAccount?.accountNumber;
+   let webhooks = [];
+   if (account && /FUND|DEPOSIT/.test(summary.serviceType)) {
+     const references = [row.reference, summary.providerReference, record.providerTransactionId].filter(Boolean);
+     webhooks = await require("../models/securewaveWebhook.model").find({
+       accountNumber: account, $or: [
+         { providerReference: { $in: references } }, { transactionId: { $in: references } },
+       ],
+     }).select("transactionId providerReference status processedAt createdAt updatedAt")
+       .sort({ createdAt: 1 }).limit(1001).lean();
+     if (webhooks.length > 1000) throw fail("Webhook evidence exceeds the safe detail limit; request a scoped report.", 422);
+   }
+   add("Related webhook events", webhooks.length ? `${webhooks.length} receiver-account-bound processing records` : null);
+   for (const [i, webhook] of webhooks.entries()) add(`Webhook processing ${i + 1}`,
+     `${webhook.transactionId} | ${webhook.status} | ${webhook.createdAt?.toISOString?.() || "timestamp not recorded"} | processed ${webhook.processedAt?.toISOString?.() || "not recorded"}`);
   const related = ledgerEvents.filter(e => e.reversalOf || /REFUND|REVERSAL/.test(e.service)).map(e => ({
     id: "ledger:" + id(e._id), label: e.reversalOf ? "Reversal wallet posting" : "Refund wallet posting",
     status: e.status, amount: numeric(e.amount),

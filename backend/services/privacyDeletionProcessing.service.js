@@ -79,7 +79,7 @@ function userErasureUpdate(userId, actorId, timestamp) {
 
 function createDeletionProcessor({
   users, wallets, cashbackEntries, transactions, beneficiaries, deviceSessions, requests, audits,
-  startSession, reauthenticate, now = () => new Date(),
+  startSession, reauthenticate, hasPreservation = async () => false, now = () => new Date(),
 }) {
   async function complete({ requestId, actor, body, ipAddress = "", userAgent = "" }) {
     if (actor?.role !== "HEAD_OFFICE") throw fail(403, "Only an authorized Head Office administrator may complete deletion.");
@@ -99,6 +99,9 @@ function createDeletionProcessor({
         const userId = request.subjectUser;
         const user = await users.findOne({ _id: userId, role: "CUSTOMER", isDeleted: { $ne: true } }).session(session);
         if (!user) throw fail(409, "Customer not found or already deleted. Review the existing request history.");
+        if (await hasPreservation(userId, session)) {
+          throw fail(409, "An active lawful records preservation request prevents erasure. Obtain an authorized release first; no records were changed.");
+        }
         const wallet = await wallets.findOne({ user: userId }).session(session);
         assertNoUnsettledBalances(user, wallet);
         // Cashback credits are immutable positive ledger entries, not Main

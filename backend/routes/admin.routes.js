@@ -388,11 +388,21 @@ router.get("/marketplace/settings", ...marketplaceView, marketplaceManagement.se
 router.put("/marketplace/settings", ...marketplaceModerate, marketplaceManagement.updateSettings);
 router.get("/marketplace/analytics", ...marketplaceView, marketplaceManagement.analytics);
 
+router.use("/central-records", require("./centralCustomerRecords.routes"));
 router.get("/customer360/directory", protect, loadStaffRole, requirePermission(P.CUSTOMER360_VIEW),
   require("../controllers/adminCustomer360.controller").directory);
 router.get("/customer360/search", protect, loadStaffRole, requirePermission(P.CUSTOMER360_VIEW), searchCustomer360);
-router.get("/customer360/:customerId", protect, loadStaffRole, requirePermission(P.CUSTOMER360_VIEW), requireTargetUserScope("customerId"), getCustomer360Overview);
-router.get("/customer360/:customerId/timeline", protect, loadStaffRole, requirePermission(P.CUSTOMER360_VIEW), requireTargetUserScope("customerId"), getCustomer360Timeline);
+const auditCustomerRecordAccess = async (req, res, next) => {
+  try {
+    await require("../services/centralCustomerRecords.service").log(req,
+      "CUSTOMER_360_ACCESS_ADMITTED", req.params.customerId);
+    next();
+  } catch (_) {
+    res.status(503).json({ success: false, message: "Customer records are unavailable because access could not be audited." });
+  }
+};
+router.get("/customer360/:customerId", protect, loadStaffRole, requirePermission(P.CUSTOMER360_VIEW), requireTargetUserScope("customerId"), auditCustomerRecordAccess, getCustomer360Overview);
+router.get("/customer360/:customerId/timeline", protect, loadStaffRole, requirePermission(P.CUSTOMER360_VIEW), requireTargetUserScope("customerId"), auditCustomerRecordAccess, getCustomer360Timeline);
 router.get(
   "/customer360/:customerId/transactions",
   protect,
@@ -400,6 +410,7 @@ router.get(
   requirePermission(P.CUSTOMER360_VIEW),
   requireAnyPermission(P.CUSTOMER360_FINANCIAL, P.TRANSACTIONS_VIEW),
   requireTargetUserScope("customerId"),
+  auditCustomerRecordAccess,
   getCustomer360Transactions
 );
 

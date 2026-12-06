@@ -52,6 +52,7 @@ function fixture(options = {}) {
     reauthenticate: async (admin, password) => {
       if (password !== "unit-test-reauthentication") throw Object.assign(new Error("fresh authentication required"), { status: 401 });
     },
+    hasPreservation: async () => options.preservation === true,
     startSession: async () => ({
       async withTransaction(fn) {
         try { await fn(); committed = true; } catch (error) { rolledBack = true; throw error; }
@@ -119,6 +120,12 @@ test("only Head Office with fresh authentication can execute completion", async 
   const f = fixture();
   await assert.rejects(f.run({ currentPassword: "incorrect" }), /fresh authentication/);
   assert.equal(f.calls.length, 0);
+});
+test("lawful preservation blocks erasure before personal data or sessions can change", async () => {
+  const f = fixture({ preservation: true });
+  await assert.rejects(f.run(), /preservation request prevents erasure/);
+  assert.equal(f.calls.some(call => ["User", "DeviceSession", "CustomerBeneficiary"].includes(call.model)), false);
+  assert.equal(f.rolledBack, true);
 });
 
 test("pending provider outcomes, outstanding funds and immutable cashback entitlements prevent erasure", async () => {
