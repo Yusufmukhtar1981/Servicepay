@@ -221,7 +221,7 @@ const createTelecomAbodeDataSettlementService = ({
         },
       };
     }
-    if (normalizedOutcome === "SUCCESS") {
+    if (normalizedOutcome === "SUCCESS" && require("../config/commissionControl").enabled()) {
       const effectCreatedAt = new Date();
       settlementUpdate["providerResponse.dataSuccessEffects.version"] = 1;
       settlementUpdate["providerResponse.dataSuccessEffects.commission"] = {
@@ -370,6 +370,7 @@ const createTelecomAbodeDataSettlementService = ({
           referredCustomerId: claimed.customerId,
           sourceType: "DATA",
           sourceId: claimed._id,
+          reversal: normalizedOutcome === "FAILED",
           session,
         });
         result = { status: "SETTLED", didSettle: true, transaction: claimed };
@@ -378,7 +379,8 @@ const createTelecomAbodeDataSettlementService = ({
       await session.endSession();
     }
 
-    if (result.status === "SETTLED" && normalizedOutcome === "SUCCESS" && processSuccessEffectsInline) {
+    if (require("../config/commissionControl").enabled() &&
+        result.status === "SETTLED" && normalizedOutcome === "SUCCESS" && processSuccessEffectsInline) {
       try {
         const effect = await timed("effects.settlement_commission",
           () => processSuccessCommissionEffect(initial._id));

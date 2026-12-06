@@ -1613,6 +1613,7 @@ exports.confirmOrderDelivery = async (req, res) => {
           referredCustomerId: order.buyer,
           sourceType: "MARKETPLACE",
           sourceId: order._id,
+          reversal: require("../services/referralEvents.plugin").isReversal(order),
           session,
         });
         settledOrder = order;
@@ -1791,6 +1792,7 @@ const refundHeldOrder = async (req, res, { sellerInitiated = false } = {}) => {
           referredCustomerId: order.buyer,
           sourceType: "MARKETPLACE",
           sourceId: order._id,
+          reversal: require("../services/referralEvents.plugin").isReversal(order),
           session,
         });
         refundedOrder = order;

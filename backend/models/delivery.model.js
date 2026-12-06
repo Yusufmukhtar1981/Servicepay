@@ -436,6 +436,11 @@ deliverySchema.index({ createdAt: -1 });
  */
 deliverySchema.methods.calculateCommission =
   function () {
+    if (!require("../config/commissionControl").enabled()) return {
+      riderCommissionAmount: Number(this.riderCommissionAmount || 0),
+      servicepayProfit: Number(this.servicepayProfit || 0),
+      disabled: true,
+    };
     const deliveryFee = Number(
       this.deliveryFee || 0
     );

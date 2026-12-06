@@ -20,7 +20,9 @@ function createWorker({ engine = createEngine(), admissionModel = M.Admission,
         const tx = await transactionModel.findById(row.transaction).select("status").lean();
         try {
           const result = tx?.status === "REFUNDED"
-            ? await engine.reverse(row.transaction) : await engine.settle(row.transaction);
+            ? await engine.reverse(row.transaction)
+            : require("../config/commissionControl").enabled()
+              ? await engine.settle(row.transaction) : { status: "DISABLED" };
           outcomes.push({ transactionId: row._id, ...result });
         } catch (error) {
           // No credentials or provider/customer payloads in worker output.

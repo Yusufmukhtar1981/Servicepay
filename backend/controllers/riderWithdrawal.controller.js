@@ -1056,6 +1056,7 @@ exports.getMyWithdrawalById =
 
 exports.createWithdrawalRequest =
   async (req, res) => {
+    if (!require("../config/commissionControl").enabled()) return require("../config/commissionControl").deny(res);
     const startedAt = Date.now();
     let session = null;
     let riderId = null;
@@ -1976,6 +1977,7 @@ exports.getAllWithdrawals =
 
 exports.approveWithdrawal =
   async (req, res) => {
+    if (!require("../config/commissionControl").enabled()) return require("../config/commissionControl").deny(res);
     const session =
       await mongoose.startSession();
 
@@ -2308,6 +2310,7 @@ exports.rejectWithdrawal =
 
 exports.markWithdrawalProcessing =
   async (req, res) => {
+    if (!require("../config/commissionControl").enabled()) return require("../config/commissionControl").deny(res);
     const session = await mongoose.startSession();
     try {
       if (
@@ -2441,6 +2444,7 @@ exports.markWithdrawalProcessing =
 
 exports.markWithdrawalPaid =
   async (req, res) => {
+    if (!require("../config/commissionControl").enabled()) return require("../config/commissionControl").deny(res);
     const session =
       await mongoose.startSession();
 

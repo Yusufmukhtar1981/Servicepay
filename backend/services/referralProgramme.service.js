@@ -186,7 +186,8 @@ async function reconcile(args) {
       if (current.valid) return { awarded: true, duplicate: true };
       return reverse(awarded, session);
     }
-    if (!programme.enabled || !source.valid || !customer?.referredBy ||
+    if (!require("../config/commissionControl").enabled() ||
+      !programme.enabled || !source.valid || !customer?.referredBy ||
       same(customer._id, customer.referredBy) || Number(source.amount) <= 0) {
       return { skipped: true, reason: "NOT_ELIGIBLE" };
     }

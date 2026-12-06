@@ -330,6 +330,7 @@ exports.disableRule = wrap(async (req, res) => {
 });
 exports.adminCommissions = wrap(async (req, res) => output(res, await S.commissionRows({ profile: { $in: await profileIds(req) } }, req.query)));
 exports.settle = wrap(async (req, res) => {
+  require("../config/commissionControl").assertEnabled();
   const b = req.body, reason = why(req);
   if (b.confirmation !== true) P.fail("Confirm the completed manual company-bank transfer. This endpoint sends no money.");
   const reference = P.text(b.reference, "bank transfer reference", 160, true);

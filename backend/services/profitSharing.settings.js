@@ -50,6 +50,7 @@ function createSettingsService({
     };
   }
   async function save(actor, body) {
+    require("../config/commissionControl").assertEnabled();
     if (!actor?._id) fail(403, "ADMIN_REQUIRED", "An authorized administrator is required.");
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       fail(400, "INVALID_SETTINGS", "Invalid commission settings.");

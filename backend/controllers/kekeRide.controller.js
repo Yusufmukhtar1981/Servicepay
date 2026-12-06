@@ -1811,6 +1811,7 @@ exports.completeRide = async (
      * created before commission fields existed.
      */
     if (
+      require("../config/commissionControl").enabled() &&
       servicePayCommission <=
         0 &&
       commissionPercent >
@@ -1827,6 +1828,7 @@ exports.completeRide = async (
     }
 
     if (
+      require("../config/commissionControl").enabled() &&
       driverEarning <= 0
     ) {
       driverEarning =
@@ -1837,6 +1839,10 @@ exports.completeRide = async (
         );
     }
 
+    if (!require("../config/commissionControl").enabled()) {
+      servicePayCommission = 0;
+      driverEarning = 0;
+    }
     ride.servicePayCommission =
       servicePayCommission;
 
@@ -1883,15 +1889,17 @@ exports.completeRide = async (
             currentRide.driverId,
             {
               $inc: {
-                totalRiderEarnings: driverEarning,
-                pendingRiderSettlement: driverEarning,
+                ...(require("../config/commissionControl").enabled() ? {
+                  totalRiderEarnings: driverEarning,
+                  pendingRiderSettlement: driverEarning,
+                } : {}),
                 totalCompletedDeliveries: 1,
               },
               $set: { riderCurrentJobId: null, availabilityStatus: "ONLINE" },
             },
             { new: true, session: settlementSession }
           );
-          await RiderWalletLedger.create([{
+          if (require("../config/commissionControl").enabled()) await RiderWalletLedger.create([{
             riderId: currentRide.driverId, type: "DELIVERY_EARNING", direction: "CREDIT",
             amount: driverEarning, oldBalance, newBalance: Number(updatedDriver.pendingRiderSettlement || 0),
             reference, reason: "Keke ride driver earning",

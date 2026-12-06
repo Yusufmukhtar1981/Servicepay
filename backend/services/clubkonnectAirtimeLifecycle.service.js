@@ -6,6 +6,7 @@ const User = require("../models/user.model");
 const Transaction = require("../models/transaction.model");
 const LedgerEntry = require("../models/ledgerEntry.model");
 const Commission = require("../models/commission.model");
+const commissionControl = require("../config/commissionControl");
 const ProductCommission = require("../models/productCommission.model");
 const { postDebit, reverseLedgerEntry } = require("./ledger.service");
 const {
@@ -626,13 +627,13 @@ const createClubKonnectAirtimeLifecycleService = ({
               ...providerMetadata,
               amountCharged: safe.amountCharged,
             },
-            airtimeCommissionRecovery: {
+            ...(commissionControl.enabled() ? { airtimeCommissionRecovery: {
               ...recovery,
               status: "PENDING",
               nextAttemptAt: now(),
               leaseUntil: null,
               lastErrorCode: "",
-            },
+            } } : {}),
           };
           if (safe.orderId) transaction.providerReference = safe.orderId;
           await transaction.save({ session });
@@ -676,7 +677,7 @@ const createClubKonnectAirtimeLifecycleService = ({
               ...transaction.providerResponse?.airtimeLifecycle,
               ...providerMetadata,
             },
-            airtimeCommissionRecovery: {
+            airtimeCommissionRecovery: commissionControl.enabled() ? {
               status: providerName === "TELECOM_ABODE" && charged === null ? "BLOCKED" : "PENDING",
               origin: "LEGACY_ASYNC_V1",
               key: `AIRTIME:${transaction.reference}:COMMISSION`,
@@ -685,7 +686,7 @@ const createClubKonnectAirtimeLifecycleService = ({
               nextAttemptAt: now(),
               leaseUntil: null,
               lastErrorCode: "",
-            },
+            } : null,
             ...(providerName === "TELECOM_ABODE" ? { financialAccounting: {
               ...transaction.providerResponse?.financialAccounting,
               customerSellingPrice: Number(transaction.amount),
@@ -1046,6 +1047,7 @@ const createClubKonnectAirtimeLifecycleService = ({
   };
 
   const processCommissionRecovery = async (transactionId) => {
+    if (!commissionControl.enabled()) return { claimed: false, status: "DISABLED" };
     const leaseNow = now();
     const leaseId = crypto.randomUUID();
     const claimed = await TransactionModel.findOneAndUpdate(
@@ -1290,6 +1292,7 @@ const createClubKonnectAirtimeLifecycleService = ({
   };
 
   const processPendingCommissions = async (limit = 50) => {
+    if (!commissionControl.enabled()) return { scanned: 0, results: [], disabled: true };
     const requestedLimit = Number.isInteger(Number(limit)) ? Number(limit) : 50;
     if (requestedLimit <= 0) return { scanned: 0, results: [] };
     const boundedLimit = Math.min(100, requestedLimit);

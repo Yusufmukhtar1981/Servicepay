@@ -39,6 +39,7 @@ router.get("/customers/:id/transactions", wrap(async (req, res) => ok(res, await
 router.get("/customers/:id", wrap(async (req, res) => ok(res, await workspace.customerDetail(req.user, req.params.id, req.query))));
 router.get("/withdrawals", wrap(async (req, res) => ok(res, await workspace.withdrawals(req.user, req.query))));
 router.post("/withdrawals",
+  require("../config/commissionControl").requireEnabled,
   require("../middleware/accountRestriction.middleware").requireNoRestriction("BLOCK_WITHDRAWALS", "BLOCK_WALLET_DEBIT"),
   wrap(async (req, res) => {
     await analytics.scope(req.user);

@@ -11,6 +11,7 @@ const createAirtimeAccountingWorker = ({ lifecycles = [
   let running = false;
   const health = { lastStartedAt: null, lastCompletedAt: null, lastErrorCode: null };
   const runBatch = async () => {
+    if (!require("../config/commissionControl").enabled()) return { status: "DISABLED", outcomes: [] };
     if (running) return;
     running = true;
     health.lastStartedAt = new Date();
@@ -34,6 +35,7 @@ const createAirtimeAccountingWorker = ({ lifecycles = [
 };
 let worker;
 const startClubkonnectAirtimeRecoveryWorker = () => {
+  if (!require("../config/commissionControl").enabled()) return null;
   if (timer) return timer;
   worker = createAirtimeAccountingWorker();
   timer = setInterval(() => worker.runBatch(), 15000);

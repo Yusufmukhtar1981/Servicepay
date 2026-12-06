@@ -1517,6 +1517,7 @@ exports.updateDeliveryStatus = async (
           referredCustomerId: delivery.customerId,
           sourceType: "DELIVERY",
           sourceId: delivery._id,
+          reversal: require("../services/referralEvents.plugin").isReversal(delivery),
           session: sourceSession,
         });
       });
@@ -1744,6 +1745,7 @@ exports.updateDeliveryPrice = async (req, res) => {
             referredCustomerId: delivery.customerId,
             sourceType: "DELIVERY",
             sourceId: delivery._id,
+            reversal: require("../services/referralEvents.plugin").isReversal(delivery),
             session: sourceSession,
           });
         }

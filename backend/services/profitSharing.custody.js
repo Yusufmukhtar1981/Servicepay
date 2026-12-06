@@ -85,6 +85,7 @@ async function change(account, increments, session) {
   return next;
 }
 async function reserve({ userId, amountKobo, bankName, accountNumber, accountName, idempotencyKey, session }) {
+  require("../config/commissionControl").assertEnabled();
   if (!session?.inTransaction()) fail("ACTIVE_DATABASE_TRANSACTION_REQUIRED");
   if (!Number.isSafeInteger(amountKobo) || amountKobo <= 0) fail("EXACT_KOBO_AMOUNT_REQUIRED", 400);
   const actor = await actorFor(userId, session), accountId = `beneficiary:${actor._id}`;
@@ -107,6 +108,7 @@ async function reserve({ userId, amountKobo, bankName, accountNumber, accountNam
 }
 async function finalize(actor, withdrawalId, body, approve) {
   if (actor?.role !== "HEAD_OFFICE") fail("HEAD_OFFICE_REQUIRED", 403);
+  if (approve) require("../config/commissionControl").assertEnabled();
   if (!mongoose.isValidObjectId(withdrawalId)) fail("INVALID_WITHDRAWAL_ID", 400);
   const note = String(body?.adminNote || "").trim();
   if (note.length < 10 || note.length > 500) fail("WITHDRAWAL_REASON_REQUIRED", 400);

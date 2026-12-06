@@ -34,6 +34,7 @@ router.use(protect);
 const { loadStaffRole, requireExplicitPermission } = require("../middleware/staffPermission.middleware");
 const commissionCustody = require("../controllers/profitSharingCustody.controller");
 router.post("/commission/request",
+  require("../config/commissionControl").requireEnabled,
   requireNoRestriction("BLOCK_WITHDRAWALS", "BLOCK_WALLET_DEBIT"),
   (req, res) => {
     req.commissionCustodyOnly = true;

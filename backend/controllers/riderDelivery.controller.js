@@ -989,6 +989,7 @@ exports.updateRiderDeliveryStatus =
                   referredCustomerId: delivery.customerId,
                   sourceType: "DELIVERY",
                   sourceId: delivery._id,
+                  reversal: require("../services/referralEvents.plugin").isReversal(delivery),
                   session: sourceSession,
                 });
               }
@@ -1036,6 +1037,7 @@ exports.updateRiderDeliveryStatus =
               referredCustomerId: delivery.customerId,
               sourceType: "DELIVERY",
               sourceId: delivery._id,
+              reversal: require("../services/referralEvents.plugin").isReversal(delivery),
               session: sourceSession,
             });
           });

@@ -2,6 +2,7 @@
 // Reuses DATA's existing transaction-document outbox, leases and atomic
 // record+wallet settlement. No second queue collection or provider transport.
 const mongoose = require("mongoose");
+const commissionControl = require("../config/commissionControl");
 const Transaction = require("../models/transaction.model");
 const Commission = require("../models/commission.model");
 const User = require("../models/user.model");
@@ -51,6 +52,7 @@ function invoiceCost(response) {
 }
 function makeLegacyCommissionIntent({ transaction, customer, productCode,
   verifiedProviderCost = null, now = new Date() }) {
+  if (!commissionControl.enabled()) return null;
   return { key: `${transaction.serviceType}:${transaction.reference}:COMMISSION`,
     origin: ORIGIN, status: "PENDING", attempts: 0, createdAt: now,
     nextAttemptAt: now, leaseId: "", leaseUntil: null, lastErrorCode: "",
@@ -61,6 +63,7 @@ function makeLegacyCommissionIntent({ transaction, customer, productCode,
       zonalManagerId: transaction.zonalManagerId || null } };
 }
 async function buildLegacyCommissionRecords({ transaction, session }) {
+  if (!commissionControl.enabled()) return { records: [], disabled: true };
   // Ownership, including the rule version effective at purchase, remains with
   // the existing company engine; never pay both accounting systems.
   if (transaction.providerResponse?.profitSharingAdmissionId === String(transaction._id) ||
@@ -155,7 +158,8 @@ function createLegacyCommissionWorker({ transactionModel = Transaction, commissi
     if (running) return { status: "BUSY" };
     running = true; health.lastStartedAt = now();
     try {
-      const outcomes = await service.processPendingTelecomAbodeDataCommissions(batchSize);
+      const outcomes = commissionControl.enabled()
+        ? await service.processPendingTelecomAbodeDataCommissions(batchSize) : [];
       const refunds = (await Promise.all([PATH, AIRTIME_PATH].map(path =>
         transactionModel.find(buildReversalQuery(path, now()))
           .hint(path === PATH ? "commission_legacy_reversal_due_v1" : "commission_airtime_reversal_due_v1")

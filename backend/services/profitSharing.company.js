@@ -54,7 +54,10 @@ function createCompany({
       { $match: { "source.status": { $nin: ["REFUNDED", "FAILED", "REVERSED"] } } },
       { $count: "count" },
     ]).option({ maxTimeMS: 5000 });
-    return { revision: doc?.revision || 0, enabled: data.enabled === true,
+    return { revision: doc?.revision || 0,
+      enabled: data.enabled === true && require("../config/commissionControl").enabled(),
+      configuredEnabled: data.enabled === true,
+      commissionProcessing: require("../config/commissionControl").status(),
       currentRule: current(data) ? publicVersion(current(data)) : null,
       versions: [...(data.versions || [])].reverse().map(publicVersion),
       storageBlockers: await storageBlockers(), pendingVerificationCount: pending[0]?.count || 0,
@@ -69,6 +72,7 @@ function createCompany({
     }
   }
   async function change(actor, body, saveRule = false) {
+    require("../config/commissionControl").assertEnabled();
     validate(actor, body);
     const allowed = ["revision", "reason", "confirmation",
       ...(saveRule ? ["idempotencyKey", "percentages"] : ["enabled"])];
@@ -137,6 +141,7 @@ function createCompany({
     return { status: "PENDING_VERIFICATION", code };
   }
   async function settle(transactionId) {
+    if (!require("../config/commissionControl").enabled()) return { status: "DISABLED" };
     return engine.atomic(async session => {
       const key = `accrual:${transactionId}`;
       if (await M.Event.exists({ _id: key }).session(session)) return { status: "ALREADY_SETTLED" };

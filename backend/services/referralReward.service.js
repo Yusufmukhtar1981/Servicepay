@@ -155,7 +155,9 @@ const enqueueReferralRewardEvent = async ({
   sourceType,
   sourceId,
   session = null,
+  reversal = false,
 }) => {
+  if (!require("../config/commissionControl").enabled() && !reversal) return null;
   const key = `RECONCILE:${sourceType}:${sourceId}`;
   const query = ReferralRewardReconciliation.updateOne(
     { key },
@@ -195,6 +197,9 @@ async function evaluateReferralReward({
   referredCustomerId,
   session: suppliedSession = null,
 } = {}) {
+  if (!require("../config/commissionControl").enabled()) return {
+    awarded: false, reason: "COMMISSION_PROCESSING_DISABLED",
+  };
   if (!referredCustomerId || !mongoose.isValidObjectId(referredCustomerId)) {
     return { awarded: false, reason: "INVALID_CUSTOMER" };
   }
@@ -543,7 +548,8 @@ async function reconcileReferralRewardInternal(args) {
       }
       return result;
     }
-    if (["REGISTRATION", "TRANSACTION"].includes(args.sourceType)) return { skipped: true };
+    if (args.sourceType === "REGISTRATION" ||
+        (args.sourceType === "TRANSACTION" && require("../config/commissionControl").enabled())) return { skipped: true };
     return await reconcileReferralRewardCore(args);
   } catch (error) {
     await queueReconciliation({ ...args, operation: "RECONCILE", error });
@@ -552,6 +558,9 @@ async function reconcileReferralRewardInternal(args) {
 }
 
 async function reconcileReferralRewardEvent(args) {
+  if (!require("../config/commissionControl").enabled() && !args?.reversal) return {
+    awarded: false, reason: "COMMISSION_PROCESSING_DISABLED",
+  };
   try {
     const key = await enqueueReferralRewardEvent(args);
     return await processReferralRewardOutboxJob(key);

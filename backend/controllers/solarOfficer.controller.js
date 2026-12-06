@@ -469,6 +469,9 @@ const scopedWithdrawal = async (req, withdrawalId, session) => {
 };
 
 const mutateWithdrawal = async (req, res, action) => {
+  if (action !== "REJECT" && !require("../config/commissionControl").enabled()) {
+    return require("../config/commissionControl").deny(res);
+  }
   const session = await mongoose.startSession();
   try {
     let withdrawal;
@@ -905,6 +908,7 @@ exports.officerWithdrawals = async (req, res) => {
 };
 
 exports.officerCreateWithdrawal = async (req, res) => {
+  if (!require("../config/commissionControl").enabled()) return require("../config/commissionControl").deny(res);
   const profile = await profileForRequest(req);
   const amount = roundMoney(req.body?.amount);
   const bankCode = text(req.body?.bankCode, 40);

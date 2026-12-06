@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const commissionControl = require("../config/commissionControl");
 
 const Commission = require("../models/commission.model");
 const ProductCommission = require(
@@ -234,6 +235,7 @@ const buildTelecomAbodeDataCommissionRecords = async ({
   metadata = {},
   session = null,
 }) => {
+  if (!commissionControl.enabled()) return { records: [], disabled: true };
   if (!transaction?._id || normalizeText(transaction.status) !== "SUCCESSFUL") {
     return { configured: false, records: [] };
   }
@@ -459,6 +461,9 @@ const distributeCommission = async ({
   session = null,
   settingSnapshot = null,
 }) => {
+  if (!commissionControl.enabled()) return commissionControl.skipped({
+    success: true, distributed: false, commissions: [], records: [],
+  });
   if (!transaction?._id) {
     throw new Error(
       "A saved transaction is required."

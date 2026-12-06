@@ -58,6 +58,7 @@ exports.updateWithdrawalControl = async (req, res) => {
 
 exports.adjustRiderWallet = async (req, res) => {
   if (!isHeadOffice(req)) return res.status(403).json({ success: false, message: "Only Head Office can adjust Rider wallets." });
+  if (!require("../config/commissionControl").enabled()) return require("../config/commissionControl").deny(res);
   const riderId = text(req.params.id);
   const action = text(req.body.action).toUpperCase();
   const amount = amountOf(req.body.amount);

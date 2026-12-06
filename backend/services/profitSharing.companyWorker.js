@@ -21,7 +21,7 @@ function createWorker({ company = createCompany(), engine = createEngine(),
         catch (error) { outcomes.push({ status: "DEFERRED",
           code: /^[A-Z0-9_]+$/.test(error.code || "") ? error.code : "COMPANY_RETRY_REQUIRED" }); }
       };
-      if (config.enabled) {
+      if (config.enabled && require("../config/commissionControl").enabled()) {
         const rows = await transactionModel.find({ status: "SUCCESSFUL",
           createdAt: { $gte: new Date(config.windows[0].start) },
           ...(cursor ? { _id: { $gt: cursor } } : {}) })

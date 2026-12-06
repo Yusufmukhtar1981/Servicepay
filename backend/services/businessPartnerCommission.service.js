@@ -140,6 +140,7 @@ async function projectWallet({ businessPartner, session }) {
 }
 
 async function createCommissionInSession(payload, session) {
+  if (!require("../config/commissionControl").enabled()) return { commission: null, idempotent: true, disabled: true };
   const {
     businessPartner, application = null, transactionId = null,
     transactionReference = "", customerId = null, officerId = null,
@@ -177,6 +178,7 @@ async function createCommissionInSession(payload, session) {
 }
 
 async function createCommission(payload) {
+  if (!require("../config/commissionControl").enabled()) return { commission: null, idempotent: true, disabled: true };
   if (payload.session) return createCommissionInSession(payload, payload.session);
   const existing = await Commission.findOne(duplicateFilter(payload));
   if (existing) return { commission: existing, idempotent: true };
@@ -426,6 +428,7 @@ async function createCommissionForEventInSession({ businessPartner, application,
 }
 
 async function createCommissionForEvent(payload) {
+  if (!require("../config/commissionControl").enabled()) return null;
   if (payload.session) {
     // A unique-index loser must never write in the caller's transaction:
     // reserve the deterministic event outside it, then let the loser return
@@ -473,6 +476,7 @@ async function createCommissionForEvent(payload) {
 }
 
 async function evaluateBonusRule({ ruleId, businessPartner, periodStart, periodEnd, evaluationAnchor, createdBy, session }) {
+  if (!require("../config/commissionControl").enabled()) return { skipped: true, reason: "COMMISSION_PROCESSING_DISABLED" };
   if (!session) {
     const activeSession = await mongoose.startSession();
     try {

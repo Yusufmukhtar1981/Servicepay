@@ -100,7 +100,8 @@ function createEngine({
         }
       }
     }
-    const configuredLive = control?.profitSharing?.mode === "LIVE";
+    const globallyEnabled = require("../config/commissionControl").enabled();
+    const configuredLive = globallyEnabled && control?.profitSharing?.mode === "LIVE";
     const services = ready.services.map(service => {
       const enabled = configuredLive && selected?.includes(service.serviceType) === true;
       const serviceReady = ready.storageBlockers.length === 0 && service.blockers.length === 0;
@@ -111,10 +112,11 @@ function createEngine({
     // supported services (including those never configured) are enabled.
     const activeServices = services.filter(service => service.live).map(service => service.serviceType);
     const activeReady = activeServices.length > 0;
-    return { ...ready, mode: configuredLive && activeReady ? "LIVE" : configuredLive ? "BLOCKED" :
+    return { ...ready, mode: !globallyEnabled ? "PAUSED" : configuredLive && activeReady ? "LIVE" : configuredLive ? "BLOCKED" :
       control?.profitSharing?.mode || "PAUSED", distributionLive: configuredLive && activeReady,
     services, activeServices, configuredServices: configuredLive ? selected || [] : [],
-    revision: control?.revision || 0 };
+    revision: control?.revision || 0,
+    commissionProcessing: require("../config/commissionControl").status() };
   }
   async function beneficiaries(tx, session) {
     // Transaction snapshots, not today's customer assignment, are authority.
@@ -150,6 +152,7 @@ function createEngine({
     } } : {}) };
   }
   async function dryRun(actor, transactionId) {
+    require("../config/commissionControl").assertEnabled();
     if (!actor?._id) fail("ADMIN_REQUIRED", 403);
     if ((await storageBlockers()).length) fail("STORAGE_NOT_READY", 503);
     return atomic(async session => {
@@ -169,6 +172,7 @@ function createEngine({
     });
   }
   async function changeMode(actor, body) {
+    require("../config/commissionControl").assertEnabled();
     if (!actor?._id) fail("ADMIN_REQUIRED", 403);
     if (!["LIVE", "PAUSED"].includes(body?.mode) || body.confirmation !== true ||
         typeof body.reason !== "string" || body.reason.trim().length < 10 || body.reason.length > 500 ||
@@ -250,6 +254,7 @@ function createEngine({
     });
   }
   async function admit(transactionId, session) {
+    if (!require("../config/commissionControl").enabled()) return null;
     // Must be called inside each service's reviewed wallet-admission transaction,
     // before dispatch and before any legacy commission writer. No HTTP endpoint.
     if (!session?.inTransaction()) fail("ACTIVE_DATABASE_TRANSACTION_REQUIRED");
@@ -305,6 +310,7 @@ function createEngine({
     } else await M.Account.create([{ _id: id, ...next }], { session });
   }
   async function settle(transactionId) {
+    if (!require("../config/commissionControl").enabled()) return { status: "DISABLED" };
     return atomic(async session => {
       const admission = await M.Admission.findById(String(transactionId)).session(session).lean();
       if (!admission) return { status: "NOT_ADMITTED" };

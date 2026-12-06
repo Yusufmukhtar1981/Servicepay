@@ -78,6 +78,7 @@ exports.getProductCommissions = async (
 
     return res.status(200).json({
       success: true,
+      commissionProcessing: require("../config/commissionControl").status(),
       count: products.length,
       products,
     });

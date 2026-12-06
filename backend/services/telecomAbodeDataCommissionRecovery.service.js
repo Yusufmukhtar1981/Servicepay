@@ -139,6 +139,7 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
   };
 
   const processTelecomAbodeDataCommissionEffect = async (transactionId) => {
+    if (!require("../config/commissionControl").enabled()) return { status: "DISABLED", claimed: false };
     await Promise.all([
       commissionModel.init(),
       productCommissionModel.init(),
@@ -314,6 +315,7 @@ const createTelecomAbodeDataCommissionRecoveryService = ({
   };
 
   const processPendingTelecomAbodeDataCommissions = async (limit = 50) => {
+    if (!require("../config/commissionControl").enabled()) return [];
     const currentTime = now();
     const query = transactionModel.find({
       ...sourceFilter,
@@ -351,6 +353,7 @@ const defaultService = createTelecomAbodeDataCommissionRecoveryService();
 let workerTimer = null;
 
 const startTelecomAbodeDataCommissionRecoveryWorker = ({ intervalMs = 5000 } = {}) => {
+  if (!require("../config/commissionControl").enabled()) return null;
   if (
     workerTimer ||
     process.env.NODE_ENV === "test" ||

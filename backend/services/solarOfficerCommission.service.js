@@ -31,6 +31,9 @@ const createSolarOfficerCommission = async ({
   officer: requestedOfficer = null,
   session,
 }) => {
+  if (!require("../config/commissionControl").enabled()) return {
+    created: false, record: null, reason: "COMMISSION_PROCESSING_DISABLED",
+  };
   const details = commissionTypeDetails[type];
   const applicationId = objectId(application?._id || application);
   if (!details || !applicationId) {

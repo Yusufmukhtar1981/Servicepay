@@ -38,6 +38,7 @@ const headOfficeOnly = (
 
 router.use(protect);
 router.use(headOfficeOnly);
+router.use(require("../config/commissionControl").readOnlyWhenDisabled);
 
 // Reuse the existing Head Office commission endpoint and its established named
 // permission. The wildcard alone never authorizes changing future profit rules.

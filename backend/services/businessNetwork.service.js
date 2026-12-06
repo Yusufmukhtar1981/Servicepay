@@ -117,7 +117,8 @@ async function reconcileActivity(activityId) {
       }
       return;
     }
-    if (accrual || profile.kind !== "AGENT" || !P.confirmed(tx) || !P.approvalCovers(profile, tx.createdAt, tx.serviceType)) return;
+    if (!require("../config/commissionControl").enabled() ||
+      accrual || profile.kind !== "AGENT" || !P.confirmed(tx) || !P.approvalCovers(profile, tx.createdAt, tx.serviceType)) return;
     // Never apply a future rule retroactively to earlier sales.
     const rules = await M.Rule.find({ service: tx.serviceType, group: activity.commissionGroup,
       createdAt: { $lte: tx.createdAt }, $and: [
