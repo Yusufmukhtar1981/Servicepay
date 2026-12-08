@@ -748,6 +748,10 @@ const appSettingsSchema =
         type: mongoose.Schema.Types.Mixed,
         default: undefined,
       },
+      virtualAccountProviderManagement: {
+        type: mongoose.Schema.Types.Mixed,
+        default: undefined,
+      },
 
       applicationName: {
         type: String,

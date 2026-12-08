@@ -25,6 +25,11 @@ const {
   validateAccountName,
   generateVirtualAccount,
 } = require("../services/securewave.service");
+const {
+  generateVirtualAccountWithFallback,
+  getCustomerAvailableFundingProviders,
+  getAdapter,
+} = require("../services/virtualAccountProviders");
 
 const getAuthenticatedUserId = (req) => {
   return (
@@ -60,6 +65,10 @@ const formatVirtualAccount = (virtualAccount) => {
       virtualAccount.bankName || null,
     bankCode:
       virtualAccount.bankCode || null,
+    accountReference:
+      virtualAccount.accountReference ||
+      virtualAccount.customerReference ||
+      null,
     status:
       virtualAccount.status || "NOT_CREATED",
     failureReason:
@@ -206,7 +215,7 @@ exports.getMyVirtualAccount = async (req, res) => {
     const customer = await User.findById(
       authenticatedUserId
     ).select(
-      "fullName email phone role status virtualAccount"
+      "fullName email phone role status virtualAccount virtualAccountsByProvider"
     );
 
     if (!customer) {
@@ -233,6 +242,24 @@ exports.getMyVirtualAccount = async (req, res) => {
       virtualAccount.status === "ACTIVE" &&
       Boolean(virtualAccount.accountNumber);
 
+    const availableProviders = await getCustomerAvailableFundingProviders();
+
+    const primaryProvider = String(
+      customer.virtualAccount?.provider || ""
+    )
+      .trim()
+      .toUpperCase();
+    const securewaveAccount =
+      !primaryProvider || primaryProvider === "SECUREWAVENG"
+        ? virtualAccount
+        : formatVirtualAccount(null);
+    const paystackSource = customer.virtualAccountsByProvider?.PAYSTACK?.accountNumber
+      ? customer.virtualAccountsByProvider.PAYSTACK
+      : primaryProvider === "PAYSTACK"
+        ? customer.virtualAccount
+        : null;
+    const paystackAccount = formatVirtualAccount(paystackSource);
+
     return res.status(200).json({
       success: true,
       message: hasActiveAccount
@@ -242,6 +269,14 @@ exports.getMyVirtualAccount = async (req, res) => {
         hasVirtualAccount: hasActiveAccount,
         customerName: customer.fullName,
         virtualAccount,
+        availableProviders,
+        accountsByProvider: {
+          SECUREWAVENG: securewaveAccount,
+          ...(availableProviders.some((p) => p.provider === "PAYSTACK") ||
+          paystackAccount.status === "ACTIVE"
+            ? { PAYSTACK: paystackAccount }
+            : {}),
+        },
       },
     });
   } catch (error) {
@@ -365,6 +400,116 @@ exports.generateVirtualAccount = async (
         success: false,
         message:
           "Virtual accounts are currently available to customers only.",
+      });
+    }
+
+    const requestedProvider = String(req.body?.provider || "")
+      .trim()
+      .toUpperCase();
+
+    if (requestedProvider && !["SECUREWAVENG", "PAYSTACK"].includes(requestedProvider)) {
+      return res.status(400).json({
+        success: false,
+        message: "Selected funding provider is not available.",
+      });
+    }
+
+    // Independent Paystack selection path:
+    // - Never deletes, replaces, or modifies an existing SecureWaveNG virtual account.
+    // - Only permitted when Paystack is approved, configured, enabled, and healthy.
+    if (requestedProvider === "PAYSTACK") {
+      const availableProviders = await getCustomerAvailableFundingProviders();
+      if (!availableProviders.some((p) => p.provider === "PAYSTACK")) {
+        return res.status(503).json({
+          success: false,
+          message: "Paystack Dedicated Virtual Accounts are currently unavailable.",
+        });
+      }
+
+      const existingPaystack =
+        customer.virtualAccountsByProvider?.PAYSTACK?.accountNumber
+          ? customer.virtualAccountsByProvider.PAYSTACK
+          : String(customer.virtualAccount?.provider || "").toUpperCase() === "PAYSTACK" &&
+              customer.virtualAccount?.accountNumber
+            ? customer.virtualAccount
+            : null;
+
+      if (existingPaystack?.accountNumber) {
+        return res.status(200).json({
+          success: true,
+          message: "Paystack Dedicated Virtual Account already exists.",
+          data: formatVirtualAccount(existingPaystack),
+        });
+      }
+
+      const email = String(customer.email || "").trim().toLowerCase();
+      const phoneNumber = String(customer.phone || "").trim();
+      const fullName = String(customer.fullName || "").trim().replace(/\s+/g, " ");
+      if (!email) {
+        return res.status(400).json({
+          success: false,
+          message: "Please add an email address to your profile before creating a virtual account.",
+        });
+      }
+      const nameParts = fullName.split(" ").filter(Boolean);
+      const firstName = nameParts[0] || "ServicePay";
+      const lastName = nameParts.slice(1).join(" ") || firstName;
+
+      const paystackAdapter = getAdapter("PAYSTACK");
+      const KycProfile = require("../models/kycProfile.model");
+      const kycProfile = await KycProfile.findOne({ user: customer._id }).lean().catch(() => null);
+      const created = await paystackAdapter.createVirtualAccount({
+        customer,
+        kycProfile,
+        consentAccepted: req.body?.consentAccepted === true,
+        customerBvn: req.body?.bvn || null,
+        bankAccountNumber: req.body?.bankAccountNumber || null,
+        bankCode: req.body?.bankCode || null,
+        firstName,
+        lastName,
+        email,
+        phoneNumber,
+      });
+
+      const paystackRecord = {
+        provider: "PAYSTACK",
+        accountNumber: created.accountNumber,
+        accountName: created.accountName || fullName,
+        bankName: created.bankName || null,
+        bankCode: created.bankCode || null,
+        accountReference: created.accountReference || undefined,
+        customerReference: created.customerReference || undefined,
+        providerAccountId: created.providerAccountId || null,
+        providerCustomerId: created.providerCustomerId || null,
+        status: "ACTIVE",
+        failureReason: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      const updateDoc = {
+        "virtualAccountsByProvider.PAYSTACK": paystackRecord,
+      };
+      if (req.body?.consentAccepted === true && !customer.virtualAccount?.consentRecordedAt) {
+        updateDoc["virtualAccount.consentRecordedAt"] = new Date();
+      }
+      // Only mirror to top-level virtualAccount when the customer has no existing account
+      // so existing SecureWaveNG virtual accounts are NEVER touched or replaced.
+      if (!customer.virtualAccount?.accountNumber) {
+        updateDoc.virtualAccount = {
+          ...paystackRecord,
+          consentRecordedAt:
+            customer.virtualAccount?.consentRecordedAt ||
+            (req.body?.consentAccepted === true ? new Date() : undefined),
+        };
+      }
+
+      await User.updateOne({ _id: authenticatedUserId }, { $set: updateDoc });
+
+      return res.status(201).json({
+        success: true,
+        message: "Paystack Dedicated Virtual Account created successfully.",
+        data: formatVirtualAccount(paystackRecord),
       });
     }
 
@@ -527,38 +672,28 @@ exports.generateVirtualAccount = async (
     customer = claim;
 
     /*
-     * Merchant BVN and Business ID are read
-     * inside securewave.service.js from Render.
+     * Route through the modular virtual-account provider orchestrator
+     * (default priority: SecureWaveNG -> Fincra -> Paystack).
      */
-    const providerResponse =
-      await generateVirtualAccount({
-        email,
-        firstName,
-        lastName,
-        phoneNumber,
-      });
+    const orchestrationResult = await generateVirtualAccountWithFallback({
+      customer,
+      attemptId,
+      email,
+      firstName,
+      lastName,
+      phoneNumber,
+      customerBvn: req.body?.bvn || null,
+      consentAccepted: req.body?.consentAccepted === true,
+      bankAccountNumber: req.body?.bankAccountNumber || null,
+      bankCode: req.body?.bankCode || null,
+      preferredProvider: requestedProvider || null,
+    });
 
-    const virtualAccount =
-      extractVirtualAccount(
-        providerResponse
-      );
-
-    if (!virtualAccount || providerResponse?.success === false ||
-        providerResponse?.status === false ||
-        ["failed", "error"].includes(String(providerResponse?.status || "").toLowerCase())) {
-      const responseError = new Error(
-        "SecureWaveNG did not return a valid virtual account number."
-      );
-
-      responseError.statusCode = 502;
-      responseError.providerResponse =
-        providerResponse;
-
-      throw responseError;
-    }
+    const virtualAccount = orchestrationResult.account;
+    const resolvedProvider = orchestrationResult.provider || "SECUREWAVENG";
 
     const confirmedAccount = {
-      provider: "SECUREWAVENG",
+      provider: resolvedProvider,
 
       accountNumber:
         virtualAccount.accountNumber,
@@ -577,9 +712,24 @@ exports.generateVirtualAccount = async (
         virtualAccount.customerReference ||
         undefined,
 
+      accountReference:
+        virtualAccount.accountReference ||
+        virtualAccount.customerReference ||
+        undefined,
+
+      providerAccountId:
+        virtualAccount.providerAccountId ||
+        null,
+
       providerCustomerId:
         virtualAccount.providerCustomerId ||
         null,
+
+      ...(req.body?.consentAccepted === true
+        ? { consentRecordedAt: customer.virtualAccount?.consentRecordedAt || new Date() }
+        : customer.virtualAccount?.consentRecordedAt
+          ? { consentRecordedAt: customer.virtualAccount.consentRecordedAt }
+          : {}),
 
       status: "ACTIVE",
 
@@ -635,9 +785,12 @@ exports.generateVirtualAccount = async (
         const accessRejected = Boolean(error.providerResponse) &&
           error.statusCode >= 400 && error.statusCode < 500 &&
           /not whitelisted|unauthorized|invalid api key/i.test(String(error.message || ""));
-        const configurationUnavailable = !error.providerResponse && error.statusCode === 503 &&
-          safeProvisioningFailure(error.message);
-        const definiteRejection = accessRejected || configurationUnavailable;
+        const configurationUnavailable = (!error.providerResponse && error.statusCode === 503 &&
+          safeProvisioningFailure(error.message)) ||
+          error.code === "PROVIDER_DISABLED" ||
+          error.code === "CONFIGURATION_UNAVAILABLE";
+        const definiteRejection = accessRejected || configurationUnavailable ||
+          error.definitePreCreationRejection === true;
         await User.updateOne(
           {
             _id: getAuthenticatedUserId(req),

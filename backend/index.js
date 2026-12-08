@@ -65,6 +65,9 @@ const clubkonnectRoutes = require(
 const securewaveRoutes = require(
   "./routes/securewave.routes"
 );
+const virtualAccountWebhookRoutes = require(
+  "./routes/virtualAccountWebhooks.routes"
+);
 
 const authRoutes = require(
   "./routes/auth.routes"
@@ -303,6 +306,11 @@ app.use(
 app.use(
   "/api/securewave",
   securewaveRoutes
+);
+
+app.use(
+  "/api/virtual-accounts/webhook",
+  virtualAccountWebhookRoutes
 );
 
 app.use(

@@ -846,10 +846,33 @@ const userSchema = new mongoose.Schema(
         trim: true,
       },
 
+      accountReference: {
+        type: String,
+        default: undefined,
+        trim: true,
+      },
+
+      providerAccountId: {
+        type: String,
+        default: undefined,
+        trim: true,
+      },
+
       providerCustomerId: {
         type: String,
         default: undefined,
         trim: true,
+      },
+
+      consentRecordedAt: {
+        type: Date,
+        default: undefined,
+      },
+
+      paystackValidationStatus: {
+        type: String,
+        enum: ["NOT_STARTED", "PENDING", "VERIFIED", "FAILED"],
+        default: undefined,
       },
 
       isDeleted: {
@@ -894,6 +917,31 @@ const userSchema = new mongoose.Schema(
       updatedAt: {
         type: Date,
         default: undefined,
+      },
+    },
+
+    // Additive per-provider virtual account records so customers can hold a
+    // backup Paystack DVA without ever altering or replacing an existing
+    // SecureWaveNG virtualAccount record.
+    virtualAccountsByProvider: {
+      PAYSTACK: {
+        provider: { type: String, default: undefined, trim: true },
+        accountNumber: { type: String, default: undefined, trim: true },
+        accountName: { type: String, default: undefined, trim: true },
+        bankName: { type: String, default: undefined, trim: true },
+        bankCode: { type: String, default: undefined, trim: true },
+        accountReference: { type: String, default: undefined, trim: true },
+        customerReference: { type: String, default: undefined, trim: true },
+        providerAccountId: { type: String, default: undefined, trim: true },
+        providerCustomerId: { type: String, default: undefined, trim: true },
+        status: {
+          type: String,
+          enum: ["NOT_CREATED", "PENDING", "ACTIVE", "FAILED", "DISABLED"],
+          default: undefined,
+        },
+        failureReason: { type: String, default: undefined, trim: true },
+        createdAt: { type: Date, default: undefined },
+        updatedAt: { type: Date, default: undefined },
       },
     },
 
