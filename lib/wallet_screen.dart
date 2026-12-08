@@ -50,6 +50,18 @@ class _WalletScreenState extends State<WalletScreen> {
   String virtualAccountStatus = 'NOT_CREATED';
   String virtualAccountFailureReason = '';
 
+  List<Map<String, dynamic>> _availableFundingProviders =
+      const <Map<String, dynamic>>[
+    <String, dynamic>{
+      'provider': 'SECUREWAVENG',
+      'displayName': 'SecureWaveNG',
+      'isPrimary': true,
+    },
+  ];
+  Map<String, Map<String, dynamic>> _accountsByProvider =
+      <String, Map<String, dynamic>>{};
+  String _selectedFundingProvider = 'SECUREWAVENG';
+
   List<dynamic> transactions = [];
 
   bool get hasVirtualAccount {
@@ -290,6 +302,34 @@ class _WalletScreenState extends State<WalletScreen> {
     }
   }
 
+  String _fundingProviderDisplayName(String provider) {
+    switch (provider.trim().toUpperCase()) {
+      case 'PAYSTACK':
+        return 'Paystack';
+      case 'SECUREWAVENG':
+      case '':
+        return 'SecureWaveNG';
+      default:
+        return provider.trim();
+    }
+  }
+
+  void _selectFundingProvider(String providerId) {
+    final String normalized = providerId.trim().toUpperCase();
+    if (normalized.isEmpty || normalized == _selectedFundingProvider) return;
+    if (!_availableFundingProviders.any(
+        (p) => _stringValue(p['provider']).toUpperCase() == normalized)) {
+      return;
+    }
+    final Map<String, dynamic> account =
+        _accountsByProvider[normalized] ??
+            const <String, dynamic>{'status': 'NOT_CREATED'};
+    setState(() {
+      _selectedFundingProvider = normalized;
+    });
+    _applyVirtualAccount(account);
+  }
+
   bool _applyVirtualAccountResponse(
     dynamic decoded,
   ) {
@@ -303,9 +343,68 @@ class _WalletScreenState extends State<WalletScreen> {
       return false;
     }
 
+    // Parse available providers (Fincra is intentionally never shown to customers).
+    final dynamic rawProviders = responseData['availableProviders'];
+    List<Map<String, dynamic>> parsedProviders = _availableFundingProviders;
+    if (rawProviders is List) {
+      final List<Map<String, dynamic>> allowed = rawProviders
+          .whereType<Map>()
+          .map((Map item) => Map<String, dynamic>.from(item))
+          .where((Map<String, dynamic> item) {
+            final String id = _stringValue(item['provider']).toUpperCase();
+            return id == 'SECUREWAVENG' || id == 'PAYSTACK';
+          })
+          .toList(growable: false);
+      if (allowed.isNotEmpty) {
+        parsedProviders = allowed;
+      }
+    }
+
+    final Map<String, Map<String, dynamic>> nextAccounts =
+        <String, Map<String, dynamic>>{};
+    final dynamic rawByProvider = responseData['accountsByProvider'];
+    if (rawByProvider is Map) {
+      for (final MapEntry<dynamic, dynamic> entry in rawByProvider.entries) {
+        final String key = entry.key.toString().trim().toUpperCase();
+        if ((key == 'SECUREWAVENG' || key == 'PAYSTACK') && entry.value is Map) {
+          nextAccounts[key] = Map<String, dynamic>.from(entry.value as Map);
+        }
+      }
+    }
+
     final dynamic accountData = responseData['virtualAccount'] ??
         responseData['virtual_account'] ??
         responseData;
+
+    if (accountData is Map) {
+      final String accProvider =
+          _stringValue(accountData['provider']).toUpperCase();
+      final String key =
+          accProvider == 'PAYSTACK' ? 'PAYSTACK' : 'SECUREWAVENG';
+      nextAccounts.putIfAbsent(
+        key,
+        () => Map<String, dynamic>.from(accountData),
+      );
+    }
+
+    String nextSelected = _selectedFundingProvider;
+    if (!parsedProviders.any(
+        (p) => _stringValue(p['provider']).toUpperCase() == nextSelected)) {
+      nextSelected = _stringValue(parsedProviders.first['provider']).toUpperCase();
+    }
+
+    if (mounted) {
+      setState(() {
+        _availableFundingProviders = parsedProviders;
+        _accountsByProvider = nextAccounts;
+        _selectedFundingProvider = nextSelected;
+      });
+    }
+
+    final Map<String, dynamic>? selectedAccount = nextAccounts[nextSelected];
+    if (selectedAccount != null) {
+      return _applyVirtualAccount(selectedAccount);
+    }
 
     return accountData is Map && _applyVirtualAccount(accountData);
   }
@@ -357,6 +456,7 @@ class _WalletScreenState extends State<WalletScreen> {
 
       final post = widget.virtualAccountClient?.post ?? http.post;
       dispatched = true;
+      final bool isPaystackSelected = _selectedFundingProvider == 'PAYSTACK';
       final http.Response response = await post(
         Uri.parse(
           '$baseUrl/securewave/virtual-account',
@@ -366,6 +466,12 @@ class _WalletScreenState extends State<WalletScreen> {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer $token',
         },
+        body: isPaystackSelected
+            ? jsonEncode(<String, dynamic>{
+                'provider': 'PAYSTACK',
+                'consentAccepted': true,
+              })
+            : null,
       ).timeout(
         const Duration(seconds: 55),
       );
@@ -379,6 +485,15 @@ class _WalletScreenState extends State<WalletScreen> {
 
       if (details is Map &&
           _applyVirtualAccount(details, requireConfirmedAccount: true)) {
+        final String resolvedProvider =
+            _stringValue(details['provider']).toUpperCase();
+        final String providerKey = resolvedProvider.isNotEmpty
+            ? resolvedProvider
+            : _selectedFundingProvider;
+        _accountsByProvider = <String, Map<String, dynamic>>{
+          ..._accountsByProvider,
+          providerKey: Map<String, dynamic>.from(details),
+        };
         // A concurrent refresh started before the POST completed may be stale.
         ++_virtualAccountReadRevision;
         if (isVirtualAccountLoading) {
@@ -1090,6 +1205,11 @@ class _WalletScreenState extends State<WalletScreen> {
     }
 
     if (hasVirtualAccount) {
+      final String activeProviderLabel = _fundingProviderDisplayName(
+        virtualAccountProvider.isNotEmpty
+            ? virtualAccountProvider
+            : _selectedFundingProvider,
+      );
       return Container(
         width: double.infinity,
         padding: const EdgeInsets.all(20),
@@ -1097,6 +1217,8 @@ class _WalletScreenState extends State<WalletScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            _buildFundingProviderSelector(),
+            const SizedBox(height: 14),
             Row(
               children: [
                 Container(
@@ -1112,11 +1234,11 @@ class _WalletScreenState extends State<WalletScreen> {
                   ),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'Virtual Account',
                         style: TextStyle(
                           color: ServicePayColors.ink,
@@ -1124,12 +1246,13 @@ class _WalletScreenState extends State<WalletScreen> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
-                        'Transfer money here to fund your wallet.',
-                        style: TextStyle(
-                          color: ServicePayColors.muted,
-                          fontSize: 14,
+                        'Provider: $activeProviderLabel',
+                        style: const TextStyle(
+                          color: ServicePayColors.accent,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ],
@@ -1143,7 +1266,7 @@ class _WalletScreenState extends State<WalletScreen> {
             const SizedBox(height: 20),
             Text(
               virtualAccountBank.isEmpty
-                  ? 'SecureWaveNG Virtual Account'
+                  ? '$activeProviderLabel Virtual Account'
                   : virtualAccountBank,
               style: const TextStyle(
                 color: ServicePayColors.ink,
@@ -1233,6 +1356,8 @@ class _WalletScreenState extends State<WalletScreen> {
       decoration: _whiteCardDecoration(),
       child: Column(
         children: [
+          _buildFundingProviderSelector(),
+          const SizedBox(height: 16),
           Container(
             width: 62,
             height: 62,
@@ -1336,6 +1461,52 @@ class _WalletScreenState extends State<WalletScreen> {
           ),
           blurRadius: 14,
           offset: const Offset(0, 5),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFundingProviderSelector() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Funding Provider',
+          style: TextStyle(
+            color: ServicePayColors.muted,
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: _availableFundingProviders.map((Map<String, dynamic> item) {
+            final String id = _stringValue(item['provider']).toUpperCase();
+            final String label = _stringValue(item['displayName']).isNotEmpty
+                ? _stringValue(item['displayName'])
+                : _fundingProviderDisplayName(id);
+            final bool selected = id == _selectedFundingProvider;
+            return ChoiceChip(
+              key: Key('funding_provider_$id'),
+              label: Text(
+                label,
+                style: TextStyle(
+                  color: selected ? Colors.white : ServicePayColors.ink,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 13,
+                ),
+              ),
+              selected: selected,
+              selectedColor: ServicePayColors.brand,
+              backgroundColor: ServicePayColors.brandSoft,
+              showCheckmark: false,
+              onSelected: isCreatingVirtualAccount
+                  ? null
+                  : (_) => _selectFundingProvider(id),
+            );
+          }).toList(growable: false),
         ),
       ],
     );
@@ -1537,6 +1708,12 @@ class _WalletScreenState extends State<WalletScreen> {
     final Color transactionColor =
         isCredit ? ServicePayColors.success : ServicePayColors.danger;
 
+    final String txProvider = transaction is Map
+        ? _stringValue(transaction['provider']).toUpperCase()
+        : '';
+    final bool showProviderLabel = isCredit &&
+        (txProvider == 'SECUREWAVENG' || txProvider == 'PAYSTACK');
+
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(
         horizontal: 16,
@@ -1567,22 +1744,29 @@ class _WalletScreenState extends State<WalletScreen> {
       ),
       subtitle: Padding(
         padding: const EdgeInsets.only(top: 5),
-        child: Row(
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Flexible(
-              child: Text(
-                _formatDate(dateValue),
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: ServicePayColors.muted,
-                  fontSize: 14,
-                ),
+            Text(
+              _formatDate(dateValue),
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: ServicePayColors.muted,
+                fontSize: 14,
               ),
             ),
-            if (status.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              _statusBadge(status),
-            ],
+            if (showProviderLabel)
+              Text(
+                'via ${_fundingProviderDisplayName(txProvider)}',
+                style: const TextStyle(
+                  color: ServicePayColors.accent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            if (status.isNotEmpty) _statusBadge(status),
           ],
         ),
       ),
