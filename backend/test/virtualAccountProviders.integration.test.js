@@ -1094,3 +1094,94 @@ test("11. Customer provider selection: Paystack hidden until approved+configured
     )
   );
 });
+
+test("12. customerResponsePrivacy preserves customer funding provider selection & cold-start auto-probing keeps Paystack visible", async () => {
+  const { customerResponse } = require("../middleware/customerResponsePrivacy.middleware");
+
+  // 12a. Privacy middleware must keep availableProviders, accountsByProvider, and virtualAccount.provider
+  // while still stripping internal upstream fields and Fincra.
+  const projected = customerResponse({
+    success: true,
+    data: {
+      hasVirtualAccount: true,
+      virtualAccount: {
+        provider: "SECUREWAVENG",
+        accountNumber: "9900112233",
+        bankName: "KOLOMONI MFB",
+        status: "ACTIVE",
+        providerAccountId: "secret-internal-id",
+        providerCustomerId: "CUS_secret",
+      },
+      availableProviders: [
+        { provider: "SECUREWAVENG", displayName: "SecureWaveNG", isPrimary: true, priority: 1, available: true },
+        { provider: "PAYSTACK", displayName: "Paystack", isPrimary: false, priority: 2, available: true },
+        { provider: "FINCRA", displayName: "Fincra", isPrimary: false, priority: 3, available: false },
+      ],
+      accountsByProvider: {
+        SECUREWAVENG: {
+          provider: "SECUREWAVENG",
+          accountNumber: "9900112233",
+          bankName: "KOLOMONI MFB",
+          status: "ACTIVE",
+          providerAccountId: "strip-me",
+        },
+        PAYSTACK: {
+          provider: "PAYSTACK",
+          accountNumber: "7099887766",
+          bankName: "Wema Bank",
+          status: "ACTIVE",
+          providerCustomerId: "strip-me-too",
+        },
+        FINCRA: {
+          provider: "FINCRA",
+          accountNumber: "1111111111",
+          status: "ACTIVE",
+        },
+      },
+      providerCost: 42,
+      rawResponse: { secret: true },
+    },
+  });
+
+  assert.deepEqual(
+    projected.data.availableProviders.map((p) => p.provider),
+    ["SECUREWAVENG", "PAYSTACK"]
+  );
+  assert.equal(projected.data.virtualAccount.provider, "SECUREWAVENG");
+  assert.equal(projected.data.virtualAccount.providerAccountId, undefined);
+  assert.equal(projected.data.virtualAccount.providerCustomerId, undefined);
+  assert.equal(projected.data.accountsByProvider.PAYSTACK.provider, "PAYSTACK");
+  assert.equal(projected.data.accountsByProvider.PAYSTACK.accountNumber, "7099887766");
+  assert.equal(projected.data.accountsByProvider.PAYSTACK.providerCustomerId, undefined);
+  assert.equal(projected.data.accountsByProvider.FINCRA, undefined);
+  assert.equal(projected.data.providerCost, undefined);
+  assert.equal(projected.data.rawResponse, undefined);
+
+  // 12b. Cold-start auto-probe: after runtime health resets (like a Render restart),
+  // an enabled + approved Paystack automatically probes health and stays visible if healthy.
+  const admin = await User.create({
+    fullName: "Cold Start Admin",
+    email: "cold.start.admin@example.com",
+    phone: "08099887766",
+    password: "hashed-password",
+    role: "HEAD_OFFICE",
+    status: "ACTIVE",
+  });
+  process.env.PAYSTACK_DVA_APPROVED = "true";
+  process.env.PAYSTACK_PREFERRED_BANK = "wema-bank";
+  await providersModule.updateVirtualAccountProviderConfig({
+    actor: admin,
+    providers: { PAYSTACK: { enabled: true } },
+  });
+  vaConfig.resetRuntimeHealth();
+  mockHandlers["GET /dedicated_account/available_providers"] = () => ({
+    status: 200,
+    body: { status: true, data: [] },
+  });
+  const afterRestart = await providersModule.getCustomerAvailableFundingProviders();
+  assert.deepEqual(
+    afterRestart.map((p) => p.provider),
+    ["SECUREWAVENG", "PAYSTACK"],
+    "Enabled Paystack must auto-verify health on cold start and remain visible to customers"
+  );
+});

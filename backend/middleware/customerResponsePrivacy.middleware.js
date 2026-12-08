@@ -30,6 +30,26 @@ function customerText(value) {
   }
   return text;
 }
+const ALLOWED_CUSTOMER_FUNDING_PROVIDERS = new Set(["SECUREWAVENG", "PAYSTACK"]);
+
+function sanitizeCustomerAvailableProviders(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((item) => item && typeof item === "object")
+    .map((item) => {
+      const id = String(item.provider || "").trim().toUpperCase();
+      if (!ALLOWED_CUSTOMER_FUNDING_PROVIDERS.has(id)) return null;
+      return {
+        provider: id,
+        displayName: String(item.displayName || id),
+        isPrimary: Boolean(item.isPrimary),
+        priority: Number.isFinite(Number(item.priority)) ? Number(item.priority) : 0,
+        available: item.available !== false,
+      };
+    })
+    .filter(Boolean);
+}
+
 function customerResponse(value, depth = 0) {
   if (value === null || typeof value !== "object") return value;
   if (depth > 30) return null;
@@ -47,6 +67,26 @@ function customerResponse(value, depth = 0) {
     }
     if (key === "providerId" && value.displayName) {
       output.networkId = item; // Public carrier/DISCO selector, not an upstream transaction ID.
+      continue;
+    }
+    if (key === "availableProviders" && Array.isArray(item)) {
+      output.availableProviders = sanitizeCustomerAvailableProviders(item);
+      continue;
+    }
+    if (key === "accountsByProvider" && item && typeof item === "object" && !Array.isArray(item)) {
+      const sanitizedByProvider = {};
+      for (const [providerKey, accountVal] of Object.entries(item)) {
+        const normalizedKey = String(providerKey || "").trim().toUpperCase();
+        if (!ALLOWED_CUSTOMER_FUNDING_PROVIDERS.has(normalizedKey)) continue;
+        sanitizedByProvider[normalizedKey] = customerResponse(accountVal, depth + 1);
+      }
+      output.accountsByProvider = sanitizedByProvider;
+      continue;
+    }
+    if (key === "provider" && typeof item === "string" &&
+        ALLOWED_CUSTOMER_FUNDING_PROVIDERS.has(item.trim().toUpperCase()) &&
+        ("accountNumber" in value || "bankName" in value || "status" in value)) {
+      output.provider = item.trim().toUpperCase();
       continue;
     }
     if (key === "dispatchStatus") {

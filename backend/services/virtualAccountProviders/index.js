@@ -259,6 +259,30 @@ function isProviderCustomerVisible(providerId, { config, readiness, health }) {
   return false;
 }
 
+let pendingPaystackHealthProbe = null;
+
+async function ensurePaystackHealthIfUnchecked({ config, readiness }) {
+  if (
+    !config?.providers?.PAYSTACK?.enabled ||
+    readiness?.productionReady !== true
+  ) {
+    return configService.getProviderHealthSnapshot("PAYSTACK");
+  }
+  const current = configService.getProviderHealthSnapshot("PAYSTACK");
+  if (current && current.status !== "UNCHECKED") {
+    return current;
+  }
+  if (!pendingPaystackHealthProbe) {
+    pendingPaystackHealthProbe = runProviderHealthChecks({ providers: ["PAYSTACK"] })
+      .catch(() => null)
+      .finally(() => {
+        pendingPaystackHealthProbe = null;
+      });
+  }
+  await pendingPaystackHealthProbe;
+  return configService.getProviderHealthSnapshot("PAYSTACK");
+}
+
 async function getCustomerAvailableFundingProviders() {
   const config = await configService.getVirtualAccountProviderConfig();
   const available = [];
@@ -266,7 +290,10 @@ async function getCustomerAvailableFundingProviders() {
     const adapter = ADAPTERS[id];
     if (!adapter) continue;
     const readiness = adapter.getReadiness();
-    const health = configService.getProviderHealthSnapshot(id);
+    const health =
+      id === "PAYSTACK"
+        ? await ensurePaystackHealthIfUnchecked({ config, readiness })
+        : configService.getProviderHealthSnapshot(id);
     if (!isProviderCustomerVisible(id, { config, readiness, health })) continue;
     available.push({
       provider: id,
@@ -374,6 +401,11 @@ async function getProviderManagementOverview() {
     buildWebhookStatusMap(),
     getRecentVirtualAccountFundingTransactions(15),
   ]);
+
+  if (config.providers?.PAYSTACK?.enabled) {
+    const paystackReadiness = ADAPTERS.PAYSTACK.getReadiness();
+    await ensurePaystackHealthIfUnchecked({ config, readiness: paystackReadiness });
+  }
 
   const providers = config.priorityOrder.map((id, index) => {
     const adapter = ADAPTERS[id];
