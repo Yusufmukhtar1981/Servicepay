@@ -36,6 +36,7 @@ class _WalletScreenState extends State<WalletScreen> {
   bool isVirtualAccountLoading = false;
   bool isCreatingVirtualAccount = false;
   bool _virtualAccountNeedsStatusCheck = false;
+  String _virtualAccountError = '';
   int _virtualAccountReadRevision = 0;
 
   double walletBalance = 0.0;
@@ -249,16 +250,21 @@ class _WalletScreenState extends State<WalletScreen> {
     final int revision = ++_virtualAccountReadRevision;
     setState(() {
       isVirtualAccountLoading = true;
+      _virtualAccountError = '';
     });
 
     try {
       final get = widget.virtualAccountClient?.get ?? http.get;
+      final Uri uri = Uri.parse('$baseUrl/securewave/virtual-account').replace(
+        queryParameters: <String, String>{
+          '_ts': DateTime.now().millisecondsSinceEpoch.toString(),
+        },
+      );
       final http.Response response = await get(
-        Uri.parse(
-          '$baseUrl/securewave/virtual-account',
-        ),
+        uri,
         headers: {
           'Accept': 'application/json',
+          'Cache-Control': 'no-cache',
           'Authorization': 'Bearer $token',
         },
       ).timeout(
@@ -269,15 +275,24 @@ class _WalletScreenState extends State<WalletScreen> {
       final dynamic decoded = _decodeResponse(response.body);
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
-        if (!_applyVirtualAccountResponse(decoded) && showMessageOnFailure) {
-          _showMessage('Virtual account status could not be confirmed.',
-              isError: true);
+        if (!_applyVirtualAccountResponse(decoded)) {
+          setState(() {
+            _virtualAccountError =
+                'Virtual account and funding providers could not be confirmed.';
+          });
+          if (showMessageOnFailure) {
+            _showMessage('Virtual account status could not be confirmed.',
+                isError: true);
+          }
         }
       } else {
         final String message = _extractMessage(
           decoded,
           fallback: 'Unable to retrieve your virtual account.',
         );
+        setState(() {
+          _virtualAccountError = message;
+        });
 
         if (showMessageOnFailure) {
           _showMessage(
@@ -287,6 +302,12 @@ class _WalletScreenState extends State<WalletScreen> {
         }
       }
     } catch (_) {
+      if (mounted && revision == _virtualAccountReadRevision) {
+        setState(() {
+          _virtualAccountError =
+              'Unable to connect to the virtual account service. Tap Retry to load funding providers.';
+        });
+      }
       if (revision == _virtualAccountReadRevision && showMessageOnFailure) {
         _showMessage(
           'Unable to connect to the virtual account service.',
@@ -898,23 +919,30 @@ class _WalletScreenState extends State<WalletScreen> {
   }
 
   String _virtualAccountMessage() {
+    final bool isPaystack = _selectedFundingProvider == 'PAYSTACK';
     if (_virtualAccountNeedsStatusCheck) {
       return 'Your request could not be confirmed. Check your account status before trying again.';
     }
     switch (virtualAccountStatus) {
       case 'PENDING':
-        return 'Your virtual account request has not been confirmed yet. Check its status before trying again.';
+        return isPaystack
+            ? 'Your Paystack virtual account request is pending confirmation. Check its status before trying again.'
+            : 'Your virtual account request has not been confirmed yet. Check its status before trying again.';
 
       case 'FAILED':
         return virtualAccountFailureReason.isNotEmpty
             ? virtualAccountFailureReason
-            : 'Virtual account creation was unsuccessful. Tap Retry to try again.';
+            : isPaystack
+                ? 'Paystack virtual account creation was unsuccessful. Tap Retry to try again.'
+                : 'Virtual account creation was unsuccessful. Tap Retry to try again.';
 
       case 'DISABLED':
         return 'This virtual account is currently unavailable.';
 
       default:
-        return 'Create a dedicated bank account for funding your ServicePay wallet.';
+        return isPaystack
+            ? 'Create a Paystack dedicated bank account to fund your ServicePay wallet automatically.'
+            : 'Create a dedicated bank account for funding your ServicePay wallet.';
     }
   }
 
@@ -1192,12 +1220,57 @@ class _WalletScreenState extends State<WalletScreen> {
             SizedBox(width: 14),
             Expanded(
               child: Text(
-                'Loading your virtual account...',
+                'Loading funding providers and virtual account...',
                 style: TextStyle(
                   color: ServicePayColors.ink,
                   fontWeight: FontWeight.w600,
                 ),
               ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_virtualAccountError.isNotEmpty &&
+        !hasVirtualAccount &&
+        !_virtualAccountNeedsStatusCheck &&
+        virtualAccountStatus != 'PENDING') {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(20),
+        decoration: _whiteCardDecoration(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(
+                  Icons.error_outline_rounded,
+                  color: ServicePayColors.danger,
+                  size: 22,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    _virtualAccountError,
+                    style: const TextStyle(
+                      color: ServicePayColors.ink,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              key: const Key('virtual_account_retry_button'),
+              onPressed: _checkVirtualAccountStatus,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Retry'),
             ),
           ],
         ),
@@ -1372,10 +1445,12 @@ class _WalletScreenState extends State<WalletScreen> {
             ),
           ),
           const SizedBox(height: 14),
-          const Text(
-            'Dedicated Virtual Account',
+          Text(
+            _selectedFundingProvider == 'PAYSTACK'
+                ? 'Paystack Dedicated Virtual Account'
+                : 'Dedicated Virtual Account',
             textAlign: TextAlign.center,
-            style: TextStyle(
+            style: const TextStyle(
               color: ServicePayColors.ink,
               fontSize: 17,
               fontWeight: FontWeight.w700,
@@ -1407,6 +1482,11 @@ class _WalletScreenState extends State<WalletScreen> {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
+                key: Key(
+                  _selectedFundingProvider == 'PAYSTACK'
+                      ? 'create_paystack_virtual_account_button'
+                      : 'create_virtual_account_button',
+                ),
                 onPressed: isCreatingVirtualAccount || isVirtualAccountLoading
                     ? null
                     : _createVirtualAccount,
@@ -1432,7 +1512,9 @@ class _WalletScreenState extends State<WalletScreen> {
                       ),
                 label: Text(
                   isCreatingVirtualAccount
-                      ? 'Creating Account...'
+                      ? (_selectedFundingProvider == 'PAYSTACK'
+                          ? 'Creating Paystack Account...'
+                          : 'Creating Account...')
                       : virtualAccountStatus == 'FAILED'
                           ? 'Retry Virtual Account'
                           : 'Create Virtual Account',
