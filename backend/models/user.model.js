@@ -66,6 +66,8 @@ const userSchema = new mongoose.Schema(
     },
     address: { type: String, trim: true, maxlength: 500, default: "" },
     emailVerified: { type: Boolean, default: false },
+    customerEmailFactorEnabled: { type: Boolean, select: false, default: undefined },
+    customerEmailFactorChallenge: { type: mongoose.Schema.Types.Mixed, select: false },
     // Only direct administrative corrections set these fences. Legacy/new
     // registration behavior is unchanged; unverified corrections cannot become
     // trusted recovery destinations merely because their identifier changed.
@@ -176,10 +178,15 @@ const userSchema = new mongoose.Schema(
         tokenHash: String,
         expiresAt: Date,
         authTime: Number,
+        createdAt: Date,
+        deviceLabel: { type: String, maxlength: 40 },
+        biometricDeviceId: String,
+      emailOtp: Boolean,
       }],
       select: false,
       default: undefined,
     },
+    customerLoginLockedUntil: { type: Date, select: false, default: undefined },
     // Serializes hierarchy mutations (promotion and child registration) on
     // the owning manager document.
     hierarchyVersion: {
@@ -939,6 +946,7 @@ const userSchema = new mongoose.Schema(
           enum: ["NOT_CREATED", "PENDING", "ACTIVE", "FAILED", "DISABLED"],
           default: undefined,
         },
+        creationAttemptId: { type: String, default: undefined, select: false },
         failureReason: { type: String, default: undefined, trim: true },
         createdAt: { type: Date, default: undefined },
         updatedAt: { type: Date, default: undefined },
@@ -1018,6 +1026,23 @@ userSchema.index(
 
     partialFilterExpression: {
       "virtualAccount.customerReference": {
+        $type: "string",
+        $gt: "",
+      },
+    },
+  }
+);
+
+userSchema.index(
+  {
+    "virtualAccount.accountReference": 1,
+  },
+  {
+    name: "virtualAccount.accountReference_1",
+    unique: true,
+
+    partialFilterExpression: {
+      "virtualAccount.accountReference": {
         $type: "string",
         $gt: "",
       },

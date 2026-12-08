@@ -87,7 +87,7 @@ async function paystackRequest({ method, endpoint, data, params, timeout = 30000
       const message =
         response.data?.message ||
         `Paystack request failed with status ${response.status}.`;
-      throw createProviderError(message, {
+      const err = createProviderError(message, {
         statusCode: response.status >= 400 ? response.status : 502,
         code: "PAYSTACK_API_ERROR",
         provider: ID,
@@ -98,26 +98,32 @@ async function paystackRequest({ method, endpoint, data, params, timeout = 30000
           response.status === 403 ||
           response.status === 422,
       });
+      err.endpoint = String(endpoint || "").split("?")[0];
+      throw err;
     }
 
     return response.data;
   } catch (error) {
     if (error.provider === ID) throw error;
     if (error.code === "ECONNABORTED") {
-      throw createProviderError("Paystack request timed out.", {
+      const err = createProviderError("Paystack request timed out.", {
         statusCode: 504,
         code: "ECONNABORTED",
         provider: ID,
         definitePreCreationRejection: false,
       });
+      err.endpoint = String(endpoint || "").split("?")[0];
+      throw err;
     }
-    throw createProviderError(error.message || "Unable to connect to Paystack.", {
+    const err = createProviderError(error.message || "Unable to connect to Paystack.", {
       statusCode: error.response?.status || error.statusCode || 502,
       code: error.code || "PAYSTACK_NETWORK_ERROR",
       provider: ID,
       providerResponse: error.response?.data || null,
       definitePreCreationRejection: false,
     });
+    err.endpoint = String(endpoint || "").split("?")[0];
+    throw err;
   }
 }
 
@@ -153,29 +159,13 @@ function extractVirtualAccount(accountPayload, customerCode = "") {
   };
 }
 
-function assertCompliance({ customer, kycProfile, consentAccepted }) {
+function assertCompliance({ customer, consentAccepted }) {
   const readiness = getReadiness();
   if (!readiness.complianceApproved) {
     throw createProviderError(
       "Paystack Dedicated Virtual Accounts require confirmed financial-services approval.",
       {
         statusCode: 503,
-        code: "COMPLIANCE_REQUIREMENT_UNMET",
-        provider: ID,
-        definitePreCreationRejection: true,
-      }
-    );
-  }
-
-  const kycVerified =
-    customer?.kycVerified === true ||
-    kycProfile?.status === "VERIFIED" ||
-    kycProfile?.bvnVerified === true;
-  if (!kycVerified) {
-    throw createProviderError(
-      "Customer KYC verification is required before creating a Paystack Dedicated Virtual Account.",
-      {
-        statusCode: 400,
         code: "COMPLIANCE_REQUIREMENT_UNMET",
         provider: ID,
         definitePreCreationRejection: true,
@@ -206,7 +196,31 @@ async function fetchOrCreatePaystackCustomer({ email, firstName, lastName, phone
       timeout: 20000,
     });
     if (existing?.data?.customer_code) {
-      return existing.data;
+      const cust = existing.data;
+      const needsUpdate =
+        (!String(cust.first_name || "").trim() && firstName) ||
+        (!String(cust.last_name || "").trim() && lastName) ||
+        (!String(cust.phone || "").trim() && phoneNumber);
+      if (needsUpdate) {
+        try {
+          const updated = await paystackRequest({
+            method: "PUT",
+            endpoint: `/customer/${encodeURIComponent(cust.customer_code)}`,
+            data: {
+              first_name: String(cust.first_name || "").trim() || firstName,
+              last_name: String(cust.last_name || "").trim() || lastName,
+              phone: String(cust.phone || "").trim() || phoneNumber,
+            },
+            timeout: 20000,
+          });
+          if (updated?.data?.customer_code) {
+            return { ...cust, ...updated.data };
+          }
+        } catch (_) {
+          // Proceed with existing customer record if update is not permitted.
+        }
+      }
+      return cust;
     }
   } catch (error) {
     // Only create when Paystack explicitly returns 404 (customer not found).
@@ -309,50 +323,87 @@ async function createVirtualAccount({
     }
   }
 
+  if (psCustomer.id) {
+    try {
+      const existingList = await paystackRequest({
+        method: "GET",
+        endpoint: "/dedicated_account",
+        params: { customer: psCustomer.id, active: true, currency: "NGN" },
+        timeout: 15000,
+      });
+      const list = Array.isArray(existingList?.data) ? existingList.data : [];
+      if (list.length > 0) {
+        const existingAccount = extractVirtualAccount(
+          { data: list[0] },
+          psCustomer.customer_code
+        );
+        if (existingAccount) {
+          return existingAccount;
+        }
+      }
+    } catch (_) {
+      // Non-fatal lookup; proceed to DVA assignment.
+    }
+  }
+
   const isValidated =
     psCustomer.identified === true ||
     customer?.virtualAccount?.paystackValidationStatus === "VERIFIED";
 
-  if (!isValidated) {
-    if (customerBvn && bankAccountNumber && bankCode) {
-      await validatePaystackCustomer({
-        customerCode: psCustomer.customer_code,
-        firstName,
-        lastName,
-        customerBvn,
-        bankAccountNumber,
-        bankCode,
-      });
-      throw createProviderError(
-        "Paystack customer identification submitted and awaiting verification webhook.",
-        {
-          statusCode: 202,
-          code: "COMPLIANCE_REQUIREMENT_UNMET",
-          provider: ID,
-          definitePreCreationRejection: true,
-        }
-      );
-    }
-
+  // If the caller explicitly supplied BVN + bank details for Paystack identification,
+  // run the approved identification flow. Otherwise proceed directly to POST /dedicated_account
+  // and let Paystack enforce whether merchant-category customer validation is required.
+  if (!isValidated && customerBvn && bankAccountNumber && bankCode) {
+    await validatePaystackCustomer({
+      customerCode: psCustomer.customer_code,
+      firstName,
+      lastName,
+      customerBvn,
+      bankAccountNumber,
+      bankCode,
+    });
     throw createProviderError(
-      "Paystack customer identification must be completed before assigning a Dedicated Virtual Account.",
+      "Paystack customer identification submitted and awaiting verification webhook.",
       {
-        statusCode: 400,
-        code: "COMPLIANCE_REQUIREMENT_UNMET",
+        statusCode: 202,
+        code: "PAYSTACK_VALIDATION_SUBMITTED",
         provider: ID,
         definitePreCreationRejection: true,
       }
     );
   }
 
-  const response = await paystackRequest({
-    method: "POST",
-    endpoint: "/dedicated_account",
-    data: {
-      customer: psCustomer.customer_code,
-      preferred_bank: getPreferredBank(),
-    },
-  });
+  let response;
+  try {
+    response = await paystackRequest({
+      method: "POST",
+      endpoint: "/dedicated_account",
+      data: {
+        customer: psCustomer.customer_code,
+        preferred_bank: getPreferredBank(),
+      },
+    });
+  } catch (error) {
+    const rawMsg = String(error?.message || "");
+    if (
+      (error.statusCode === 400 || error.statusCode === 403 || error.statusCode === 422) &&
+      /identif|validat|bvn|kyc/i.test(rawMsg)
+    ) {
+      const validationErr = createProviderError(
+        "Paystack requires customer identity verification before issuing a Dedicated Virtual Account.",
+        {
+          statusCode: 400,
+          code: "PAYSTACK_VALIDATION_REQUIRED",
+          provider: ID,
+          providerResponse: error.providerResponse || null,
+          definitePreCreationRejection: true,
+        }
+      );
+      validationErr.endpoint = "/dedicated_account";
+      throw validationErr;
+    }
+    throw error;
+  }
 
   const parsed = extractVirtualAccount(response, psCustomer.customer_code);
   if (!parsed) {

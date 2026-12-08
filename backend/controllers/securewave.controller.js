@@ -7,17 +7,92 @@ const safeProvisioningFailure = (message) =>
   /^(PROVIDER_ACCESS_REJECTED|CONFIGURATION_UNAVAILABLE)$/.test(String(message || "")) ||
   /this ip address .{0,60}not whitelisted/i.test(String(message || "")) ||
   /^SecureWaveNG (live API keys|Business ID|merchant BVN).*(not configured|exactly 11 digits)/.test(String(message || ""));
-const logProviderFailure = (event, error, attemptId) => {
+const sanitizeProviderMessage = (message) => {
+  const raw = String(message || "").trim();
+  if (!raw) return "";
+  return raw
+    .replace(/sk_(?:live|test)_[A-Za-z0-9]+/gi, "[REDACTED_KEY]")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+    .replace(/\b\d{10,11}\b/g, "[REDACTED_NUM]")
+    .slice(0, 220);
+};
+const logProviderFailure = (event, error, attemptId, providerOverride) => {
   const message = String(error?.message || "");
+  const provider = String(error?.provider || providerOverride || "SECUREWAVENG").toUpperCase();
   const ip = /this ip address (\d{1,3}(?:\.\d{1,3}){3}) is not whitelisted/i.exec(message)?.[1];
+  const sanitized = sanitizeProviderMessage(message);
   console.error(JSON.stringify({
     event,
-    provider: "SECUREWAVENG",
+    provider,
     status: Number.isInteger(error?.statusCode) ? error.statusCode : 500,
-    category: ip ? "IP_NOT_WHITELISTED" : "PROVIDER_UNAVAILABLE",
+    ...(error?.code ? { code: String(error.code) } : {}),
+    ...(error?.endpoint ? { endpoint: String(error.endpoint).split("?")[0] } : {}),
+    category: ip ? "IP_NOT_WHITELISTED" : (error?.code || "PROVIDER_UNAVAILABLE"),
+    ...(sanitized && provider !== "SECUREWAVENG" ? { providerMessage: sanitized } : {}),
     ...(ip ? { outboundIp: ip } : {}),
     ...(attemptId ? { attemptId } : {}),
   }));
+};
+const mapPaystackCustomerError = (error) => {
+  const code = String(error?.code || "");
+  const statusCode = Number(error?.statusCode) || 503;
+  const raw = String(error?.message || "");
+
+  if (code === "PAYSTACK_VALIDATION_SUBMITTED" || statusCode === 202) {
+    return {
+      status: 202,
+      message:
+        "Identity verification was submitted to Paystack. Please wait a moment and check your account status.",
+    };
+  }
+  if (code === "PAYSTACK_VALIDATION_REQUIRED") {
+    return {
+      status: 400,
+      message:
+        "Paystack requires customer identity verification before issuing a dedicated virtual account.",
+    };
+  }
+  if (code === "COMPLIANCE_REQUIREMENT_UNMET") {
+    return {
+      status: statusCode >= 400 && statusCode < 500 ? statusCode : 400,
+      message: raw || "Additional verification or consent is required for Paystack virtual accounts.",
+    };
+  }
+  if (code === "PAYSTACK_API_ERROR" && (statusCode === 400 || statusCode === 422)) {
+    if (/phone/i.test(raw)) {
+      return {
+        status: 400,
+        message: "Please update your profile phone number to a valid Nigerian phone number before creating a Paystack virtual account.",
+      };
+    }
+    if (/email/i.test(raw)) {
+      return {
+        status: 400,
+        message: "Please update your profile email address before creating a Paystack virtual account.",
+      };
+    }
+    if (/first.?name|last.?name|name/i.test(raw)) {
+      return {
+        status: 400,
+        message: "Please ensure your full name (first and last name) is set on your profile before creating a Paystack virtual account.",
+      };
+    }
+    if (/bank|provider|slug/i.test(raw)) {
+      return {
+        status: 503,
+        message: "The selected Paystack partner bank is currently unavailable. Please try again shortly or use SecureWaveNG.",
+      };
+    }
+    return {
+      status: 400,
+      message: sanitizeProviderMessage(raw) || "Unable to create Paystack virtual account with your current profile details.",
+    };
+  }
+  return {
+    status: 503,
+    message:
+      "Paystack virtual account service is temporarily unavailable. Please try again shortly or use SecureWaveNG.",
+  };
 };
 
 const {
@@ -253,11 +328,13 @@ exports.getMyVirtualAccount = async (req, res) => {
       !primaryProvider || primaryProvider === "SECUREWAVENG"
         ? virtualAccount
         : formatVirtualAccount(null);
-    const paystackSource = customer.virtualAccountsByProvider?.PAYSTACK?.accountNumber
-      ? customer.virtualAccountsByProvider.PAYSTACK
-      : primaryProvider === "PAYSTACK"
-        ? customer.virtualAccount
-        : null;
+    const paystackSource =
+      customer.virtualAccountsByProvider?.PAYSTACK?.accountNumber ||
+      customer.virtualAccountsByProvider?.PAYSTACK?.status
+        ? customer.virtualAccountsByProvider.PAYSTACK
+        : primaryProvider === "PAYSTACK"
+          ? customer.virtualAccount
+          : null;
     const paystackAccount = formatVirtualAccount(paystackSource);
 
     return res.status(200).json({
@@ -455,21 +532,131 @@ exports.generateVirtualAccount = async (
       const firstName = nameParts[0] || "ServicePay";
       const lastName = nameParts.slice(1).join(" ") || firstName;
 
+      const paystackAttemptId = randomUUID();
+      const paystackClaim = await User.findOneAndUpdate(
+        {
+          _id: authenticatedUserId,
+          role: "CUSTOMER",
+          status: "ACTIVE",
+          isDeleted: { $ne: true },
+          deletedAt: null,
+          $or: [
+            { "virtualAccountsByProvider.PAYSTACK.status": { $exists: false } },
+            { "virtualAccountsByProvider.PAYSTACK.status": { $in: [null, "NOT_CREATED", "FAILED"] } },
+          ],
+          "virtualAccountsByProvider.PAYSTACK.accountNumber": { $in: [null, ""] },
+        },
+        {
+          $set: {
+            "virtualAccountsByProvider.PAYSTACK.provider": "PAYSTACK",
+            "virtualAccountsByProvider.PAYSTACK.status": "PENDING",
+            "virtualAccountsByProvider.PAYSTACK.creationAttemptId": paystackAttemptId,
+            "virtualAccountsByProvider.PAYSTACK.failureReason": null,
+            "virtualAccountsByProvider.PAYSTACK.updatedAt": new Date(),
+          },
+        },
+        { new: true }
+      );
+
+      if (!paystackClaim) {
+        const latest = await User.findById(authenticatedUserId).select(
+          "virtualAccount virtualAccountsByProvider"
+        );
+        const latestPs = latest?.virtualAccountsByProvider?.PAYSTACK;
+        if (latestPs?.accountNumber) {
+          return res.status(200).json({
+            success: true,
+            message: "Paystack Dedicated Virtual Account already exists.",
+            data: formatVirtualAccount(latestPs),
+          });
+        }
+        return res.status(409).json({
+          success: false,
+          message:
+            "A Paystack virtual account request is already in progress. Please wait a moment and tap Check Account Status.",
+        });
+      }
+
       const paystackAdapter = getAdapter("PAYSTACK");
       const KycProfile = require("../models/kycProfile.model");
       const kycProfile = await KycProfile.findOne({ user: customer._id }).lean().catch(() => null);
-      const created = await paystackAdapter.createVirtualAccount({
-        customer,
-        kycProfile,
-        consentAccepted: req.body?.consentAccepted === true,
-        customerBvn: req.body?.bvn || null,
-        bankAccountNumber: req.body?.bankAccountNumber || null,
-        bankCode: req.body?.bankCode || null,
-        firstName,
-        lastName,
-        email,
-        phoneNumber,
-      });
+
+      let created;
+      try {
+        created = await paystackAdapter.createVirtualAccount({
+          customer,
+          kycProfile,
+          consentAccepted: req.body?.consentAccepted === true,
+          customerBvn: req.body?.bvn || null,
+          bankAccountNumber: req.body?.bankAccountNumber || null,
+          bankCode: req.body?.bankCode || null,
+          firstName,
+          lastName,
+          email,
+          phoneNumber,
+        });
+      } catch (psError) {
+        logProviderFailure("paystack.virtual_account.failed", psError, paystackAttemptId, "PAYSTACK");
+
+        // On uncertain/timeout failure, check Paystack before leaving the attempt pending or failed
+        if (psError?.definitePreCreationRejection !== true) {
+          try {
+            const lookup = await paystackAdapter.checkAccountStatus({
+              email,
+              providerCustomerId: customer.virtualAccountsByProvider?.PAYSTACK?.providerCustomerId || null,
+            });
+            if (lookup?.supported && lookup?.authoritative && lookup?.exists === true && lookup.account) {
+              created = lookup.account;
+            } else if (lookup?.supported && lookup?.authoritative && lookup?.exists === false) {
+              await User.updateOne(
+                {
+                  _id: authenticatedUserId,
+                  "virtualAccountsByProvider.PAYSTACK.creationAttemptId": paystackAttemptId,
+                },
+                {
+                  $set: {
+                    "virtualAccountsByProvider.PAYSTACK.status": "FAILED",
+                    "virtualAccountsByProvider.PAYSTACK.failureReason": psError?.code || "PAYSTACK_API_ERROR",
+                    "virtualAccountsByProvider.PAYSTACK.updatedAt": new Date(),
+                  },
+                }
+              );
+              const mapped = mapPaystackCustomerError(psError);
+              return res.status(mapped.status).json({
+                success: false,
+                code: psError?.code || "PAYSTACK_API_ERROR",
+                message: mapped.message,
+              });
+            }
+          } catch (_) {
+            // Keep PENDING when status lookup is inconclusive to prevent duplicate accounts
+          }
+        }
+
+        if (!created) {
+          const definite = psError?.definitePreCreationRejection === true;
+          await User.updateOne(
+            {
+              _id: authenticatedUserId,
+              "virtualAccountsByProvider.PAYSTACK.creationAttemptId": paystackAttemptId,
+            },
+            {
+              $set: {
+                "virtualAccountsByProvider.PAYSTACK.status": definite ? "FAILED" : "PENDING",
+                "virtualAccountsByProvider.PAYSTACK.failureReason":
+                  psError?.code || (definite ? "PAYSTACK_REJECTED" : "PROVIDER_OUTCOME_UNCONFIRMED"),
+                "virtualAccountsByProvider.PAYSTACK.updatedAt": new Date(),
+              },
+            }
+          );
+          const mapped = mapPaystackCustomerError(psError);
+          return res.status(mapped.status).json({
+            success: false,
+            code: psError?.code || "PAYSTACK_API_ERROR",
+            message: mapped.message,
+          });
+        }
+      }
 
       const paystackRecord = {
         provider: "PAYSTACK",
@@ -482,6 +669,7 @@ exports.generateVirtualAccount = async (
         providerAccountId: created.providerAccountId || null,
         providerCustomerId: created.providerCustomerId || null,
         status: "ACTIVE",
+        creationAttemptId: paystackAttemptId,
         failureReason: null,
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -490,9 +678,6 @@ exports.generateVirtualAccount = async (
       const updateDoc = {
         "virtualAccountsByProvider.PAYSTACK": paystackRecord,
       };
-      if (req.body?.consentAccepted === true && !customer.virtualAccount?.consentRecordedAt) {
-        updateDoc["virtualAccount.consentRecordedAt"] = new Date();
-      }
       // Only mirror to top-level virtualAccount when the customer has no existing account
       // so existing SecureWaveNG virtual accounts are NEVER touched or replaced.
       if (!customer.virtualAccount?.accountNumber) {
@@ -502,6 +687,8 @@ exports.generateVirtualAccount = async (
             customer.virtualAccount?.consentRecordedAt ||
             (req.body?.consentAccepted === true ? new Date() : undefined),
         };
+      } else if (req.body?.consentAccepted === true && !customer.virtualAccount?.consentRecordedAt) {
+        updateDoc["virtualAccount.consentRecordedAt"] = new Date();
       }
 
       await User.updateOne({ _id: authenticatedUserId }, { $set: updateDoc });

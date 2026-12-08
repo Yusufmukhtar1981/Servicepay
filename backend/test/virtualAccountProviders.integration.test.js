@@ -1185,3 +1185,140 @@ test("12. customerResponsePrivacy preserves customer funding provider selection 
     "Enabled Paystack must auto-verify health on cold start and remain visible to customers"
   );
 });
+
+test("13. Paystack DVA direct creation succeeds for non-KYC/unidentified customers, backfills missing customer fields, prevents duplicates, and returns clear errors", async () => {
+  const admin = await User.create({
+    fullName: "DVA Direct Admin",
+    email: "dva.direct.admin@example.com",
+    phone: "08099887700",
+    password: "hashed-password",
+    role: "HEAD_OFFICE",
+    status: "ACTIVE",
+  });
+  process.env.PAYSTACK_DVA_APPROVED = "true";
+  process.env.PAYSTACK_PREFERRED_BANK = "wema-bank";
+  await providersModule.updateVirtualAccountProviderConfig({
+    actor: admin,
+    providers: { PAYSTACK: { enabled: true }, SECUREWAVENG: { enabled: true } },
+  });
+  mockHandlers["GET /dedicated_account/available_providers"] = () => ({
+    status: 200,
+    body: { status: true, data: [{ provider_slug: "wema-bank", bank_name: "Wema Bank" }] },
+  });
+  await providersModule.runProviderHealthChecks({ providers: ["PAYSTACK"] });
+
+  // 13a. Customer with kycVerified=false and Paystack identified=false + missing phone on existing Paystack customer
+  const customer = await createCustomer({
+    fullName: "Musa Abdullahi",
+    email: "musa.paystack@example.com",
+    phone: "08033334444",
+    kycVerified: false,
+  });
+
+  let updatedCustomerPayload = null;
+  let dvaCreateCalls = 0;
+  mockHandlers["GET /customer/musa.paystack%40example.com"] = () => ({
+    status: 200,
+    body: {
+      status: true,
+      data: {
+        id: 7001,
+        customer_code: "CUS_musa_01",
+        email: "musa.paystack@example.com",
+        first_name: null,
+        last_name: null,
+        phone: null,
+        identified: false,
+      },
+    },
+  });
+  mockHandlers["PUT /customer/CUS_musa_01"] = ({ body }) => {
+    updatedCustomerPayload = body;
+    return {
+      status: 200,
+      body: { status: true, data: { id: 7001, customer_code: "CUS_musa_01", ...body } },
+    };
+  };
+  mockHandlers["GET /dedicated_account"] = () => ({
+    status: 200,
+    body: { status: true, data: [] },
+  });
+  mockHandlers["POST /dedicated_account"] = ({ body }) => {
+    dvaCreateCalls += 1;
+    assert.equal(body.customer, "CUS_musa_01");
+    assert.equal(body.preferred_bank, "wema-bank");
+    return {
+      status: 200,
+      body: {
+        status: true,
+        data: {
+          id: 991122,
+          account_number: "9011223344",
+          account_name: "SERVICEPAY/MUSA ABDULLAHI",
+          bank: { name: "Wema Bank", slug: "wema-bank" },
+          customer: { customer_code: "CUS_musa_01" },
+        },
+      },
+    };
+  };
+
+  // Concurrent requests must create only ONE Paystack DVA
+  const [r1, r2] = await Promise.all([
+    (async () => {
+      const res = makeMockRes();
+      await securewaveController.generateVirtualAccount(
+        { user: { _id: customer._id }, body: { provider: "PAYSTACK", consentAccepted: true } },
+        res
+      );
+      return res;
+    })(),
+    (async () => {
+      const res = makeMockRes();
+      await securewaveController.generateVirtualAccount(
+        { user: { _id: customer._id }, body: { provider: "PAYSTACK", consentAccepted: true } },
+        res
+      );
+      return res;
+    })(),
+  ]);
+
+  assert.equal(dvaCreateCalls, 1, "Concurrent Paystack requests must call POST /dedicated_account only once");
+  assert.ok(updatedCustomerPayload?.first_name, "Missing first_name must be backfilled via PUT /customer");
+  assert.ok(updatedCustomerPayload?.last_name, "Missing last_name must be backfilled via PUT /customer");
+  assert.equal(updatedCustomerPayload?.phone, "08033334444");
+  const createdResp = [r1, r2].find((r) => r.statusCode === 201);
+  assert.ok(createdResp, "One concurrent request must succeed with 201");
+  assert.equal(createdResp.body.data.accountNumber, "9011223344");
+  assert.equal(createdResp.body.data.bankName, "Wema Bank");
+  assert.equal(createdResp.body.data.provider, "PAYSTACK");
+
+  // 13b. Paystack validation-required 400 error returns clear 400 message (NOT generic 503) and allows retry
+  const customer2 = await createCustomer({
+    fullName: "Aisha Bello",
+    email: "aisha.paystack@example.com",
+    phone: "08055556666",
+    kycVerified: false,
+  });
+  mockHandlers["GET /customer/aisha.paystack%40example.com"] = () => ({
+    status: 404,
+    body: { status: false, message: "Customer not found" },
+  });
+  mockHandlers["POST /customer"] = () => ({
+    status: 200,
+    body: { status: true, data: { id: 7002, customer_code: "CUS_aisha_01", identified: false } },
+  });
+  mockHandlers["POST /dedicated_account"] = () => ({
+    status: 400,
+    body: { status: false, message: "Customer must be validated before assigning a dedicated account" },
+  });
+
+  const errRes = makeMockRes();
+  await securewaveController.generateVirtualAccount(
+    { user: { _id: customer2._id }, body: { provider: "PAYSTACK", consentAccepted: true } },
+    errRes
+  );
+  assert.equal(errRes.statusCode, 400);
+  assert.equal(errRes.body.code, "PAYSTACK_VALIDATION_REQUIRED");
+  assert.match(errRes.body.message, /identity verification/i);
+  assert.doesNotMatch(errRes.body.message, /temporarily unavailable/i);
+});
