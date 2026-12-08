@@ -390,33 +390,21 @@ exports.settings = wrap(async (_req, res) => {
     revision: doc?.revision || 0, merchantMinimumFundingKobo: require("../services/businessNetwork.funding").merchantMinimum(doc) });
 });
 exports.saveSettings = wrap(async (req, res) => {
-  if (Object.keys(req.body).some(k => !["categories", "merchantMinimumFundingKobo", "revision", "reason"].includes(k)))
+  if (Object.keys(req.body).some(k => !["categories", "revision", "reason"].includes(k)))
     P.fail("Unsupported network setting.");
-  const fundingChanged = Object.hasOwn(req.body, "merchantMinimumFundingKobo");
-  if (!fundingChanged && !Object.hasOwn(req.body, "categories")) P.fail("Provide a network setting to update.");
-  let categories;
-  if (Object.hasOwn(req.body, "categories")) {
-    if (!Array.isArray(req.body.categories) || req.body.categories.length < 1 || req.body.categories.length > 50) P.fail("Provide 1–50 business categories.");
-    categories = [...new Set(req.body.categories.map(x => P.text(x, "category", 100, true)))];
-  }
-  const reason = fundingChanged ? why(req) : "";
-  if (fundingChanged) {
-    P.integer(req.body.revision, "settings revision");
-    P.integer(req.body.merchantMinimumFundingKobo, "Merchant funding minimum", 10000, 100000000000);
-  }
+  if (!Object.hasOwn(req.body, "categories")) P.fail("Provide a network setting to update.");
+  if (!Array.isArray(req.body.categories) || req.body.categories.length < 1 || req.body.categories.length > 50)
+    P.fail("Provide 1–50 business categories.");
+  const categories = [...new Set(req.body.categories.map(x => P.text(x, "category", 100, true)))];
+  const reason = req.body.reason ? why(req) : "";
   const result = await S.atomic(async session => {
     let doc = await M.Settings.findById("network").session(session);
-    if (fundingChanged && (doc?.revision || 0) !== req.body.revision)
-      P.fail("Settings changed. Refresh before saving.", "NETWORK_CONFLICT", 409);
     doc ||= new M.Settings({ _id: "network" });
-    const previous = require("../services/businessNetwork.funding").merchantMinimum(doc);
-    if (categories) doc.categories = categories;
-    if (fundingChanged) doc.premium = { ...(doc.premium || {}), merchantMinimumFundingKobo: req.body.merchantMinimumFundingKobo };
+    doc.categories = categories;
     doc.revision = (doc.revision || 0) + 1;
     await doc.save({ session });
     await S.audit(req.user, "NETWORK_SETTINGS_UPDATED", null, reason, {
-      ...(categories ? { categories } : {}),
-      ...(fundingChanged ? { previousMinimumKobo: previous, merchantMinimumFundingKobo: req.body.merchantMinimumFundingKobo } : {}),
+      categories,
     }, session);
     return { categories: doc.categories, features: P.features, revision: doc.revision,
       merchantMinimumFundingKobo: require("../services/businessNetwork.funding").merchantMinimum(doc) };

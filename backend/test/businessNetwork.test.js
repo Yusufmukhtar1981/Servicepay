@@ -303,7 +303,7 @@ test("business price context requires the authenticated owner's active approved 
   await call("POST", `/admin/profiles/${profile._id}/review`, { status: "SUSPENDED", revision: profile.revision }, users.admin);
   await assert.rejects(Pricing.category(users.customer, "AGENT"), { code: "NETWORK_APPROVAL_REQUIRED" });
 });
-test("Merchant funding uses approved ownership, configurable minimum and no wallet writes", async () => {
+test("Merchant funding uses general wallet funding rules without a ₦50,000 restriction", async () => {
   const funding = require("../services/businessNetwork.funding");
   const initial = await call("GET", "/funding-policy");
   assert.equal(initial.status, 200);
@@ -311,38 +311,54 @@ test("Merchant funding uses approved ownership, configurable minimum and no wall
   await approved("AGENT");
   assert.equal((await call("GET", "/funding-policy")).data.minimumKobo, 10000);
   const merchant = await approved("MERCHANT");
+  // Even if a legacy settings document contains merchantMinimumFundingKobo: 5000000, it must not block Merchants.
+  await M.Settings.findByIdAndUpdate("network", { $set: { "premium.merchantMinimumFundingKobo": 5000000 } }, { upsert: true });
   const policy = await call("GET", "/funding-policy");
   assert.equal(policy.data.category, "MERCHANT");
-  assert.equal(policy.data.minimumKobo, 5000000);
-  assert.throws(() => funding.validateAmount(49999.99, policy.data.minimumKobo),
+  assert.equal(policy.data.minimumKobo, 10000);
+  assert.equal(funding.validateAmount(100, policy.data.minimumKobo), 10000);
+  assert.equal(funding.validateAmount(5000, policy.data.minimumKobo), 500000);
+  assert.equal(funding.validateAmount(49999.99, policy.data.minimumKobo), 4999999);
+  assert.throws(() => funding.validateAmount(99.99, policy.data.minimumKobo),
     { code: "NETWORK_FUNDING_BELOW_MINIMUM" });
-  assert.equal(funding.validateAmount(50000, policy.data.minimumKobo), 5000000);
   const axios = require("axios"), originalPost = axios.post;
-  let providerRequests = 0;
-  axios.post = async () => { providerRequests++; throw new Error("Live provider requests forbidden in this test"); };
+  const originalKey = process.env.PAYSTACK_SECRET_KEY;
+  process.env.PAYSTACK_SECRET_KEY = "sk_test_sandbox_only";
+  let capturedPaystackBody = null;
+  axios.post = async (_url, body) => {
+    capturedPaystackBody = body;
+    return {
+      data: {
+        status: true,
+        data: {
+          authorization_url: "https://checkout.paystack.test/auth",
+          access_code: "access_sandbox",
+          reference: "ref_sandbox_merchant",
+        },
+      },
+    };
+  };
   try {
     const response = { statusCode: 200, status(code) { this.statusCode = code; return this; },
       json(body) { this.body = body; return this; } };
     await require("../controllers/paystack.controller").initializePayment({
-      user: users.customer, body: { amount: 49999.99, businessKind: "CUSTOMER" },
+      user: users.customer, body: { amount: 5000 },
     }, response);
-    assert.equal(response.statusCode, 400);
-    assert.equal(response.body.code, "NETWORK_FUNDING_BELOW_MINIMUM");
-    assert.equal(providerRequests, 0, "Reject before initiating a provider payment, even with a forged category");
-  } finally { axios.post = originalPost; }
-  for (const amount of [NaN, Infinity, -1, 50000.001, "50000"])
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.success, true);
+    assert.equal(capturedPaystackBody.amount, 500000);
+  } finally {
+    axios.post = originalPost;
+    if (originalKey === undefined) delete process.env.PAYSTACK_SECRET_KEY;
+    else process.env.PAYSTACK_SECRET_KEY = originalKey;
+  }
+  for (const amount of [NaN, Infinity, -1, 100.001, "100"])
     assert.throws(() => funding.validateAmount(amount, policy.data.minimumKobo));
   const settings = await call("GET", "/admin/settings", null, users.admin);
-  const change = { merchantMinimumFundingKobo: 6000000,
-    revision: settings.data.revision, reason: "Explicit sandbox funding policy" };
-  assert.equal((await call("PUT", "/admin/settings", change, users.other)).status, 403);
-  assert.equal((await call("PUT", "/admin/settings", { ...change, merchantMinimumFundingKobo: 0 }, users.admin)).status, 400);
-  assert.equal((await call("PUT", "/admin/settings", { ...change, reason: "" }, users.admin)).status, 400);
-  assert.equal((await call("PUT", "/admin/settings", change, users.admin)).status, 200);
-  assert.equal((await call("GET", "/funding-policy")).data.minimumKobo, 6000000);
-  assert.equal((await call("GET", "/funding-policy", null, users.other)).data.minimumKobo, 10000);
-  assert.equal((await call("PUT", "/admin/settings", change, users.admin)).status, 409);
-  assert.equal(await M.Audit.countDocuments({ "metadata.merchantMinimumFundingKobo": 6000000 }), 1);
+  assert.equal(settings.data.merchantMinimumFundingKobo, 10000);
+  assert.equal((await call("PUT", "/admin/settings", {
+    merchantMinimumFundingKobo: 5000000, revision: settings.data.revision, reason: "Removed policy",
+  }, users.admin)).status, 400);
   await call("POST", `/admin/profiles/${merchant._id}/review`,
     { status: "SUSPENDED", revision: merchant.revision, reason: "Sandbox suspension" }, users.admin);
   assert.equal((await call("GET", "/funding-policy")).data.minimumKobo, 10000);
