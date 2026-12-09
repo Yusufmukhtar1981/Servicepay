@@ -309,9 +309,32 @@ exports.handlePaystackWebhook = async (req, res) => {
         : "Deposit already processed.",
     });
   } catch (error) {
-    safeLogProviderFailure("virtual_account.webhook.failed", "PAYSTACK", error, {
-      reference,
-    });
+    const isMongoError =
+      error?.name === "MongoServerError" ||
+      error?.name === "MongoNetworkError" ||
+      /cannot create a new collection|too many namespaces|collection limit/i.test(
+        String(error?.message || "")
+      );
+    if (isMongoError) {
+      console.error(
+        JSON.stringify({
+          event: "virtual_account.webhook.db_failed",
+          provider: "PAYSTACK",
+          reference,
+          errorName: error?.name || "MongoError",
+          errorCode: error?.code || null,
+          category: /cannot create a new collection|too many namespaces|collection limit/i.test(
+            String(error?.message || "")
+          )
+            ? "DB_COLLECTION_LIMIT"
+            : "DATABASE_WRITE_FAILED",
+        })
+      );
+    } else {
+      safeLogProviderFailure("virtual_account.webhook.failed", "PAYSTACK", error, {
+        reference,
+      });
+    }
     return res.status(error.statusCode >= 400 && error.statusCode < 500 ? error.statusCode : 503).json({
       success: false,
       message: "Unable to process Paystack webhook right now.",

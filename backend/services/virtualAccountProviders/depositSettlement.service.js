@@ -13,6 +13,13 @@ function normalizeAmount(value) {
   return Math.round(n * 100) / 100;
 }
 
+function isAtlasCollectionLimitError(error) {
+  const msg = String(error?.message || "");
+  return /cannot create a new collection|too many namespaces|collection limit|maximum number of collections/i.test(
+    msg
+  );
+}
+
 function buildIdempotencyKey(provider, paymentReference) {
   const hash = crypto
     .createHash("sha256")
@@ -142,6 +149,7 @@ async function settleVerifiedVirtualAccountDeposit({
   };
 
   let webhookEvent = existingEvent;
+  let webhookEventLogSkipped = false;
   if (!webhookEvent) {
     try {
       webhookEvent = await VirtualAccountWebhookEvent.create({
@@ -164,7 +172,19 @@ async function settleVerifiedVirtualAccountDeposit({
       if (error.code === 11000) {
         return { status: "ALREADY_PROCESSED", credited: false };
       }
-      throw error;
+      if (isAtlasCollectionLimitError(error)) {
+        webhookEventLogSkipped = true;
+        console.error(
+          JSON.stringify({
+            event: "virtual_account.webhook_event_log_skipped",
+            provider: providerId,
+            category: "DB_COLLECTION_LIMIT",
+            reference: ref,
+          })
+        );
+      } else {
+        throw error;
+      }
     }
   } else {
     const claimed = await VirtualAccountWebhookEvent.findOneAndUpdate(
@@ -178,41 +198,40 @@ async function settleVerifiedVirtualAccountDeposit({
     webhookEvent = claimed;
   }
 
+  const safeUpdateWebhookEvent = async (update, opts) => {
+    if (!webhookEvent?._id) return;
+    await VirtualAccountWebhookEvent.updateOne({ _id: webhookEvent._id }, update, opts);
+  };
+
   // Strict rule: never credit a wallet unless provider verification API explicitly confirmed it.
   if (!verifiedPayment || verifiedPayment.verified !== true) {
-    await VirtualAccountWebhookEvent.updateOne(
-      { _id: webhookEvent._id },
-      {
-        $set: {
-          status: "FAILED",
-          verificationStatus: "FAILED",
-          failureReason: "PROVIDER_VERIFICATION_NOT_CONFIRMED",
-        },
-      }
-    );
+    await safeUpdateWebhookEvent({
+      $set: {
+        status: "FAILED",
+        verificationStatus: "FAILED",
+        failureReason: "PROVIDER_VERIFICATION_NOT_CONFIRMED",
+      },
+    });
     return {
       status: "VERIFICATION_FAILED",
       credited: false,
-      eventId: String(webhookEvent._id),
+      eventId: webhookEvent?._id ? String(webhookEvent._id) : null,
     };
   }
 
   const amount = normalizeAmount(verifiedPayment.amount);
   if (amount <= 0 || String(verifiedPayment.currency || "").toUpperCase() !== "NGN") {
-    await VirtualAccountWebhookEvent.updateOne(
-      { _id: webhookEvent._id },
-      {
-        $set: {
-          status: "FAILED",
-          verificationStatus: "MISMATCH",
-          failureReason: "INVALID_VERIFIED_AMOUNT_OR_CURRENCY",
-        },
-      }
-    );
+    await safeUpdateWebhookEvent({
+      $set: {
+        status: "FAILED",
+        verificationStatus: "MISMATCH",
+        failureReason: "INVALID_VERIFIED_AMOUNT_OR_CURRENCY",
+      },
+    });
     return {
       status: "INVALID_PAYMENT",
       credited: false,
-      eventId: String(webhookEvent._id),
+      eventId: webhookEvent?._id ? String(webhookEvent._id) : null,
     };
   }
 
@@ -223,21 +242,18 @@ async function settleVerifiedVirtualAccountDeposit({
   });
 
   if (!customer) {
-    await VirtualAccountWebhookEvent.updateOne(
-      { _id: webhookEvent._id },
-      {
-        $set: {
-          status: "FAILED",
-          verificationStatus: "VERIFIED",
-          failureReason: reason,
-        },
-      }
-    );
+    await safeUpdateWebhookEvent({
+      $set: {
+        status: "FAILED",
+        verificationStatus: "VERIFIED",
+        failureReason: reason,
+      },
+    });
     return {
       status: "CUSTOMER_NOT_RESOLVED",
       credited: false,
       reason,
-      eventId: String(webhookEvent._id),
+      eventId: webhookEvent?._id ? String(webhookEvent._id) : null,
     };
   }
 
@@ -272,8 +288,7 @@ async function settleVerifiedVirtualAccountDeposit({
         }
         duplicateDetected = true;
         settledTransactionId = String(existingTx._id);
-        await VirtualAccountWebhookEvent.updateOne(
-          { _id: webhookEvent._id },
+        await safeUpdateWebhookEvent(
           {
             $set: {
               status: "PROCESSED",
@@ -333,7 +348,8 @@ async function settleVerifiedVirtualAccountDeposit({
               webhookVerification: {
                 verified: true,
                 provider: providerId,
-                webhookEventId: String(webhookEvent._id),
+                webhookEventId: webhookEvent?._id ? String(webhookEvent._id) : null,
+                webhookEventLogSkipped,
                 verifiedAt: new Date().toISOString(),
               },
             },
@@ -366,8 +382,7 @@ async function settleVerifiedVirtualAccountDeposit({
         );
       }
 
-      await VirtualAccountWebhookEvent.updateOne(
-        { _id: webhookEvent._id },
+      await safeUpdateWebhookEvent(
         {
           $set: {
             status: "PROCESSED",
@@ -396,20 +411,48 @@ async function settleVerifiedVirtualAccountDeposit({
       newWalletBalance = closingBalance;
     });
   } catch (error) {
-    await VirtualAccountWebhookEvent.updateOne(
-      { _id: webhookEvent._id },
-      {
-        $set: {
-          status: "FAILED",
-          failureReason:
-            error.statusCode === 409
-              ? "REFERENCE_CONFLICT"
-              : error.code === 11000
-                ? "DUPLICATE_RACE"
-                : "SETTLEMENT_FAILED",
-        },
+    if (error.code === 11000) {
+      const existingTx = await Transaction.findOne({
+        $or: [
+          { reference: txReference },
+          { provider: providerId, providerReference: ref },
+        ],
+      });
+      if (
+        existingTx &&
+        existingTx.serviceType === "WALLET_FUNDING" &&
+        String(existingTx.customerId) === String(customer._id) &&
+        Math.abs(Number(existingTx.amount) - amount) <= 0.005
+      ) {
+        await safeUpdateWebhookEvent({
+          $set: {
+            status: "PROCESSED",
+            creditedUserId: existingTx.customerId,
+            walletCreditedAmount: existingTx.amount,
+            transactionId: existingTx._id,
+            processedAt: new Date(),
+          },
+        }).catch(() => {});
+        return {
+          status: "ALREADY_PROCESSED",
+          credited: false,
+          amount: existingTx.amount,
+          transactionId: String(existingTx._id),
+          eventId: webhookEvent?._id ? String(webhookEvent._id) : null,
+        };
       }
-    ).catch(() => {});
+    }
+    await safeUpdateWebhookEvent({
+      $set: {
+        status: "FAILED",
+        failureReason:
+          error.statusCode === 409
+            ? "REFERENCE_CONFLICT"
+            : error.code === 11000
+              ? "DUPLICATE_RACE"
+              : "SETTLEMENT_FAILED",
+      },
+    }).catch(() => {});
     throw error;
   } finally {
     await session.endSession();
@@ -421,7 +464,7 @@ async function settleVerifiedVirtualAccountDeposit({
     amount,
     walletBalance: newWalletBalance,
     transactionId: settledTransactionId,
-    eventId: String(webhookEvent._id),
+    eventId: webhookEvent?._id ? String(webhookEvent._id) : null,
   };
 }
 

@@ -6,6 +6,7 @@ const {
   verifyPayment,
   handleCallback,
   handleWebhook,
+  reconcileDeposits,
 } = require("../controllers/paystack.controller");
 
 const {
@@ -16,5 +17,6 @@ router.post("/initialize", protect, initializePayment);
 router.post("/verify", protect, verifyPayment);
 router.get("/callback", handleCallback);
 router.post("/webhook", handleWebhook);
+router.post("/reconcile", protect, reconcileDeposits);
 
 module.exports = router;

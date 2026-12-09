@@ -6,6 +6,10 @@ const Transaction = require("../models/transaction.model");
 const { postCredit } = require("../services/ledger.service");
 const paystackAdapter = require("../services/virtualAccountProviders/paystack.adapter");
 const {
+  resolveUniqueCustomer,
+  settleVerifiedVirtualAccountDeposit,
+} = require("../services/virtualAccountProviders/depositSettlement.service");
+const {
   handlePaystackWebhook: handlePaystackDvaWebhook,
 } = require("./virtualAccountWebhooks.controller");
 
@@ -293,13 +297,87 @@ const settlePaystackWalletFunding = async ({
     };
   }
 
-  // If Paystack's verified record reveals this is a Dedicated Virtual Account deposit,
-  // signal the caller to route it to the DVA settlement handler instead.
-  if (!expectedUserId && isDvaPayload(payment)) {
+  // If Paystack's verified record reveals this is a Dedicated Virtual Account deposit:
+  if (isDvaPayload(payment)) {
+    if (!expectedUserId) {
+      return {
+        ok: false,
+        routeToDva: true,
+        payment,
+      };
+    }
+    const receiverAccountNumber = String(
+      payment.authorization?.receiver_bank_account_number ||
+        payment.metadata?.receiver_account_number ||
+        ""
+    ).trim();
+    const { customer: resolvedCustomer } = await resolveUniqueCustomer({
+      provider: "PAYSTACK",
+      accountNumber: /^\d{10}$/.test(receiverAccountNumber) ? receiverAccountNumber : null,
+    });
+    if (!resolvedCustomer || String(resolvedCustomer._id) !== String(expectedUserId)) {
+      return {
+        ok: false,
+        statusCode: 403,
+        message: "This payment does not belong to the logged-in user.",
+      };
+    }
+    const amountKobo = Number(payment.amount);
+    const amountNgn = Number.isFinite(amountKobo) ? Math.round(amountKobo) / 100 : 0;
+    const status = String(payment.status || "").trim().toLowerCase();
+    const currency = String(payment.currency || "").trim().toUpperCase();
+    const verified =
+      status === "success" &&
+      currency === "NGN" &&
+      Number.isFinite(amountKobo) &&
+      amountKobo > 0;
+    if (!verified) {
+      return {
+        ok: false,
+        statusCode: 400,
+        nonSuccess: true,
+        message: "The payment was not successful.",
+      };
+    }
+    const outcome = await settleVerifiedVirtualAccountDeposit({
+      provider: "PAYSTACK",
+      eventKey: `reconcile:paystack:${cleanRef}`,
+      eventType: "charge.success",
+      paymentReference: String(payment.reference || cleanRef).trim(),
+      verifiedPayment: {
+        verified: true,
+        provider: "PAYSTACK",
+        reference: String(payment.reference || cleanRef).trim(),
+        status,
+        currency,
+        channel: "dedicated_nuban",
+        amount: amountNgn,
+        fees: Number.isFinite(Number(payment.fees)) ? Math.round(Number(payment.fees)) / 100 : 0,
+        accountNumber: /^\d{10}$/.test(receiverAccountNumber) ? receiverAccountNumber : null,
+        customerCode: String(payment.customer?.customer_code || "").trim() || null,
+        rawData: payment,
+      },
+      rawPayload: JSON.stringify({ source: "verify_api", reference: cleanRef }),
+      signature: "verify_api",
+      parsedPayload: {
+        source: "verify_api",
+        reference: cleanRef,
+        channel: "dedicated_nuban",
+        currency,
+      },
+    });
+    const refreshedUser = await User.findById(expectedUserId).select("walletBalance");
     return {
-      ok: false,
-      routeToDva: true,
-      payment,
+      ok: true,
+      statusCode: 200,
+      alreadyProcessed: !outcome.credited,
+      credited: outcome.credited,
+      message: outcome.credited
+        ? `₦${amountNgn.toFixed(2)} was added to your wallet.`
+        : "This wallet funding payment has already been processed.",
+      walletBalance: refreshedUser?.walletBalance || outcome.walletBalance || 0,
+      amount: amountNgn,
+      reference: cleanRef,
     };
   }
 
@@ -741,6 +819,169 @@ exports.handleWebhook = async (req, res) => {
     return res.status(503).json({
       success: false,
       message: "Unable to process Paystack webhook right now.",
+    });
+  }
+};
+
+/**
+ * Reconciles one Paystack payment reference directly against Paystack's Verify API.
+ * Handles both Dedicated Virtual Account (`dedicated_nuban`) and checkout (`WALLET_FUNDING`) deposits.
+ * Never credits unless Paystack's live Verify API explicitly confirms `status === "success"` and `currency === "NGN"`.
+ */
+const reconcileSinglePaystackReference = async (reference) => {
+  const cleanRef = String(reference || "").trim();
+  if (!cleanRef) {
+    return { reference: "", status: "INVALID_REFERENCE", credited: false };
+  }
+
+  const payment = await fetchVerifiedPaystackPayment(cleanRef);
+  if (!payment) {
+    return { reference: cleanRef, status: "NOT_FOUND_ON_PAYSTACK", credited: false };
+  }
+
+  const status = String(payment.status || "").trim().toLowerCase();
+  const currency = String(payment.currency || "").trim().toUpperCase();
+  if (status !== "success" || currency !== "NGN") {
+    return {
+      reference: cleanRef,
+      status: "NOT_SUCCESSFUL",
+      providerStatus: status,
+      currency,
+      credited: false,
+    };
+  }
+
+  if (isDvaPayload(payment)) {
+    const receiverAccountNumber = String(
+      payment.authorization?.receiver_bank_account_number ||
+        payment.metadata?.receiver_account_number ||
+        ""
+    ).trim();
+    const amountKobo = Number(payment.amount);
+    const amountNgn = Number.isFinite(amountKobo) ? Math.round(amountKobo) / 100 : 0;
+    const outcome = await settleVerifiedVirtualAccountDeposit({
+      provider: "PAYSTACK",
+      eventKey: `reconcile:paystack:${cleanRef}`,
+      eventType: "charge.success",
+      paymentReference: String(payment.reference || cleanRef).trim(),
+      verifiedPayment: {
+        verified: true,
+        provider: "PAYSTACK",
+        reference: String(payment.reference || cleanRef).trim(),
+        status,
+        currency,
+        channel: "dedicated_nuban",
+        amount: amountNgn,
+        fees: Number.isFinite(Number(payment.fees)) ? Math.round(Number(payment.fees)) / 100 : 0,
+        accountNumber: /^\d{10}$/.test(receiverAccountNumber) ? receiverAccountNumber : null,
+        customerCode: String(payment.customer?.customer_code || "").trim() || null,
+        rawData: payment,
+      },
+      rawPayload: JSON.stringify({ source: "reconcile_api", reference: cleanRef }),
+      signature: "reconcile_api",
+      parsedPayload: {
+        source: "reconcile_api",
+        reference: cleanRef,
+        channel: "dedicated_nuban",
+        currency,
+      },
+    });
+    return {
+      reference: cleanRef,
+      channel: "dedicated_nuban",
+      amount: amountNgn,
+      status: outcome.status,
+      credited: outcome.credited,
+      transactionId: outcome.transactionId || null,
+      reason: outcome.reason || null,
+    };
+  }
+
+  const result = await settlePaystackWalletFunding({
+    reference: cleanRef,
+    requirePurposeForServerEvent: true,
+  });
+  return {
+    reference: cleanRef,
+    channel: String(payment.channel || "checkout"),
+    amount: result.amount || Number(payment.amount) / 100,
+    status: result.ok
+      ? result.credited
+        ? "CREDITED"
+        : "ALREADY_PROCESSED"
+      : "SKIPPED",
+    credited: Boolean(result.credited),
+    reason: result.ok ? null : result.message,
+  };
+};
+
+exports.reconcileSinglePaystackReference = reconcileSinglePaystackReference;
+
+/**
+ * POST /api/paystack/reconcile
+ * Head Office / Super Admin endpoint to verify and recover previously successful,
+ * uncredited Paystack deposits directly against Paystack's Verify API.
+ */
+exports.reconcileDeposits = async (req, res) => {
+  try {
+    const role = String(req.user?.role || "").trim().toUpperCase();
+    if (!["SUPER_ADMIN", "HEAD_OFFICE", "ADMIN"].includes(role)) {
+      return res.status(403).json({
+        success: false,
+        message: "Only authorized Head Office administrators can reconcile Paystack deposits.",
+      });
+    }
+
+    let references = Array.isArray(req.body?.references)
+      ? req.body.references.map((r) => String(r || "").trim()).filter(Boolean)
+      : [];
+
+    if (references.length === 0) {
+      const limit = Math.min(Math.max(Number(req.body?.limit) || 25, 1), 50);
+      const secretKey = getSecretKey();
+      const listResp = await axios.get(`${PAYSTACK_BASE_URL}/transaction`, {
+        headers: { Authorization: `Bearer ${secretKey}` },
+        params: { status: "success", perPage: limit },
+        timeout: 30000,
+      });
+      const rows = Array.isArray(listResp.data?.data) ? listResp.data.data : [];
+      references = rows
+        .map((row) => String(row?.reference || "").trim())
+        .filter(Boolean);
+    }
+
+    const uniqueRefs = [...new Set(references)].slice(0, 50);
+    const results = [];
+    for (const ref of uniqueRefs) {
+      try {
+        results.push(await reconcileSinglePaystackReference(ref));
+      } catch (error) {
+        results.push({
+          reference: ref,
+          status: "FAILED",
+          credited: false,
+          reason: error.statusCode === 409 ? "REFERENCE_CONFLICT" : "RECONCILIATION_ERROR",
+        });
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      checked: results.length,
+      creditedCount: results.filter((r) => r.credited).length,
+      alreadyProcessedCount: results.filter((r) => r.status === "ALREADY_PROCESSED").length,
+      results,
+    });
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "paystack.reconcile.failed",
+        category: error.response ? "PROVIDER_REQUEST_FAILED" : "RECONCILE_FAILED",
+      })
+    );
+    return res.status(502).json({
+      success: false,
+      message: "Unable to reconcile Paystack deposits right now.",
     });
   }
 };

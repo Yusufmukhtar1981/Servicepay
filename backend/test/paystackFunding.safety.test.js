@@ -289,3 +289,166 @@ test("POST /api/paystack/webhook routes dedicated_nuban DVA deposits to DVA sett
     paystackAdapter.verifyTransactionPayment = origVerify;
   }
 });
+
+test("DVA settlement succeeds atomically and stays idempotent even if VirtualAccountWebhookEvent hits Atlas collection limit", async () => {
+  await User.updateOne(
+    { _id: customer._id },
+    {
+      $set: {
+        "virtualAccountsByProvider.PAYSTACK": {
+          provider: "PAYSTACK",
+          bankName: "Wema Bank",
+          accountNumber: "8208876117",
+          accountName: "Isolated Funding Fixture",
+          status: "ACTIVE",
+        },
+      },
+    }
+  );
+  const dvaPayload = {
+    event: "charge.success",
+    data: {
+      id: 998888,
+      reference: "ps-dva-atlas-limit-001",
+      channel: "dedicated_nuban",
+      amount: 11000,
+      currency: "NGN",
+      authorization: { receiver_bank_account_number: "8208876117" },
+    },
+  };
+  const paystackAdapter = require("../services/virtualAccountProviders/paystack.adapter");
+  const origVerify = paystackAdapter.verifyTransactionPayment;
+  const origCreate = VirtualAccountWebhookEvent.create;
+  paystackAdapter.verifyTransactionPayment = async () => ({
+    verified: true,
+    provider: "PAYSTACK",
+    reference: "ps-dva-atlas-limit-001",
+    status: "success",
+    currency: "NGN",
+    channel: "dedicated_nuban",
+    amount: 110,
+    fees: 0,
+    accountNumber: "8208876117",
+    customerCode: "CUS_limit",
+    rawData: dvaPayload.data,
+  });
+  VirtualAccountWebhookEvent.create = async () => {
+    throw new Error("cannot create a new collection -- you are currently using 500 of 500 collections");
+  };
+  try {
+    const first = await invokeWebhook(dvaPayload);
+    assert.equal(first.code, 200);
+    assert.equal(first.body.credited, true);
+    assert.equal((await User.findById(customer._id)).walletBalance, 1110);
+
+    const replay = await invokeWebhook(dvaPayload);
+    assert.equal(replay.code, 200);
+    assert.equal(replay.body.credited, false);
+    assert.equal((await User.findById(customer._id)).walletBalance, 1110);
+    assert.equal(await Transaction.countDocuments({ providerReference: "ps-dva-atlas-limit-001" }), 1);
+    assert.equal(await Ledger.countDocuments(), 1);
+  } finally {
+    paystackAdapter.verifyTransactionPayment = origVerify;
+    VirtualAccountWebhookEvent.create = origCreate;
+  }
+});
+
+test("POST /api/paystack/verify recovers uncredited DVA deposit for owner and rejects other users", async () => {
+  await User.updateOne(
+    { _id: customer._id },
+    {
+      $set: {
+        "virtualAccountsByProvider.PAYSTACK": {
+          provider: "PAYSTACK",
+          bankName: "Wema Bank",
+          accountNumber: "8208872494",
+          accountName: "Isolated Funding Fixture",
+          status: "ACTIVE",
+        },
+      },
+    }
+  );
+  payment = {
+    id: 777001,
+    reference: "ps-dva-verify-recover-001",
+    status: "success",
+    amount: 100000,
+    currency: "NGN",
+    channel: "dedicated_nuban",
+    authorization: { receiver_bank_account_number: "8208872494" },
+    metadata: { receiver_account_number: "8208872494" },
+  };
+  const wrongUser = await invoke({ _id: new mongoose.Types.ObjectId() }, "ps-dva-verify-recover-001");
+  assert.equal(wrongUser.code, 403);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1000);
+
+  const ownerRes = await invoke(customer, "ps-dva-verify-recover-001");
+  assert.equal(ownerRes.code, 200);
+  assert.equal(ownerRes.body.alreadyProcessed, false);
+  assert.equal((await User.findById(customer._id)).walletBalance, 2000);
+
+  const repeatRes = await invoke(customer, "ps-dva-verify-recover-001");
+  assert.equal(repeatRes.code, 200);
+  assert.equal(repeatRes.body.alreadyProcessed, true);
+  assert.equal((await User.findById(customer._id)).walletBalance, 2000);
+  assert.equal(await Ledger.countDocuments(), 1);
+});
+
+test("POST /api/paystack/reconcile enforces admin role and recovers uncredited deposits idempotently", async () => {
+  await User.updateOne(
+    { _id: customer._id },
+    {
+      $set: {
+        "virtualAccountsByProvider.PAYSTACK": {
+          provider: "PAYSTACK",
+          bankName: "Wema Bank",
+          accountNumber: "8208876117",
+          accountName: "Isolated Funding Fixture",
+          status: "ACTIVE",
+        },
+      },
+    }
+  );
+  payment = {
+    id: 777002,
+    reference: "ps-dva-reconcile-001",
+    status: "success",
+    amount: 20000,
+    currency: "NGN",
+    channel: "dedicated_nuban",
+    authorization: { receiver_bank_account_number: "8208876117" },
+    metadata: { receiver_account_number: "8208876117" },
+  };
+  const makeRes = () => ({
+    code: null, body: null,
+    status(c) { this.code = c; return this; },
+    json(b) { this.body = b; return this; },
+  });
+
+  const nonAdminRes = makeRes();
+  await controller.reconcileDeposits(
+    { user: { _id: customer._id, role: "CUSTOMER" }, body: { references: ["ps-dva-reconcile-001"] } },
+    nonAdminRes
+  );
+  assert.equal(nonAdminRes.code, 403);
+
+  const adminRes1 = makeRes();
+  await controller.reconcileDeposits(
+    { user: { _id: customer._id, role: "SUPER_ADMIN" }, body: { references: ["ps-dva-reconcile-001"] } },
+    adminRes1
+  );
+  assert.equal(adminRes1.code, 200);
+  assert.equal(adminRes1.body.creditedCount, 1);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1200);
+
+  const adminRes2 = makeRes();
+  await controller.reconcileDeposits(
+    { user: { _id: customer._id, role: "SUPER_ADMIN" }, body: { references: ["ps-dva-reconcile-001"] } },
+    adminRes2
+  );
+  assert.equal(adminRes2.code, 200);
+  assert.equal(adminRes2.body.creditedCount, 0);
+  assert.equal(adminRes2.body.alreadyProcessedCount, 1);
+  assert.equal((await User.findById(customer._id)).walletBalance, 1200);
+  assert.equal(await Ledger.countDocuments(), 1);
+});
