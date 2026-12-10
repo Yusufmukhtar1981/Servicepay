@@ -54,6 +54,10 @@ Future<Map<String, dynamic>?> authorizeFeatureTransaction(
       title: Text(title),
       content: Text(message),
       actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext, null),
+          child: const Text('Cancel'),
+        ),
         if (enrolled)
           TextButton.icon(
             onPressed: () => Navigator.pop(dialogContext, 'biometric'),

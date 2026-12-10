@@ -8,11 +8,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'forgot_password_screen.dart';
 import 'login_routing.dart';
+import 'email_security_code_dialog.dart';
 import 'register_screen.dart';
 import 'servicepay_theme.dart';
 import 'services/biometric_auth_service.dart';
 import 'services/session_store.dart';
 import 'services/login_identifier.dart';
+import 'services/transaction_authorization_service.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -41,6 +43,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool hidePassword = true;
   bool isLoading = false;
   bool biometricAvailable = false;
+  bool get _allowsBiometricSignIn => !widget.returnToCaller;
   late final BiometricAuthService _biometrics =
       widget.biometricService ?? BiometricAuthService();
 
@@ -57,6 +60,7 @@ class _LoginScreenState extends State<LoginScreen> {
     // Presentation only: the sign-in surface always uses the customer theme.
     ServicePayThemeSelection.select(ServicePayThemeAudience.customer);
     () async {
+      if (!_allowsBiometricSignIn) return;
       if (!await BiometricAuthService.hasEnrollmentMarker()) return;
       final available =
           await _biometrics.isSupported() && await _biometrics.isEnrolled();
@@ -65,18 +69,24 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _biometricLogin() async {
-    if (isLoading) return;
+    if (isLoading || !_allowsBiometricSignIn) return;
     setState(() => isLoading = true);
     try {
       final result = await _biometrics.login();
       if (result == null) {
-        showMessage('Biometric sign in was cancelled or is unavailable.');
+        showMessage(_biometrics.lastErrorMessage ??
+            'Biometric sign-in was cancelled or is unavailable. '
+                'Try again or use your password.');
         return;
       }
       // Keep profile/session state identical to a password login. In
       // particular, role routing alone must never leave stale customer data
       // in local storage after a biometric account switch.
-      await saveLoginData(result.token, result.user);
+      await saveLoginData(result.token, result.user,
+          refreshToken: result.refreshToken);
+      // Hydrate transaction biometric state in the background so enabled
+      // transaction approvals are ready immediately after restart.
+      unawaited(TransactionAuthorizationService.hydrateForSession(result.token));
       final role = loginRoleFromResponse(result.user, result.user);
       if (mounted) {
         Navigator.pushAndRemoveUntil(
@@ -293,8 +303,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> saveLoginData(
     String token,
-    Map<String, dynamic> user,
-  ) async {
+    Map<String, dynamic> user, {
+    String? refreshToken,
+  }) async {
     if (token.trim().isEmpty) {
       throw Exception(
         'Login token was not received.',
@@ -305,7 +316,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     await clearOldLoginData(prefs);
 
-    await SessionStore.writeToken(token);
+    await SessionStore.writeSession(token, refreshToken: refreshToken);
 
     await prefs.setString(
       'user_id',
@@ -518,11 +529,27 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      final Map<String, dynamic> result = Map<String, dynamic>.from(
+      var result = Map<String, dynamic>.from(
         decodedResponse,
       );
 
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 428 &&
+          result['code'] == 'LOGIN_EMAIL_OTP_REQUIRED' &&
+          result['challenge'] is String) {
+        if (!mounted) return;
+        final challenge = result['challenge'] as String;
+        passwordController.clear();
+        final verified = await showEmailSecurityCodeDialog(context, verify: (code) async {
+          final reply = await http.post(
+            Uri.parse('$baseUrl/auth/login/email-code'),
+            headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
+            body: jsonEncode({'challenge': challenge, 'code': code}),
+          ).timeout(const Duration(seconds: 20));
+          return Map<String, dynamic>.from(jsonDecode(reply.body) as Map);
+        });
+        if (verified == null || !mounted) return;
+        result = verified;
+      } else if (response.statusCode < 200 || response.statusCode >= 300) {
         final String serverMessage = result['message']?.toString().trim() ?? '';
 
         showMessage(
@@ -604,10 +631,10 @@ class _LoginScreenState extends State<LoginScreen> {
       await saveLoginData(
         token,
         user,
+        refreshToken:
+            result['refreshToken'] is String ? result['refreshToken'] : null,
       );
-      await SessionStore.writeSession(token,
-          refreshToken:
-              result['refreshToken'] is String ? result['refreshToken'] : null);
+      unawaited(TransactionAuthorizationService.hydrateForSession(token));
 
       if (!mounted) {
         return;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -29,12 +30,29 @@ class TransactionAuthorizationService {
   static const edupaySponsorContribution = 'EDUPAY_SPONSOR_CONTRIBUTION';
   static const edupayRepayment = 'EDUPAY_REPAYMENT';
 
-  /// Populated only by the security settings screen after a successful
-  /// server response for this device. Payments must remain PIN-only otherwise.
+  /// Populated after a successful server response for this device.
+  /// Payments must remain PIN-only otherwise.
   static bool transactionBiometricsEnabled = false;
+  static bool _authorizationInFlight = false;
 
   static void setTransactionBiometricsEnabled(bool enabled) {
     transactionBiometricsEnabled = enabled;
+  }
+
+  /// Hydrates the process-local flag after sign-in or app restart so enabled
+  /// transaction biometrics appear immediately without requiring a visit to
+  /// Security Settings first.
+  static Future<bool> hydrateForSession(String? token) async {
+    if (token == null || token.trim().isEmpty) {
+      setTransactionBiometricsEnabled(false);
+      return false;
+    }
+    if (!await BiometricAuthService.hasEnrollmentMarker()) {
+      setTransactionBiometricsEnabled(false);
+      return false;
+    }
+    return TransactionAuthorizationService()
+        .isTransactionAuthorizationEnabled(token.trim());
   }
 
   TransactionAuthorizationService({
@@ -42,13 +60,13 @@ class TransactionAuthorizationService {
     http.Client? client,
   })  : _biometrics = biometrics ?? BiometricAuthService(),
         _client = client ?? http.Client();
+
   final BiometricAuthService _biometrics;
   final http.Client _client;
   static const baseUrl = BiometricAuthService.baseUrl;
 
-  /// Refresh the server-backed flag before falling back to PIN. The static
-  /// value is only an optimization for the current process; it is not an
-  /// authorization decision and is never trusted by the backend.
+  String? get lastErrorMessage => _biometrics.lastErrorMessage;
+
   Future<bool> _refreshEnabled(String token) async {
     try {
       final settings = await _biometrics.settings(token);
@@ -65,9 +83,6 @@ class TransactionAuthorizationService {
     }
   }
 
-  /// Returns the server-backed authorization state for this device without
-  /// reading the biometric credential. The credential is only requested after
-  /// the user chooses biometrics for a specific transaction.
   Future<bool> isTransactionAuthorizationEnabled(String token) =>
       _refreshEnabled(token);
 
@@ -113,6 +128,10 @@ class TransactionAuthorizationService {
     required Map<String, dynamic> requestBody,
     required String idempotencyKey,
   }) async {
+    // Prevent duplicate concurrent authorization prompts/requests that would
+    // trigger server-side CREDENTIAL_REPLAY and revoke the trusted device.
+    if (_authorizationInFlight) return null;
+    _authorizationInFlight = true;
     try {
       if (!transactionBiometricsEnabled && !await _refreshEnabled(token)) {
         return null;
@@ -133,31 +152,41 @@ class TransactionAuthorizationService {
         idempotencyKey: idempotencyKey,
         body: requestBody,
       );
-      final response = await _client.post(
-        Uri.parse('$baseUrl/auth/biometric/grant'),
-        headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        },
-        body: jsonEncode({
-          'deviceId': deviceId,
-          'credential': credential,
-          'operation': operation,
-          'intentHash': hash,
-          'idempotencyKey': idempotencyKey,
-          'intent': requestBody,
-        }),
-      );
-      if (response.statusCode < 200 || response.statusCode >= 300) return null;
+      final response = await _client
+          .post(
+            Uri.parse('$baseUrl/auth/biometric/grant'),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'application/json',
+            },
+            body: jsonEncode({
+              'deviceId': deviceId,
+              'credential': credential,
+              'operation': operation,
+              'intentHash': hash,
+              'idempotencyKey': idempotencyKey,
+              'intent': requestBody,
+            }),
+          )
+          .timeout(BiometricAuthService.requestTimeout);
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        if (response.statusCode == 401 || response.statusCode == 404) {
+          setTransactionBiometricsEnabled(false);
+        }
+        return null;
+      }
       final data = jsonDecode(response.body) as Map<String, dynamic>;
       final nextCredential = data['credential']?.toString();
-      if (nextCredential != null) {
+      if (nextCredential != null && nextCredential.isNotEmpty) {
         await _biometrics.rotateCredential(nextCredential);
       }
       return data['biometricGrant']?.toString();
     } catch (_) {
       // Biometric authorization is optional; callers retain their PIN path.
       return null;
+    } finally {
+      _biometrics.clearTransientKey();
+      _authorizationInFlight = false;
     }
   }
 }

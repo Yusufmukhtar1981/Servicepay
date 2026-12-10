@@ -10,10 +10,12 @@ class BiometricSettingsScreen extends StatefulWidget {
     this.service,
     this.loadTimeout = const Duration(seconds: 12),
     this.isWeb,
+    this.reauthenticate,
   });
   final BiometricAuthService? service;
   final Duration loadTimeout;
   final bool? isWeb;
+  final Future<bool> Function()? reauthenticate;
   @override
   State<BiometricSettingsScreen> createState() =>
       _BiometricSettingsScreenState();
@@ -28,8 +30,10 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
   bool loading = true;
   bool loadFailed = false;
   bool webUnavailable = false;
+  bool updating = false;
   String? deviceId;
   String? error;
+  String? unavailableMessage;
 
   @override
   void initState() {
@@ -76,6 +80,7 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
           transactionEnabled = state.transactionEnabled;
           deviceId = state.remoteDeviceId ?? state.localDeviceId;
           error = state.error;
+          unavailableMessage = state.unavailableMessage;
         });
       }
     } catch (loadError) {
@@ -98,9 +103,12 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
   }
 
   Future<_LoadedBiometricSettings> _loadNativeSettings() async {
-    final available = await service.isSupported();
-    if (!available) {
-      return const _LoadedBiometricSettings(supported: false);
+    final BiometricCapabilityStatus cap = await service.checkCapability();
+    if (!cap.isAvailable) {
+      return _LoadedBiometricSettings(
+        supported: false,
+        unavailableMessage: cap.userMessage,
+      );
     }
     final token = await SessionStore.readToken();
     final remote = token == null ? null : await service.settings(token);
@@ -123,38 +131,84 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
   }
 
   Future<void> _toggle(bool transaction, bool value) async {
-    if (!supported) return;
-    final token = await SessionStore.readToken();
-    if (token == null) return;
-    var nextLogin = loginEnabled;
-    var nextTransaction = transactionEnabled;
-    if (transaction) {
-      nextTransaction = value;
-    } else {
-      nextLogin = value;
-    }
-    if (value && !await service.isEnrolled() && !await service.enroll(token)) {
+    if (!supported || updating) return;
+    setState(() {
+      updating = true;
+      error = null;
+    });
+    try {
+      var token = await SessionStore.readToken();
+      if (token == null) {
+        if (mounted)
+          setState(() => error = 'Sign in again to manage biometrics.');
+        return;
+      }
+      final nextLogin = transaction ? loginEnabled : value;
+      final nextTransaction = transaction ? value : transactionEnabled;
+      if (value && !await service.isEnrolled()) {
+        var enrolled = false;
+        try {
+          enrolled = await service.enroll(token);
+        } on BiometricPasswordRequired {
+          if (!mounted) return;
+          if (await widget.reauthenticate?.call() == true && mounted) {
+            token = await SessionStore.readToken();
+            if (token != null) enrolled = await service.enroll(token);
+          }
+        }
+        if (!enrolled || token == null) {
+          if (mounted) {
+            setState(() => error = service.lastErrorMessage ??
+                'Biometric setup was not completed. Sign in with your password '
+                    'and make sure an eligible biometric is enrolled in your phone settings.');
+          }
+          return;
+        }
+      }
+      final saved = !nextLogin && !nextTransaction
+          ? await service.revoke(token)
+          : await service.updateSettings(
+              token,
+              loginEnabled: nextLogin,
+              transactionEnabled: nextTransaction,
+            );
+      if (!saved) {
+        if (mounted) {
+          setState(() => error =
+              service.lastErrorMessage ??
+                  'The setting could not be saved. Try again.');
+        }
+        return;
+      }
+      await _load();
+    } catch (_) {
       if (mounted)
-        setState(() => error = 'Biometric enrollment was not completed.');
-      return;
+        setState(() => error = 'Unable to update biometrics. Try again.');
+    } finally {
+      if (mounted) setState(() => updating = false);
     }
-    if (!nextLogin && !nextTransaction) {
-      await service.revoke(token);
-    } else if (!await service.updateSettings(
-      token,
-      loginEnabled: nextLogin,
-      transactionEnabled: nextTransaction,
-    )) {
+  }
+
+  Future<void> _remove() async {
+    if (updating) return;
+    setState(() {
+      updating = true;
+      error = null;
+    });
+    try {
+      final token = await SessionStore.readToken();
+      if (token == null || !await service.revoke(token)) {
+        if (mounted)
+          setState(
+              () => error = 'The trusted device was not removed. Try again.');
+        return;
+      }
+      await _load();
+    } catch (_) {
       if (mounted)
-        setState(() => error = 'Unable to update trusted device settings.');
-      return;
-    }
-    if (mounted) {
-      setState(() {
-        loginEnabled = nextLogin;
-        transactionEnabled = nextTransaction;
-        error = null;
-      });
+        setState(() => error = 'The trusted device could not be removed.');
+    } finally {
+      if (mounted) setState(() => updating = false);
     }
   }
 
@@ -187,8 +241,7 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
                         ),
                       ),
                     ] else if (error != null)
-                      Text(error!,
-                          style: TextStyle(color: Color(0xFFEA9A9A))),
+                      Text(error!, style: TextStyle(color: Color(0xFFEA9A9A))),
                     if (webUnavailable)
                       const Card(
                         child: Padding(
@@ -199,11 +252,12 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
                         ),
                       )
                     else if (!supported && !loadFailed)
-                      const Card(
+                      Card(
                         child: Padding(
-                          padding: EdgeInsets.all(16),
+                          padding: const EdgeInsets.all(16),
                           child: Text(
-                            'Biometrics are unavailable on this device. You can continue using your password and transaction PIN.',
+                            unavailableMessage ??
+                                'Biometrics are unavailable on this device. You can continue using your password and transaction PIN.',
                           ),
                         ),
                       ),
@@ -214,7 +268,9 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
                           'Use fingerprint or face unlock to sign in',
                         ),
                         value: loginEnabled,
-                        onChanged: supported ? (v) => _toggle(false, v) : null,
+                        onChanged: supported && !updating
+                            ? (v) => _toggle(false, v)
+                            : null,
                       ),
                       SwitchListTile(
                         title: const Text('Biometric transaction approval'),
@@ -222,7 +278,9 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
                           'Approve supported transactions without entering your PIN',
                         ),
                         value: transactionEnabled,
-                        onChanged: supported ? (v) => _toggle(true, v) : null,
+                        onChanged: supported && !updating
+                            ? (v) => _toggle(true, v)
+                            : null,
                       ),
                     ],
                     if (deviceId != null)
@@ -233,16 +291,7 @@ class _BiometricSettingsScreenState extends State<BiometricSettingsScreen> {
                           'This device • ${deviceId!.substring(0, deviceId!.length > 8 ? 8 : deviceId!.length)}…',
                         ),
                         trailing: TextButton(
-                          onPressed: () async {
-                            final token = await SessionStore.readToken();
-                            if (token != null) await service.revoke(token);
-                            if (mounted)
-                              setState(() {
-                                loginEnabled = false;
-                                transactionEnabled = false;
-                                deviceId = null;
-                              });
-                          },
+                          onPressed: updating ? null : _remove,
                           child: const Text('Remove'),
                         ),
                       ),
@@ -260,6 +309,7 @@ class _LoadedBiometricSettings {
     this.localDeviceId,
     this.remoteDeviceId,
     this.error,
+    this.unavailableMessage,
   });
 
   final bool supported;
@@ -268,4 +318,5 @@ class _LoadedBiometricSettings {
   final String? localDeviceId;
   final String? remoteDeviceId;
   final String? error;
+  final String? unavailableMessage;
 }
