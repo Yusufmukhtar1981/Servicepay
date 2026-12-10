@@ -40,6 +40,14 @@ class _PropertyAgentDashboardScreenState
   List<Map<String, dynamic>> _payments = <Map<String, dynamic>>[];
   Map<String, dynamic> _pricing = <String, dynamic>{};
 
+  static const List<String> _kycIdTypes = <String>[
+    'NIN',
+    'CAC',
+    'Voter Card',
+    "Driver's License",
+    'International Passport',
+  ];
+
   // Registration / Profile controllers
   String _accountType = 'AGENT';
   final TextEditingController _fullNameCtrl = TextEditingController();
@@ -48,9 +56,12 @@ class _PropertyAgentDashboardScreenState
   final TextEditingController _whatsappCtrl = TextEditingController();
   final TextEditingController _emailCtrl = TextEditingController();
   final TextEditingController _officeCtrl = TextEditingController();
-  final TextEditingController _kycIdTypeCtrl = TextEditingController();
+  String _kycIdType = 'NIN';
+  final TextEditingController _kycIdNumberCtrl = TextEditingController();
   String _profilePhotoUrl = '';
   String _kycDocUrl = '';
+  bool _uploadingProfilePhoto = false;
+  bool _uploadingKycDoc = false;
   bool _savingProfile = false;
 
   @override
@@ -70,7 +81,7 @@ class _PropertyAgentDashboardScreenState
     _whatsappCtrl.dispose();
     _emailCtrl.dispose();
     _officeCtrl.dispose();
-    _kycIdTypeCtrl.dispose();
+    _kycIdNumberCtrl.dispose();
     super.dispose();
   }
 
@@ -105,7 +116,9 @@ class _PropertyAgentDashboardScreenState
           _whatsappCtrl.text = agent['whatsappNumber']?.toString() ?? '';
           _emailCtrl.text = agent['email']?.toString() ?? '';
           _officeCtrl.text = agent['officeAddress']?.toString() ?? '';
-          _kycIdTypeCtrl.text = agent['kycIdType']?.toString() ?? '';
+          final String savedIdType = agent['kycIdType']?.toString() ?? '';
+          _kycIdType = _kycIdTypes.contains(savedIdType) ? savedIdType : 'NIN';
+          _kycIdNumberCtrl.text = agent['kycIdNumber']?.toString() ?? '';
           _profilePhotoUrl = agent['profilePhotoUrl']?.toString() ?? '';
           _kycDocUrl = agent['kycDocumentUrl']?.toString() ?? '';
         }
@@ -126,6 +139,8 @@ class _PropertyAgentDashboardScreenState
   }
 
   Future<void> _uploadProfileImage(String purpose) async {
+    final bool isKyc = purpose == 'kyc';
+    if (isKyc ? _uploadingKycDoc : _uploadingProfilePhoto) return;
     try {
       final XFile? picked = await ImagePicker().pickImage(
         source: ImageSource.gallery,
@@ -133,6 +148,19 @@ class _PropertyAgentDashboardScreenState
       );
       if (picked == null) return;
       final Uint8List bytes = await picked.readAsBytes();
+      if (bytes.length > 5 * 1024 * 1024) {
+        _snack('Image is too large. Choose a JPEG, PNG, or WEBP photo under 5 MB.', error: true);
+        return;
+      }
+      if (mounted) {
+        setState(() {
+          if (isKyc) {
+            _uploadingKycDoc = true;
+          } else {
+            _uploadingProfilePhoto = true;
+          }
+        });
+      }
       final String name = picked.name;
       final String mime = name.toLowerCase().endsWith('.png')
           ? 'image/png'
@@ -145,46 +173,93 @@ class _PropertyAgentDashboardScreenState
         mimeType: mime,
         purpose: purpose,
       );
+      final String uploadedUrl = res['url']?.toString().trim() ?? '';
+      if (!uploadedUrl.startsWith('https://')) {
+        throw const PropertiesApiException(
+          'Upload did not return a valid secure image URL. Please try again.',
+        );
+      }
       if (!mounted) return;
       setState(() {
-        if (purpose == 'kyc') {
-          _kycDocUrl = res['url']?.toString() ?? '';
+        if (isKyc) {
+          _kycDocUrl = uploadedUrl;
         } else {
-          _profilePhotoUrl = res['url']?.toString() ?? '';
+          _profilePhotoUrl = uploadedUrl;
         }
       });
-      _snack(purpose == 'kyc' ? 'KYC ID photo uploaded.' : 'Profile photo uploaded.');
+      _snack(isKyc ? 'KYC document uploaded successfully.' : 'Profile photo uploaded successfully.');
     } catch (e) {
       if (mounted) _snack(e.toString(), error: true);
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (isKyc) {
+            _uploadingKycDoc = false;
+          } else {
+            _uploadingProfilePhoto = false;
+          }
+        });
+      }
     }
   }
 
   Future<void> _saveAgentProfile() async {
-    if (_fullNameCtrl.text.trim().length < 2 || _phoneCtrl.text.trim().length < 7) {
-      _snack('Enter your full name and valid phone number.', error: true);
+    final String fullName = _fullNameCtrl.text.trim();
+    final String phone = _phoneCtrl.text.trim();
+    final String email = _emailCtrl.text.trim();
+    final String idNumber = _kycIdNumberCtrl.text.trim();
+
+    if (fullName.length < 2) {
+      _snack('Enter your full name (at least 2 characters).', error: true);
       return;
     }
+    if (phone.length < 7) {
+      _snack('Enter a valid public phone number.', error: true);
+      return;
+    }
+    if (email.isNotEmpty && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
+      _snack('Enter a valid business email address.', error: true);
+      return;
+    }
+    if (idNumber.length < 4) {
+      _snack('Enter your $_kycIdType ID number.', error: true);
+      return;
+    }
+    if (!_registered) {
+      if (_profilePhotoUrl.isEmpty) {
+        _snack('Please upload your profile photo before submitting.', error: true);
+        return;
+      }
+      if (_kycDocUrl.isEmpty) {
+        _snack('Please upload your KYC verification document before submitting.', error: true);
+        return;
+      }
+    }
+
     setState(() => _savingProfile = true);
     try {
-      await _api.registerOrUpdateAgent(<String, dynamic>{
+      final Map<String, dynamic> saved = await _api.registerOrUpdateAgent(<String, dynamic>{
         'accountType': _accountType,
-        'fullName': _fullNameCtrl.text.trim(),
+        'fullName': fullName,
         'businessName': _businessCtrl.text.trim(),
-        'phone': _phoneCtrl.text.trim(),
+        'phone': phone,
         'whatsappNumber': _whatsappCtrl.text.trim().isEmpty
-            ? _phoneCtrl.text.trim()
+            ? phone
             : _whatsappCtrl.text.trim(),
-        'email': _emailCtrl.text.trim(),
+        'email': email,
         'officeAddress': _officeCtrl.text.trim(),
-        'kycIdType': _kycIdTypeCtrl.text.trim(),
+        'kycIdType': _kycIdType,
+        'kycIdNumber': idNumber,
         if (_profilePhotoUrl.isNotEmpty) 'profilePhotoUrl': _profilePhotoUrl,
         if (_kycDocUrl.isNotEmpty) 'kycDocumentUrl': _kycDocUrl,
       });
       if (!mounted) return;
+      final String code = saved['agentCode']?.toString() ?? '';
+      final String roleLabel = _accountType == 'OWNER' ? 'Property Owner' : 'Property Agent';
       _snack(
         _registered
-            ? 'Agent profile updated.'
-            : 'Profile created! Verification badge will activate once Head Office approves.',
+            ? '$roleLabel profile updated.'
+            : '$roleLabel registered${code.isNotEmpty ? ' ($code)' : ''}! Status: Pending Head Office verification.',
       );
       await _loadDashboard();
     } catch (e) {
@@ -1153,6 +1228,11 @@ class _PropertyAgentDashboardScreenState
   }
 
   Widget _buildProfileForm({required bool isRegistration}) {
+    final bool isOwner = _accountType == 'OWNER';
+    final String agentCode = _agent?['agentCode']?.toString() ?? '';
+    final String kycStatus = _agent?['kycStatus']?.toString() ?? 'PENDING';
+    final String rejectionReason = _agent?['rejectionReason']?.toString() ?? '';
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -1162,17 +1242,47 @@ class _PropertyAgentDashboardScreenState
             Text(
               isRegistration
                   ? 'Register as Property Agent or Owner'
-                  : 'Agent / Owner Profile',
+                  : (isOwner ? 'Property Owner Profile' : 'Property Agent Profile'),
               style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,
                 color: _ink,
               ),
             ),
+            if (!isRegistration && agentCode.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Chip(
+                    label: Text('${isOwner ? 'Owner ID' : 'Agent ID'}: $agentCode'),
+                    backgroundColor: const Color(0xFFECFDF5),
+                  ),
+                  Chip(
+                    label: Text('Verification: $kycStatus'),
+                    backgroundColor: kycStatus == 'VERIFIED'
+                        ? const Color(0xFFDCFCE7)
+                        : kycStatus == 'REJECTED'
+                            ? const Color(0xFFFEE2E2)
+                            : const Color(0xFFFEF3C7),
+                  ),
+                ],
+              ),
+            ],
+            if (!isRegistration && rejectionReason.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Rejection reason: $rejectionReason',
+                style: TextStyle(fontSize: 12, color: Colors.red.shade700, fontWeight: FontWeight.w600),
+              ),
+            ],
             const SizedBox(height: 6),
-            const Text(
-              'List houses, land, commercial spaces, and short-lets on ServicePay Properties. Head Office reviews verification before issuing the Verified Agent badge.',
-              style: TextStyle(fontSize: 13, color: _muted),
+            Text(
+              isOwner
+                  ? 'Register as a Property Owner to list and manage your own properties directly on ServicePay Properties.'
+                  : 'Register as a Property Agent to list houses, land, commercial spaces, and short-lets. Head Office reviews your KYC before enabling public listings and the Verified Agent badge.',
+              style: const TextStyle(fontSize: 13, color: _muted),
             ),
             const SizedBox(height: 14),
             SegmentedButton<String>(
@@ -1194,9 +1304,11 @@ class _PropertyAgentDashboardScreenState
             const SizedBox(height: 10),
             TextField(
               controller: _businessCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Business / Agency Name',
-                border: OutlineInputBorder(),
+              decoration: InputDecoration(
+                labelText: isOwner
+                    ? 'Business / Agency Name (Optional)'
+                    : 'Business / Agency Name',
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
@@ -1235,11 +1347,30 @@ class _PropertyAgentDashboardScreenState
               ),
             ),
             const SizedBox(height: 10),
-            TextField(
-              controller: _kycIdTypeCtrl,
+            DropdownButtonFormField<String>(
+              value: _kycIdType,
               decoration: const InputDecoration(
-                labelText: 'ID Type for Verification (e.g., NIN Slip, CAC, Voter Card)',
+                labelText: 'ID Document Type *',
                 border: OutlineInputBorder(),
+              ),
+              items: _kycIdTypes
+                  .map(
+                    (String type) => DropdownMenuItem<String>(
+                      value: type,
+                      child: Text(type),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (String? v) {
+                if (v != null) setState(() => _kycIdType = v);
+              },
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _kycIdNumberCtrl,
+              decoration: InputDecoration(
+                labelText: '$_kycIdType ID Number *',
+                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
@@ -1248,14 +1379,38 @@ class _PropertyAgentDashboardScreenState
               runSpacing: 8,
               children: [
                 OutlinedButton.icon(
-                  onPressed: () => _uploadProfileImage('profile'),
-                  icon: const Icon(Icons.person_pin_outlined, size: 18),
-                  label: Text(_profilePhotoUrl.isEmpty ? 'Upload Profile Photo' : 'Profile Photo ✓'),
+                  onPressed: _uploadingProfilePhoto ? null : () => _uploadProfileImage('profile'),
+                  icon: _uploadingProfilePhoto
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.person_pin_outlined, size: 18),
+                  label: Text(
+                    _uploadingProfilePhoto
+                        ? 'Uploading Photo...'
+                        : _profilePhotoUrl.isEmpty
+                            ? 'Upload Profile Photo *'
+                            : 'Profile Photo Uploaded ✓',
+                  ),
                 ),
                 OutlinedButton.icon(
-                  onPressed: () => _uploadProfileImage('kyc'),
-                  icon: const Icon(Icons.badge_outlined, size: 18),
-                  label: Text(_kycDocUrl.isEmpty ? 'Upload KYC ID Photo' : 'KYC Document ✓'),
+                  onPressed: _uploadingKycDoc ? null : () => _uploadProfileImage('kyc'),
+                  icon: _uploadingKycDoc
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.badge_outlined, size: 18),
+                  label: Text(
+                    _uploadingKycDoc
+                        ? 'Uploading KYC...'
+                        : _kycDocUrl.isEmpty
+                            ? 'Upload KYC Document *'
+                            : 'KYC Document Uploaded ✓',
+                  ),
                 ),
               ],
             ),
@@ -1265,7 +1420,9 @@ class _PropertyAgentDashboardScreenState
                 backgroundColor: _forestMid,
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
-              onPressed: _savingProfile ? null : _saveAgentProfile,
+              onPressed: (_savingProfile || _uploadingProfilePhoto || _uploadingKycDoc)
+                  ? null
+                  : _saveAgentProfile,
               child: _savingProfile
                   ? const SizedBox(
                       width: 18,

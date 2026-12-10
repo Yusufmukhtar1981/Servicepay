@@ -251,14 +251,29 @@ class PropertiesApi {
   Future<Map<String, dynamic>> registerOrUpdateAgent(
     Map<String, dynamic> payload,
   ) async {
-    final http.Response res = await _client
-        .post(
-          _uri('/agent/register'),
-          headers: await _headers(requireAuth: true),
-          body: jsonEncode(payload),
-        )
-        .timeout(_timeout);
-    return _decode(res);
+    try {
+      final http.Response res = await _client
+          .post(
+            _uri('/agent/register'),
+            headers: await _headers(requireAuth: true),
+            body: jsonEncode(payload),
+          )
+          .timeout(_timeout);
+      return _decode(res);
+    } on TimeoutException {
+      throw const PropertiesApiException(
+        'Registration timed out. Please check your internet connection and try again.',
+        statusCode: 408,
+        code: 'NETWORK_TIMEOUT',
+      );
+    } on PropertiesApiException {
+      rethrow;
+    } catch (_) {
+      throw const PropertiesApiException(
+        'Network error while saving your profile. Please check your connection and try again.',
+        code: 'NETWORK_ERROR',
+      );
+    }
   }
 
   Future<Map<String, dynamic>> createListing(Map<String, dynamic> payload) async {
