@@ -355,6 +355,24 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // Optional Workforce Management metadata (existing staff continue working without backfill)
+    workforceStaffId: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      sparse: true,
+      default: undefined,
+    },
+    dateAppointed: {
+      type: Date,
+      default: null,
+    },
+    reportingManagerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+
     zonalManagerId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

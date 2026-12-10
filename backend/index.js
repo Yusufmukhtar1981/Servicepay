@@ -336,6 +336,7 @@ app.use("/api/admin/profit-analytics", require("./routes/adminProfitAnalytics.ro
 app.use("/api/properties", require("./routes/properties.routes"));
 app.use("/api/admin/properties", require("./routes/adminProperties.routes"));
 app.use("/api/admin/transaction-performance", require("./routes/adminTransactionPerformance.routes"));
+app.use("/api/admin/workforce", require("./routes/adminWorkforce.routes"));
 // Optional company-expense storage is provisioned by an approved operator only.
 // Its routes fail closed independently; startup never creates its collections.
 app.use("/api/admin/expense-management", require("./routes/expenseManagement.routes"));
