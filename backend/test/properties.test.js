@@ -284,3 +284,94 @@ test("Admin Properties routes reject unauthenticated users with 401", async () =
     server.close();
   }
 });
+
+test("Agent & Owner registration generate unique codes, separate ID type/number, allow optional owner businessName, and prevent duplicate profiles on retry", async () => {
+  const origFindOne = PropertyAgent.findOne;
+  const origCreate = PropertyAgent.create;
+  const store = new Map();
+
+  PropertyAgent.findOne = async ({ user }) => {
+    const doc = store.get(String(user));
+    if (!doc) return null;
+    doc.save = async () => doc;
+    doc.toObject = () => ({ ...doc });
+    return doc;
+  };
+  PropertyAgent.create = async (payload) => {
+    const doc = { _id: oid(), ...payload };
+    doc.toObject = () => ({ ...doc });
+    store.set(String(payload.user), doc);
+    return doc;
+  };
+
+  try {
+    // A. New Property Agent registration
+    const agentUser = { _id: oid(), email: "agent@example.com" };
+    const agent = await propertiesService.registerOrUpdateAgentProfile(agentUser, {
+      accountType: "AGENT",
+      fullName: "Musa Ibrahim",
+      businessName: "Arewa Homes",
+      phone: "08031234567",
+      whatsappNumber: "08031234567",
+      email: "musa@arewahomes.ng",
+      officeAddress: "14 Ahmadu Bello Way, Kaduna",
+      kycIdType: "NIN",
+      kycIdNumber: "12345678901",
+      profilePhotoUrl: "https://res.cloudinary.com/demo/image/upload/v1/profile.jpg",
+      kycDocumentUrl: "https://res.cloudinary.com/demo/image/upload/v1/kyc.jpg",
+    });
+    assert.match(agent.agentCode, /^SPA-/);
+    assert.equal(agent.kycStatus, "PENDING");
+    assert.equal(agent.verificationBadge, false);
+    assert.equal(agent.publicListingEnabled, false);
+    assert.equal(agent.kycIdType, "NIN");
+    assert.equal(agent.kycIdNumber, "12345678901");
+
+    // C. Existing user registration retry updates existing record without duplicate
+    const retried = await propertiesService.registerOrUpdateAgentProfile(agentUser, {
+      accountType: "AGENT",
+      fullName: "Musa Ibrahim Updated",
+      businessName: "Arewa Homes Ltd",
+      phone: "08031234567",
+      kycIdType: "Driver's License",
+      kycIdNumber: "DL-998877",
+    });
+    assert.equal(retried.agentCode, agent.agentCode);
+    assert.equal(retried.fullName, "Musa Ibrahim Updated");
+    assert.equal(retried.kycIdType, "Driver's License");
+    assert.equal(retried.kycIdNumber, "DL-998877");
+    assert.equal(store.size, 1);
+
+    // B. New Property Owner registration without businessName
+    const ownerUser = { _id: oid(), email: "owner@example.com" };
+    const owner = await propertiesService.registerOrUpdateAgentProfile(ownerUser, {
+      accountType: "OWNER",
+      fullName: "Amina Yusuf",
+      businessName: "",
+      phone: "08098765432",
+      kycIdType: "Voter Card",
+      kycIdNumber: "VC-44556677",
+      profilePhotoUrl: "https://res.cloudinary.com/demo/image/upload/v1/owner.jpg",
+      kycDocumentUrl: "https://res.cloudinary.com/demo/image/upload/v1/owner-kyc.jpg",
+    });
+    assert.match(owner.agentCode, /^SPO-/);
+    assert.equal(owner.businessName, "");
+    assert.equal(owner.kycStatus, "PENDING");
+    assert.equal(owner.verificationBadge, false);
+
+    // I. Invalid form submission rejected clearly
+    await assert.rejects(
+      () =>
+        propertiesService.registerOrUpdateAgentProfile(ownerUser, {
+          accountType: "OWNER",
+          fullName: "Amina Yusuf",
+          phone: "08098765432",
+          kycIdType: "Fake ID",
+        }),
+      /Invalid ID document type/
+    );
+  } finally {
+    PropertyAgent.findOne = origFindOne;
+    PropertyAgent.create = origCreate;
+  }
+});

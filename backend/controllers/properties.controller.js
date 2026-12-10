@@ -2,14 +2,59 @@ const propertiesService = require("../services/properties.service");
 const propertyMedia = require("../services/propertyMedia.service");
 
 function handleError(res, err) {
+  if (err?.name === "ValidationError") {
+    const first = Object.values(err.errors || {})[0];
+    return res.status(400).json({
+      success: false,
+      code: "VALIDATION_ERROR",
+      message: first?.message || "Please check your submitted property information and try again.",
+    });
+  }
+  if (err?.code === 11000) {
+    return res.status(409).json({
+      success: false,
+      code: "DUPLICATE_RECORD",
+      message: "A matching profile or record already exists. Refresh your dashboard and try again.",
+    });
+  }
+  if (err?.code === "STORAGE_NOT_PROVISIONED") {
+    console.error("PROPERTIES STORAGE NOT PROVISIONED:", err.message);
+    return res.status(503).json({
+      success: false,
+      code: "STORAGE_NOT_PROVISIONED",
+      message: "Properties storage is being initialized. Please try again shortly.",
+    });
+  }
+  if (err?.code === "LIMIT_FILE_SIZE") {
+    return res.status(400).json({
+      success: false,
+      code: "FILE_TOO_LARGE",
+      message: "Uploaded file is too large. Images must be 5 MB or smaller.",
+    });
+  }
+  if (err?.http_code && err.http_code >= 400) {
+    console.error("PROPERTIES CLOUDINARY ERROR:", err.http_code, err.message);
+    return res.status(502).json({
+      success: false,
+      code: "UPLOAD_PROVIDER_ERROR",
+      message: "Image upload failed at the storage provider. Please retry with a valid JPEG, PNG, or WEBP photo.",
+    });
+  }
   const status = err?.statusCode || 500;
   if (status >= 500) {
-    console.error("PROPERTIES API ERROR:", err.message);
+    console.error("PROPERTIES API ERROR:", {
+      code: err?.code || "INTERNAL_ERROR",
+      name: err?.name || "Error",
+      message: err?.message || "Unknown error",
+    });
   }
   return res.status(status).json({
     success: false,
     code: err?.code || "PROPERTIES_ERROR",
-    message: status >= 500 ? "Unable to complete property request." : err.message,
+    message:
+      status >= 500
+        ? "We could not save your property request due to a server error. Please try again."
+        : err.message,
   });
 }
 

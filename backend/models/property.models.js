@@ -37,9 +37,23 @@ const PAYMENT_TERMS = [
   "INSTALLMENT",
   "NEGOTIABLE",
 ];
+const KYC_ID_TYPES = [
+  "NIN",
+  "CAC",
+  "Voter Card",
+  "Driver's License",
+  "International Passport",
+];
 
 const propertyAgentSchema = new mongoose.Schema(
   {
+    agentCode: {
+      type: String,
+      trim: true,
+      default: "",
+      maxlength: 32,
+      index: true,
+    },
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -61,6 +75,7 @@ const propertyAgentSchema = new mongoose.Schema(
     officeAddress: { type: String, trim: true, default: "", maxlength: 260 },
     profilePhotoUrl: { type: String, trim: true, default: "", maxlength: 600 },
     publicContactApproved: { type: Boolean, default: true },
+    publicListingEnabled: { type: Boolean, default: false, index: true },
     kycStatus: {
       type: String,
       enum: ["UNVERIFIED", "PENDING", "VERIFIED", "REJECTED"],
@@ -68,6 +83,7 @@ const propertyAgentSchema = new mongoose.Schema(
       index: true,
     },
     kycIdType: { type: String, trim: true, default: "", maxlength: 60 },
+    kycIdNumber: { type: String, trim: true, default: "", maxlength: 80 },
     kycDocumentUrl: { type: String, trim: true, default: "", maxlength: 600 },
     verificationBadge: { type: Boolean, default: false, index: true },
     status: {
@@ -424,6 +440,7 @@ module.exports = {
   VERIFICATION_STATUSES,
   FURNISHING_STATUSES,
   PAYMENT_TERMS,
+  KYC_ID_TYPES,
   PropertyAgent,
   Property,
   PropertyInquiry,

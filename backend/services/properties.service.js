@@ -8,6 +8,7 @@ const {
   AVAILABILITY_STATUSES,
   FURNISHING_STATUSES,
   PAYMENT_TERMS,
+  KYC_ID_TYPES,
   PropertyAgent,
   Property,
   PropertyInquiry,
@@ -45,6 +46,37 @@ function generatePropertyCode() {
   return `SPP-${y}${rand}`;
 }
 
+function generateAgentCode(accountType = "AGENT") {
+  const prefix = String(accountType).toUpperCase() === "OWNER" ? "SPO" : "SPA";
+  const rand = crypto.randomBytes(3).toString("hex").toUpperCase();
+  const y = new Date(Date.now() + 3600 * 1000).getUTCFullYear().toString().slice(-2);
+  return `${prefix}-${y}${rand}`;
+}
+
+function normalizeKycIdType(raw) {
+  const value = clean(raw, 60);
+  if (!value) return "";
+  const key = value.toLowerCase().replace(/[^a-z]/g, "");
+  if (key === "nin" || key === "ninslip" || key === "nationalid" || key === "nationalidentitynumber") {
+    return "NIN";
+  }
+  if (key === "cac" || key === "caccertificate") return "CAC";
+  if (key === "votercard" || key === "voterscard" || key === "pvc") return "Voter Card";
+  if (key === "driverslicense" || key === "driverlicense" || key === "drivinglicense") {
+    return "Driver's License";
+  }
+  if (key === "internationalpassport" || key === "passport") {
+    return "International Passport";
+  }
+  const exact = KYC_ID_TYPES.find((t) => t.toLowerCase() === value.toLowerCase());
+  if (exact) return exact;
+  throw serviceError(
+    `Invalid ID document type. Choose one of: ${KYC_ID_TYPES.join(", ")}.`,
+    400,
+    "INVALID_KYC_ID_TYPE"
+  );
+}
+
 async function notifySafe(payload) {
   try {
     if (!payload?.userId) return null;
@@ -77,6 +109,7 @@ function projectPublicAgent(agent) {
   const approved = agent.publicContactApproved !== false;
   return {
     id: String(agent._id),
+    agentCode: agent.agentCode || "",
     accountType: agent.accountType || "AGENT",
     fullName: agent.fullName || "",
     businessName: agent.businessName || "",
@@ -84,8 +117,12 @@ function projectPublicAgent(agent) {
     whatsappNumber: approved ? agent.whatsappNumber || agent.phone || "" : "",
     officeAddress: approved ? agent.officeAddress || "" : "",
     profilePhotoUrl: agent.profilePhotoUrl || "",
-    verificationBadge: agent.verificationBadge === true && agent.kycStatus === "VERIFIED",
+    verificationBadge:
+      agent.accountType === "AGENT" &&
+      agent.verificationBadge === true &&
+      agent.kycStatus === "VERIFIED",
     kycStatus: agent.kycStatus || "PENDING",
+    publicListingEnabled: Boolean(agent.publicListingEnabled),
   };
 }
 
@@ -409,49 +446,61 @@ async function getPropertyDetails(propertyId, viewerUser = null) {
 async function registerOrUpdateAgentProfile(user, body = {}) {
   const accountType = clean(body.accountType || "AGENT", 20).toUpperCase();
   if (!["AGENT", "OWNER"].includes(accountType)) {
-    throw serviceError("Account type must be AGENT or OWNER.");
+    throw serviceError("Account type must be AGENT or OWNER.", 400, "INVALID_ACCOUNT_TYPE");
   }
   const fullName = clean(body.fullName || user.fullName || user.name || "", 140);
   const phone = clean(body.phone || user.phone || "", 30);
   if (!fullName || fullName.length < 2) {
-    throw serviceError("Full name is required.");
+    throw serviceError("Full name is required (at least 2 characters).", 400, "INVALID_FULL_NAME");
   }
   if (!phone || phone.length < 7) {
-    throw serviceError("A valid phone number is required.");
+    throw serviceError("A valid public phone number is required.", 400, "INVALID_PHONE");
   }
+  const email = clean(body.email || user.email || "", 160).toLowerCase();
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw serviceError("Enter a valid business email address.", 400, "INVALID_EMAIL");
+  }
+  const kycIdType = normalizeKycIdType(body.kycIdType);
+  const kycIdNumber = clean(body.kycIdNumber, 80);
 
   const profilePhotoUrl = clean(body.profilePhotoUrl, 600);
   if (profilePhotoUrl && !isSafeHttpsUrl(profilePhotoUrl)) {
-    throw serviceError("Profile photo URL must be a valid HTTPS link.");
+    throw serviceError("Profile photo URL must be a valid HTTPS link.", 400, "INVALID_PHOTO_URL");
   }
   const kycDocumentUrl = clean(body.kycDocumentUrl, 600);
   if (kycDocumentUrl && !isSafeHttpsUrl(kycDocumentUrl)) {
-    throw serviceError("KYC document URL must be a valid HTTPS link.");
+    throw serviceError("KYC document URL must be a valid HTTPS link.", 400, "INVALID_KYC_URL");
   }
 
   const existing = await PropertyAgent.findOne({ user: user._id });
   if (existing) {
     if (existing.status === "SUSPENDED") {
       throw serviceError(
-        "Your Properties agent account is suspended. Contact ServicePay Head Office.",
+        "Your Properties account is suspended. Contact ServicePay Head Office.",
         403,
         "AGENT_SUSPENDED"
       );
     }
+    if (!existing.agentCode) {
+      existing.agentCode = generateAgentCode(accountType);
+    }
     existing.accountType = accountType;
     existing.fullName = fullName;
+    // Business/Agency name is optional for individual Property Owners
     existing.businessName = clean(body.businessName ?? existing.businessName, 160);
     existing.phone = phone;
     existing.whatsappNumber = clean(body.whatsappNumber ?? existing.whatsappNumber ?? phone, 30);
-    existing.email = clean(body.email ?? existing.email ?? user.email, 160).toLowerCase();
+    existing.email = email || existing.email || "";
     existing.officeAddress = clean(body.officeAddress ?? existing.officeAddress, 260);
     if (profilePhotoUrl) existing.profilePhotoUrl = profilePhotoUrl;
-    if (body.kycIdType !== undefined) existing.kycIdType = clean(body.kycIdType, 60);
+    if (body.kycIdType !== undefined) existing.kycIdType = kycIdType;
+    if (body.kycIdNumber !== undefined) existing.kycIdNumber = kycIdNumber;
     if (kycDocumentUrl) {
       existing.kycDocumentUrl = kycDocumentUrl;
       if (existing.kycStatus === "REJECTED" || existing.kycStatus === "UNVERIFIED") {
         existing.kycStatus = "PENDING";
         existing.verificationBadge = false;
+        existing.rejectionReason = "";
       }
     }
     if (body.publicContactApproved !== undefined) {
@@ -462,19 +511,23 @@ async function registerOrUpdateAgentProfile(user, body = {}) {
   }
 
   // New registrations NEVER start with verificationBadge=true; Admin must approve.
+  // Public listing permission is disabled for Agents until Head Office approval.
   const created = await PropertyAgent.create({
+    agentCode: generateAgentCode(accountType),
     user: user._id,
     accountType,
     fullName,
     businessName: clean(body.businessName, 160),
     phone,
     whatsappNumber: clean(body.whatsappNumber || phone, 30),
-    email: clean(body.email || user.email, 160).toLowerCase(),
+    email,
     officeAddress: clean(body.officeAddress, 260),
     profilePhotoUrl,
     publicContactApproved: body.publicContactApproved !== false,
+    publicListingEnabled: false,
     kycStatus: "PENDING",
-    kycIdType: clean(body.kycIdType, 60),
+    kycIdType,
+    kycIdNumber,
     kycDocumentUrl,
     verificationBadge: false,
     status: "ACTIVE",
@@ -1438,20 +1491,24 @@ async function moderateAgent(req, agentId, action, body = {}) {
 
   if (act === "VERIFY") {
     agent.kycStatus = "VERIFIED";
-    agent.verificationBadge = true;
+    // Only approved Agents receive the Verified Agent badge; Owners are verified without an Agent badge.
+    agent.verificationBadge = agent.accountType === "AGENT";
+    agent.publicListingEnabled = true;
     agent.status = "ACTIVE";
     agent.rejectionReason = "";
     agent.suspensionReason = "";
     agent.verifiedAt = new Date();
     agent.verifiedBy = req.user._id;
   } else if (act === "REJECT") {
-    if (!reason) throw serviceError("Provide a reason when rejecting agent verification.");
+    if (!reason) throw serviceError("Provide a reason when rejecting verification.");
     agent.kycStatus = "REJECTED";
     agent.verificationBadge = false;
+    agent.publicListingEnabled = false;
     agent.rejectionReason = reason;
   } else if (act === "SUSPEND") {
     agent.status = "SUSPENDED";
     agent.verificationBadge = false;
+    agent.publicListingEnabled = false;
     agent.suspensionReason = reason || "Suspended by Head Office";
   } else if (act === "REACTIVATE") {
     agent.status = "ACTIVE";

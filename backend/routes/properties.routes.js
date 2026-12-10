@@ -77,6 +77,26 @@ const videoUpload = multer({
   limits: { fileSize: MAX_VIDEO_BYTES, files: 1 },
 });
 
+function runUpload(middleware, maxLabel) {
+  return (req, res, next) => {
+    middleware(req, res, (err) => {
+      if (!err) return next();
+      if (err.code === "LIMIT_FILE_SIZE") {
+        return res.status(400).json({
+          success: false,
+          code: "FILE_TOO_LARGE",
+          message: `Uploaded file exceeds the maximum allowed size (${maxLabel}).`,
+        });
+      }
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_UPLOAD",
+        message: err.message || "Invalid file upload request.",
+      });
+    });
+  };
+}
+
 // Public / customer browse routes
 router.get("/", optionalAuth, controller.searchProperties);
 router.get("/pricing", controller.getPricingPublic);
@@ -91,8 +111,8 @@ router.get("/agent/dashboard", protect, controller.getAgentDashboard);
 router.post("/agent/inquiries/:inquiryId/reply", protect, controller.replyToInquiry);
 
 // Secure media upload endpoints
-router.post("/upload/image", protect, imageUpload.single("file"), controller.uploadImage);
-router.post("/upload/video", protect, videoUpload.single("file"), controller.uploadVideo);
+router.post("/upload/image", protect, runUpload(imageUpload.single("file"), "5 MB"), controller.uploadImage);
+router.post("/upload/video", protect, runUpload(videoUpload.single("file"), "30 MB"), controller.uploadVideo);
 
 // Server-side verified monetization (Transaction PIN + idempotencyKey required)
 router.post("/payments", protect, requireTransactionPin, controller.payForListingService);
