@@ -53,6 +53,7 @@ import 'phone_financing/phone_financing_screen.dart';
 
 import 'marketplace/marketplace_screen.dart';
 import 'marketplace/marketplace_my_orders_screen.dart';
+import 'properties/properties_marketplace_screen.dart';
 import 'trust/trust_dashboard_entry.dart';
 import 'trust/trust_search_screen.dart';
 import 'customer_champions_dashboard_entry.dart';
@@ -2127,6 +2128,19 @@ class _DashboardScreenState extends State<DashboardScreen>
         onTap: () {
           openScreen(
             const MarketplaceScreen(),
+          );
+        },
+      ),
+      _DashboardService(
+        title: 'Properties',
+        icon: Icons.home_work_rounded,
+        iconColor: ServicePayColors.accent,
+        backgroundColor: softGreen,
+        keywords: 'properties real estate rent buy house land commercial shortlet apartment agent',
+        onTap: () {
+          openScreen(
+            const ServicePayPropertiesScreen(),
+            routeName: '/properties',
           );
         },
       ),
