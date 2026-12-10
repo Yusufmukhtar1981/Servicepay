@@ -1,4 +1,4 @@
-const axios = require("axios");
+const { providerHttpClient: axios } = require("../services/httpClient.service");
 const crypto = require("crypto");
 const mongoose = require("mongoose");
 

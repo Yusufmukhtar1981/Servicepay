@@ -19,12 +19,14 @@ const getMyTransactions = async (req, res) => {
 
     const { limit, before } = req.query;
 
-    const history = await getCustomerHistory({
-      userId,
-      limit,
-      before,
-    });
-    const preferences = await getHistoryPreferences(userId);
+    const [history, preferences] = await Promise.all([
+      getCustomerHistory({
+        userId,
+        limit,
+        before,
+      }),
+      getHistoryPreferences(userId),
+    ]);
     const hidden = req.query.hidden === "true";
     history.transactions = history.transactions
       .map(item => historyVisibility(item, preferences))
@@ -69,12 +71,15 @@ const getTransactionById = async (
       });
     }
 
-    let transaction = await getCustomerHistoryItem({
-      userId,
-      lookupId: req.params.id,
-    });
+    const [rawTransaction, preferences] = await Promise.all([
+      getCustomerHistoryItem({
+        userId,
+        lookupId: req.params.id,
+      }),
+      getHistoryPreferences(userId),
+    ]);
 
-    if (!transaction) {
+    if (!rawTransaction) {
       return res.status(404).json({
         success: false,
         message:
@@ -82,7 +87,7 @@ const getTransactionById = async (
       });
     }
 
-    transaction = historyVisibility(transaction, await getHistoryPreferences(userId));
+    const transaction = historyVisibility(rawTransaction, preferences);
     return res.status(200).json({
       success: true,
       transaction,

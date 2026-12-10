@@ -8,9 +8,13 @@ const connectDB = async () => {
   }
 
   try {
-    const connection = await mongoose.connect(
-      mongoUri
-    );
+    const connection = await mongoose.connect(mongoUri, {
+      maxPoolSize: Number(process.env.MONGO_MAX_POOL_SIZE || 30),
+      minPoolSize: Number(process.env.MONGO_MIN_POOL_SIZE || 5),
+      maxIdleTimeMS: 60000,
+      serverSelectionTimeoutMS: 10000,
+      socketTimeoutMS: 45000,
+    });
 
     await startupReadiness.verify(connection.connection);
 

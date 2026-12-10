@@ -1,4 +1,4 @@
-const axios = require("axios");
+const { providerHttpClient } = require("./httpClient.service");
 
 const AIRTIME_URL =
   "https://www.nellobytesystems.com/APIAirtimeV1.asp";
@@ -183,7 +183,7 @@ const getCredentials = () => {
 };
 
 const createClubKonnectAirtimeProvider = ({
-  httpClient = axios,
+  httpClient = providerHttpClient,
   credentials,
   getCredentials: getCredentialsOverride,
   axiosClient,

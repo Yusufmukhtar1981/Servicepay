@@ -1,4 +1,4 @@
-const axios = require("axios");
+const { providerHttpClient: axios } = require("../services/httpClient.service");
 const mongoose = require("mongoose");
 const { measureDataStage: timed, traceDataHandler, bindDataReference } =
   require("../services/dataPerformance.service");

@@ -1,4 +1,4 @@
-const axios = require("axios");
+const { providerHttpClient } = require("./httpClient.service");
 const Transaction = require("../models/transaction.model");
 const { measureDataStage: timed } = require("./dataPerformance.service");
 
@@ -722,7 +722,7 @@ const normalizeTransaction = (data, configuredKey) => {
 
 const createTelecomAbodeService = ({
   apiKey,
-  transport = axios,
+  transport = providerHttpClient,
   transactionModel = Transaction,
   baseUrl = DEFAULT_BASE_URL,
   timeout = DEFAULT_TIMEOUT_MS,

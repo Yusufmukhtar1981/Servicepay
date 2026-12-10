@@ -1,4 +1,4 @@
-const axios = require("axios");
+const { providerHttpClient } = require("./httpClient.service");
 const Transaction = require("../models/transaction.model");
 const LedgerEntry = require("../models/ledgerEntry.model");
 const { normalizeNigerianMsisdn } = require("./nigerianMsisdn.service");
@@ -127,7 +127,7 @@ const classify = ({ httpStatus, data, service, reference, meterType, source = "S
 };
 
 const createTelecomAbodeBillsProvider = ({
-  transport = axios, transactionModel = Transaction, ledgerModel = LedgerEntry,
+  transport = providerHttpClient, transactionModel = Transaction, ledgerModel = LedgerEntry,
   credentials = () => process.env.TELECOM_ABODE_API_KEY,
 } = {}) => {
   const verified = new WeakSet();

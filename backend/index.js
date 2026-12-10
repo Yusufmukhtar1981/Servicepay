@@ -214,6 +214,8 @@ app.use(cors({
   },
   credentials: true,
 }));
+const { transactionTimingMiddleware } = require("./middleware/transactionTiming.middleware");
+app.use(transactionTimingMiddleware);
 // Must precede the global JSON parser so Squad HMAC covers the exact bytes.
 app.use("/api/edupay/webhooks/squad", edupaySquadWebhookRoutes);
 // Telecom Abode owns its bounded JSON parser; mount before the general parser.
@@ -333,6 +335,7 @@ app.use("/api/admin/revenue", require("./routes/adminRevenue.routes"));
 app.use("/api/admin/profit-analytics", require("./routes/adminProfitAnalytics.routes"));
 app.use("/api/properties", require("./routes/properties.routes"));
 app.use("/api/admin/properties", require("./routes/adminProperties.routes"));
+app.use("/api/admin/transaction-performance", require("./routes/adminTransactionPerformance.routes"));
 // Optional company-expense storage is provisioned by an approved operator only.
 // Its routes fail closed independently; startup never creates its collections.
 app.use("/api/admin/expense-management", require("./routes/expenseManagement.routes"));
@@ -541,6 +544,8 @@ async function startServer() {
   });
   console.log(`ServicePay API listening on 0.0.0.0:${PORT}`);
   require("./services/revenueAccount.service").startWorker();
+  require("./services/customerPush.service").startCustomerPushWorker();
+  require("./services/customerPushSources.service").startCustomerPushSources();
   require("./services/pushCampaign.service").start();
   require("./services/manualRefundEmail.service").startWorker();
   require("./services/operationsVirtualAccountJobs.service").startWorker();

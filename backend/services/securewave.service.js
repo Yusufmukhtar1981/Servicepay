@@ -1,8 +1,12 @@
-const axios = require("axios");
+const { providerHttpClient } = require("./httpClient.service");
 
 const SECUREWAVE_BASE_URL =
   process.env.SECUREWAVE_BASE_URL ||
   "https://securewaveng.com/api";
+
+let _banksCache = null;
+let _banksCacheExpiresAt = 0;
+const BANKS_CACHE_TTL_MS = 10 * 60 * 1000;
 
 const getSecureWaveHeaders = () => {
   const publicKey = String(
@@ -37,13 +41,13 @@ const secureWaveRequest = async ({
   params,
 }) => {
   try {
-    const response = await axios({
+    const response = await providerHttpClient({
       method,
       url: `${SECUREWAVE_BASE_URL}${endpoint}`,
       headers: getSecureWaveHeaders(),
       data,
       params,
-      timeout: 45000,
+      timeout: 30000,
       validateStatus: () => true,
     });
 
@@ -100,10 +104,17 @@ const secureWaveRequest = async ({
 };
 
 const getBanks = async () => {
-  return secureWaveRequest({
+  const now = Date.now();
+  if (_banksCache && now < _banksCacheExpiresAt) {
+    return _banksCache;
+  }
+  const result = await secureWaveRequest({
     method: "GET",
     endpoint: "/banks",
   });
+  _banksCache = result;
+  _banksCacheExpiresAt = now + BANKS_CACHE_TTL_MS;
+  return result;
 };
 
 const validateAccountName = async ({

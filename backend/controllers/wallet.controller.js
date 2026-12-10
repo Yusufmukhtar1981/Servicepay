@@ -12,38 +12,28 @@ exports.getWallet = async (req, res) => {
       });
     }
 
-    const user = await User.findById(userId).select(
-      "fullName name phone email walletBalance"
-    );
+    const [user, transactions] = await Promise.all([
+      User.findById(userId)
+        .select("fullName name phone email walletBalance")
+        .lean(),
+      Transaction.find({ customerId: userId })
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean()
+        .catch((transactionError) => {
+          console.error(
+            "Wallet transaction loading error:",
+            transactionError.message
+          );
+          return [];
+        }),
+    ]);
 
     if (!user) {
       return res.status(404).json({
         success: false,
         message: "User account was not found.",
       });
-    }
-
-    let transactions = [];
-
-    try {
-      transactions = await Transaction.find({
-        $or: [
-          { user: userId },
-          { userId },
-          { sender: userId },
-          { receiver: userId },
-        ],
-      })
-        .sort({ createdAt: -1 })
-        .limit(20)
-        .lean();
-    } catch (transactionError) {
-      console.error(
-        "Wallet transaction loading error:",
-        transactionError.message
-      );
-
-      transactions = [];
     }
 
     return res.status(200).json({

@@ -92,6 +92,15 @@ const transactionSchema =
       providerReference: { type: String, trim: true, default: "" },
       providerRequestId: { type: String, trim: true, default: "" },
       providerStatus: { type: String, default: "UNKNOWN" },
+      // Optional server-side performance telemetry for Admin Transaction Performance analytics.
+      processingMetrics: {
+        startedAt: { type: Date, default: null },
+        completedAt: { type: Date, default: null },
+        backendDurationMs: { type: Number, default: null },
+        dbDurationMs: { type: Number, default: null },
+        providerDurationMs: { type: Number, default: null },
+        totalDurationMs: { type: Number, default: null },
+      },
       // DATA purchase admission and provider dispatch are separately durable.
       // These optional fields are intentionally absent on legacy transactions.
       idempotencyKey: { type: String, trim: true, default: undefined },

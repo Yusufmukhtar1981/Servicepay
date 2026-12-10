@@ -1,4 +1,4 @@
-const axios = require("axios");
+const { providerHttpClient } = require("./httpClient.service");
 const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
@@ -16,7 +16,7 @@ const mode = () => process.env.TELECOM_ABODE_ELECTRICITY_ACTIVATION || "OFF";
 const admitted = id => mode() === "LIVE" || mode() === "TEST" &&
   String(id) === process.env.TELECOM_ABODE_ELECTRICITY_TEST_CUSTOMER_ID;
 
-function createTelecomAbodeElectricity({ bills = createTelecomAbodeBillsProvider(), transport = axios,
+function createTelecomAbodeElectricity({ bills = createTelecomAbodeBillsProvider(), transport = providerHttpClient,
   readConfig = getServiceConfig, secret = () => process.env.JWT_SECRET,
   allowCustomer = admitted } = {}) {
   const fields = input => {
