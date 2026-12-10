@@ -101,6 +101,7 @@ router.post("/staff/:id/reset-password", requireHeadOffice, wrap(async (req, res
   user.password = newPassword;
   user.tokenVersion = Number(user.tokenVersion || 0) + 1;
   await user.save();
+  const resetReason = String(req.body?.reason || "Head Office access reset").trim().slice(0, 500);
   await AdminAuditLog.create({
     actorId: req.user._id,
     actorRole: String(req.user.role || "HEAD_OFFICE").toUpperCase(),
@@ -108,7 +109,8 @@ router.post("/staff/:id/reset-password", requireHeadOffice, wrap(async (req, res
     targetUserId: user._id,
     targetUserName: user.fullName || "",
     action: "PASSWORD_RESET_REQUESTED",
-    metadata: { module: "WORKFORCE", reason: String(req.body?.reason || "Head Office access reset").trim() },
+    reason: resetReason,
+    metadata: { module: "WORKFORCE", reason: resetReason },
   });
   return res.json({ success: true, message: "Staff password reset and active sessions revoked." });
 }));

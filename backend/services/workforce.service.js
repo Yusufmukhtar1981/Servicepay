@@ -174,6 +174,7 @@ function assertStaffInScope(scope, staffId) {
 
 async function logWorkforceAudit(actor, { action, targetUser = null, reason = "", metadata = {} }) {
   try {
+    const cleanReason = String(reason || action || "Workforce management update").trim().slice(0, 500);
     await AdminAuditLog.create({
       actorId: actor._id,
       actorRole: String(actor.role || "HEAD_OFFICE").toUpperCase(),
@@ -181,7 +182,8 @@ async function logWorkforceAudit(actor, { action, targetUser = null, reason = ""
       targetUserId: targetUser?._id || null,
       targetUserName: targetUser?.fullName || targetUser?.name || "",
       action,
-      metadata: { module: "WORKFORCE", reason, ...metadata },
+      reason: cleanReason,
+      metadata: { module: "WORKFORCE", reason: cleanReason, ...metadata },
     });
   } catch (err) {
     console.warn("Workforce audit log write failed:", err.message);
