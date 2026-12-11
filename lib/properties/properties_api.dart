@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
@@ -9,11 +9,35 @@ import '../services/api_service.dart';
 import '../services/session_store.dart';
 
 class PropertiesApiException implements Exception {
-  const PropertiesApiException(this.message, {this.statusCode, this.code});
+  const PropertiesApiException(
+    this.message, {
+    this.statusCode,
+    this.code,
+    this.details = const <String>[],
+  });
 
   final String message;
   final int? statusCode;
   final String? code;
+  final List<String> details;
+
+  String get detailedMessage {
+    final StringBuffer out = StringBuffer(message);
+    if (statusCode != null || (code != null && code!.isNotEmpty)) {
+      final List<String> meta = <String>[
+        if (statusCode != null) 'HTTP $statusCode',
+        if (code != null && code!.isNotEmpty) code!,
+      ];
+      out.write(' (${meta.join(' • ')})');
+    }
+    if (details.isNotEmpty) {
+      out.write('\n');
+      for (final String d in details) {
+        out.write('\n• $d');
+      }
+    }
+    return out.toString();
+  }
 
   @override
   String toString() => message;
@@ -145,11 +169,28 @@ class PropertiesApi {
     } catch (_) {}
 
     if (res.statusCode < 200 || res.statusCode >= 300 || body['success'] != true) {
+      final List<String> parsedDetails = <String>[];
+      final dynamic rawDetails = body['details'];
+      if (rawDetails is List) {
+        for (final dynamic item in rawDetails) {
+          if (item is Map && item['message'] != null) {
+            parsedDetails.add(item['message'].toString());
+          } else if (item != null && item.toString().trim().isNotEmpty) {
+            parsedDetails.add(item.toString().trim());
+          }
+        }
+      }
+      final String msg = body['message']?.toString().trim().isNotEmpty == true
+          ? body['message'].toString().trim()
+          : 'Request failed (HTTP ${res.statusCode}).';
+      debugPrint(
+        '[PropertiesApi] Error HTTP ${res.statusCode} code=${body['code']} message=$msg details=$parsedDetails',
+      );
       throw PropertiesApiException(
-        body['message']?.toString() ??
-            'Request failed (HTTP ${res.statusCode}).',
+        msg,
         statusCode: res.statusCode,
         code: body['code']?.toString(),
+        details: parsedDetails,
       );
     }
     final dynamic data = body['data'];
@@ -277,28 +318,60 @@ class PropertiesApi {
   }
 
   Future<Map<String, dynamic>> createListing(Map<String, dynamic> payload) async {
-    final http.Response res = await _client
-        .post(
-          _uri(''),
-          headers: await _headers(requireAuth: true),
-          body: jsonEncode(payload),
-        )
-        .timeout(_timeout);
-    return _decode(res);
+    try {
+      final http.Response res = await _client
+          .post(
+            _uri(''),
+            headers: await _headers(requireAuth: true),
+            body: jsonEncode(payload),
+          )
+          .timeout(_timeout);
+      return _decode(res);
+    } on TimeoutException {
+      throw const PropertiesApiException(
+        'Property submission timed out. Please check your internet connection and try again.',
+        statusCode: 408,
+        code: 'NETWORK_TIMEOUT',
+      );
+    } on PropertiesApiException {
+      rethrow;
+    } catch (e) {
+      debugPrint('[PropertiesApi] createListing network error: $e');
+      throw PropertiesApiException(
+        'Network error while submitting property: $e',
+        code: 'NETWORK_ERROR',
+      );
+    }
   }
 
   Future<Map<String, dynamic>> updateListing(
     String id,
     Map<String, dynamic> payload,
   ) async {
-    final http.Response res = await _client
-        .put(
-          _uri('/$id'),
-          headers: await _headers(requireAuth: true),
-          body: jsonEncode(payload),
-        )
-        .timeout(_timeout);
-    return _decode(res);
+    try {
+      final http.Response res = await _client
+          .put(
+            _uri('/$id'),
+            headers: await _headers(requireAuth: true),
+            body: jsonEncode(payload),
+          )
+          .timeout(_timeout);
+      return _decode(res);
+    } on TimeoutException {
+      throw const PropertiesApiException(
+        'Updating property timed out. Please check your internet connection and try again.',
+        statusCode: 408,
+        code: 'NETWORK_TIMEOUT',
+      );
+    } on PropertiesApiException {
+      rethrow;
+    } catch (e) {
+      debugPrint('[PropertiesApi] updateListing network error: $e');
+      throw PropertiesApiException(
+        'Network error while updating property: $e',
+        code: 'NETWORK_ERROR',
+      );
+    }
   }
 
   Future<void> deleteListing(String id) async {

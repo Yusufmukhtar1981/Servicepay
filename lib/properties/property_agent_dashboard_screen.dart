@@ -270,444 +270,23 @@ class _PropertyAgentDashboardScreenState
   }
 
   Future<void> _openListingEditor({Map<String, dynamic>? existing}) async {
-    final bool isEdit = existing != null;
-    final TextEditingController titleCtrl =
-        TextEditingController(text: existing?['title']?.toString() ?? '');
-    final TextEditingController descCtrl =
-        TextEditingController(text: existing?['description']?.toString() ?? '');
-    final TextEditingController stateCtrl =
-        TextEditingController(text: existing?['state']?.toString() ?? '');
-    final TextEditingController cityCtrl =
-        TextEditingController(text: existing?['city']?.toString() ?? '');
-    final TextEditingController lgaCtrl =
-        TextEditingController(text: existing?['lga']?.toString() ?? '');
-    final TextEditingController hoodCtrl =
-        TextEditingController(text: existing?['neighborhood']?.toString() ?? '');
-    final TextEditingController addrCtrl =
-        TextEditingController(text: existing?['address']?.toString() ?? '');
-    final TextEditingController priceCtrl = TextEditingController(
-      text: existing?['price'] != null ? existing!['price'].toString() : '',
-    );
-    final TextEditingController bedsCtrl = TextEditingController(
-      text: (existing?['bedrooms'] ?? 0).toString(),
-    );
-    final TextEditingController bathsCtrl = TextEditingController(
-      text: (existing?['bathrooms'] ?? 0).toString(),
-    );
-    final TextEditingController featuresCtrl = TextEditingController(
-      text: (existing?['features'] is List)
-          ? (existing!['features'] as List).join(', ')
-          : '',
-    );
-
-    String category = existing?['category']?.toString() ?? 'RENT_HOUSE';
-    String txType = existing?['transactionType']?.toString() ?? 'RENT';
-    String paymentTerms = existing?['paymentTerms']?.toString() ?? 'ANNUAL';
-    String furnishing = existing?['furnishingStatus']?.toString() ?? 'UNFURNISHED';
-    List<Map<String, dynamic>> images = existing?['images'] is List
-        ? (existing!['images'] as List)
-            .whereType<Map>()
-            .map((m) => Map<String, dynamic>.from(m))
-            .toList()
-        : <Map<String, dynamic>>[];
-    String videoUrl = existing?['videoUrl']?.toString() ?? '';
-    bool busy = false;
-
-    await showDialog<void>(
+    final String? successMessage = await showDialog<String>(
       context: context,
       barrierDismissible: false,
-      builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setLocal) {
-            Future<void> addImage() async {
-              try {
-                final XFile? f = await ImagePicker().pickImage(
-                  source: ImageSource.gallery,
-                  imageQuality: 85,
-                );
-                if (f == null) return;
-                setLocal(() => busy = true);
-                final Uint8List bytes = await f.readAsBytes();
-                final String mime = f.name.toLowerCase().endsWith('.png')
-                    ? 'image/png'
-                    : f.name.toLowerCase().endsWith('.webp')
-                        ? 'image/webp'
-                        : 'image/jpeg';
-                final Map<String, dynamic> up = await _api.uploadImageBytes(
-                  bytes: bytes,
-                  filename: f.name,
-                  mimeType: mime,
-                );
-                setLocal(() {
-                  images.add(up);
-                  busy = false;
-                });
-              } catch (e) {
-                setLocal(() => busy = false);
-                if (mounted) _snack(e.toString(), error: true);
-              }
-            }
-
-            Future<void> addVideo() async {
-              try {
-                final FilePickerResult? picked = await FilePicker.platform.pickFiles(
-                  type: FileType.video,
-                  withData: true,
-                );
-                if (picked == null || picked.files.isEmpty) return;
-                final PlatformFile pf = picked.files.first;
-                if (pf.bytes == null) {
-                  _snack('Unable to read selected video bytes.', error: true);
-                  return;
-                }
-                setLocal(() => busy = true);
-                final Map<String, dynamic> up = await _api.uploadVideoBytes(
-                  bytes: pf.bytes!,
-                  filename: pf.name,
-                );
-                setLocal(() {
-                  videoUrl = up['url']?.toString() ?? '';
-                  busy = false;
-                });
-              } catch (e) {
-                setLocal(() => busy = false);
-                if (mounted) _snack(e.toString(), error: true);
-              }
-            }
-
-            Future<void> submit({bool draft = false}) async {
-              setLocal(() => busy = true);
-              try {
-                final Map<String, dynamic> payload = <String, dynamic>{
-                  'title': titleCtrl.text.trim(),
-                  'description': descCtrl.text.trim(),
-                  'category': category,
-                  'transactionType': txType,
-                  'state': stateCtrl.text.trim(),
-                  'city': cityCtrl.text.trim(),
-                  'lga': lgaCtrl.text.trim(),
-                  'neighborhood': hoodCtrl.text.trim(),
-                  'address': addrCtrl.text.trim(),
-                  'price': double.tryParse(priceCtrl.text.trim()) ?? 0,
-                  'paymentTerms': paymentTerms,
-                  'bedrooms': int.tryParse(bedsCtrl.text.trim()) ?? 0,
-                  'bathrooms': int.tryParse(bathsCtrl.text.trim()) ?? 0,
-                  'furnishingStatus': furnishing,
-                  'features': featuresCtrl.text
-                      .split(',')
-                      .map((e) => e.trim())
-                      .where((e) => e.isNotEmpty)
-                      .toList(),
-                  'images': images,
-                  'videoUrl': videoUrl,
-                  if (draft) 'saveAsDraft': true,
-                };
-                if (isEdit) {
-                  await _api.updateListing(existing['id'].toString(), payload);
-                } else {
-                  await _api.createListing(payload);
-                }
-                if (ctx.mounted) Navigator.of(ctx).pop();
-                if (mounted) {
-                  _snack(
-                    isEdit
-                        ? 'Property updated.'
-                        : draft
-                            ? 'Saved as Draft.'
-                            : 'Submitted for Head Office approval.',
-                  );
-                }
-                await _loadDashboard();
-              } catch (e) {
-                setLocal(() => busy = false);
-                if (mounted) _snack(e.toString(), error: true);
-              }
-            }
-
-            return AlertDialog(
-              title: Text(isEdit ? 'Edit Property Listing' : 'Add New Property'),
-              content: SizedBox(
-                width: 560,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      TextField(
-                        controller: titleCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Property Title *',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: category,
-                              decoration: const InputDecoration(
-                                labelText: 'Category',
-                                border: OutlineInputBorder(),
-                              ),
-                              items: const [
-                                DropdownMenuItem(value: 'RENT_HOUSE', child: Text('Rent a House')),
-                                DropdownMenuItem(value: 'BUY_HOUSE', child: Text('Buy a House')),
-                                DropdownMenuItem(value: 'BUY_LAND', child: Text('Buy Land')),
-                                DropdownMenuItem(value: 'COMMERCIAL', child: Text('Commercial')),
-                                DropdownMenuItem(value: 'SHORT_LET', child: Text('Short-let')),
-                              ],
-                              onChanged: (v) {
-                                final String next = v ?? 'RENT_HOUSE';
-                                setLocal(() {
-                                  category = next;
-                                  txType = (next == 'BUY_HOUSE' || next == 'BUY_LAND')
-                                      ? 'SALE'
-                                      : 'RENT';
-                                });
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: txType,
-                              decoration: const InputDecoration(
-                                labelText: 'Rent / Sale',
-                                border: OutlineInputBorder(),
-                              ),
-                              items: const [
-                                DropdownMenuItem(value: 'RENT', child: Text('Rent')),
-                                DropdownMenuItem(value: 'SALE', child: Text('Sale')),
-                              ],
-                              onChanged: (v) => setLocal(() => txType = v ?? 'RENT'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: priceCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Price (₦) *',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: paymentTerms,
-                              decoration: const InputDecoration(
-                                labelText: 'Payment Terms',
-                                border: OutlineInputBorder(),
-                              ),
-                              items: const [
-                                DropdownMenuItem(value: 'ANNUAL', child: Text('Annual')),
-                                DropdownMenuItem(value: 'MONTHLY', child: Text('Monthly')),
-                                DropdownMenuItem(value: 'DAILY', child: Text('Daily / Short-let')),
-                                DropdownMenuItem(value: 'OUTRIGHT', child: Text('Outright Sale')),
-                                DropdownMenuItem(value: 'INSTALLMENT', child: Text('Installment')),
-                                DropdownMenuItem(value: 'NEGOTIABLE', child: Text('Negotiable')),
-                              ],
-                              onChanged: (v) => setLocal(() => paymentTerms = v ?? 'ANNUAL'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: stateCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'State *',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: cityCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'City *',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: lgaCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'Local Govt Area (LGA)',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: hoodCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'Neighborhood',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: addrCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Street / Estate Address *',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: bedsCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Bedrooms',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: bathsCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Bathrooms',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: DropdownButtonFormField<String>(
-                              value: furnishing,
-                              decoration: const InputDecoration(
-                                labelText: 'Furnishing',
-                                border: OutlineInputBorder(),
-                              ),
-                              items: const [
-                                DropdownMenuItem(value: 'UNFURNISHED', child: Text('Unfurnished')),
-                                DropdownMenuItem(value: 'SEMI_FURNISHED', child: Text('Semi-Furnished')),
-                                DropdownMenuItem(value: 'FURNISHED', child: Text('Furnished')),
-                                DropdownMenuItem(value: 'NOT_APPLICABLE', child: Text('N/A')),
-                              ],
-                              onChanged: (v) => setLocal(() => furnishing = v ?? 'UNFURNISHED'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: featuresCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Features (comma-separated: 24/7 Power, Borehole, Security)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      TextField(
-                        controller: descCtrl,
-                        maxLines: 4,
-                        decoration: const InputDecoration(
-                          labelText: 'Full Property Description *',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: busy ? null : addImage,
-                            icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-                            label: Text('Upload Photos (${images.length}/10)'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: busy ? null : addVideo,
-                            icon: const Icon(Icons.videocam_outlined, size: 18),
-                            label: Text(videoUrl.isEmpty ? 'Upload Video Tour' : 'Video Added ✓'),
-                          ),
-                        ],
-                      ),
-                      if (images.isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: List<Widget>.generate(images.length, (int idx) {
-                            return Chip(
-                              label: Text('Photo ${idx + 1}'),
-                              onDeleted: () => setLocal(() => images.removeAt(idx)),
-                            );
-                          }),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: busy ? null : () => Navigator.of(ctx).pop(),
-                  child: const Text('Cancel'),
-                ),
-                if (!isEdit)
-                  OutlinedButton(
-                    onPressed: busy ? null : () => submit(draft: true),
-                    child: const Text('Save Draft'),
-                  ),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: _forestMid),
-                  onPressed: busy ? null : () => submit(draft: false),
-                  child: busy
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : Text(isEdit ? 'Save Changes' : 'Submit for Approval'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (BuildContext ctx) => _PropertyEditorDialog(
+        api: _api,
+        existing: existing,
+        forestDark: _forestDark,
+        forestMid: _forestMid,
+        emerald: _emerald,
+        surface: _surface,
+        ink: _ink,
+      ),
     );
-
-    titleCtrl.dispose();
-    descCtrl.dispose();
-    stateCtrl.dispose();
-    cityCtrl.dispose();
-    lgaCtrl.dispose();
-    hoodCtrl.dispose();
-    addrCtrl.dispose();
-    priceCtrl.dispose();
-    bedsCtrl.dispose();
-    bathsCtrl.dispose();
-    featuresCtrl.dispose();
+    if (successMessage != null && mounted) {
+      _snack(successMessage);
+      await _loadDashboard();
+    }
   }
 
   Future<void> _payService({
@@ -1017,17 +596,25 @@ class _PropertyAgentDashboardScreenState
                         if (status == 'AVAILABLE' || status == 'APPROVED') ...[
                           OutlinedButton(
                             onPressed: () async {
-                              await _api.updateListing(id, {'availabilityStatus': 'RENTED'});
-                              _snack('Marked as Rented.');
-                              _loadDashboard();
+                              try {
+                                await _api.updateListing(id, {'availabilityStatus': 'RENTED'});
+                                if (mounted) _snack('Marked as Rented.');
+                                await _loadDashboard();
+                              } catch (e) {
+                                if (mounted) _snack(_formatModalError(e), error: true);
+                              }
                             },
                             child: const Text('Mark Rented'),
                           ),
                           OutlinedButton(
                             onPressed: () async {
-                              await _api.updateListing(id, {'availabilityStatus': 'SOLD'});
-                              _snack('Marked as Sold.');
-                              _loadDashboard();
+                              try {
+                                await _api.updateListing(id, {'availabilityStatus': 'SOLD'});
+                                if (mounted) _snack('Marked as Sold.');
+                                await _loadDashboard();
+                              } catch (e) {
+                                if (mounted) _snack(_formatModalError(e), error: true);
+                              }
                             },
                             child: const Text('Mark Sold'),
                           ),
@@ -1437,6 +1024,13 @@ class _PropertyAgentDashboardScreenState
     );
   }
 
+  String _formatModalError(Object e) {
+    if (e is PropertiesApiException) {
+      return e.detailedMessage;
+    }
+    return e.toString();
+  }
+
   Widget _kpiChip(String label, String val) => Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
@@ -1452,4 +1046,901 @@ class _PropertyAgentDashboardScreenState
           ],
         ),
       );
+}
+
+class _PropertyEditorDialog extends StatefulWidget {
+  const _PropertyEditorDialog({
+    required this.api,
+    required this.forestDark,
+    required this.forestMid,
+    required this.emerald,
+    required this.surface,
+    required this.ink,
+    this.existing,
+  });
+
+  final PropertiesApi api;
+  final Map<String, dynamic>? existing;
+  final Color forestDark;
+  final Color forestMid;
+  final Color emerald;
+  final Color surface;
+  final Color ink;
+
+  @override
+  State<_PropertyEditorDialog> createState() => _PropertyEditorDialogState();
+}
+
+class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
+  late final ScrollController _scrollCtrl;
+  late final TextEditingController _titleCtrl;
+  late final TextEditingController _descCtrl;
+  late final TextEditingController _stateCtrl;
+  late final TextEditingController _cityCtrl;
+  late final TextEditingController _lgaCtrl;
+  late final TextEditingController _hoodCtrl;
+  late final TextEditingController _addrCtrl;
+  late final TextEditingController _priceCtrl;
+  late final TextEditingController _bedsCtrl;
+  late final TextEditingController _bathsCtrl;
+  late final TextEditingController _featuresCtrl;
+
+  late String _category;
+  late String _txType;
+  late String _paymentTerms;
+  late String _furnishing;
+  late List<Map<String, dynamic>> _images;
+  late String _videoUrl;
+  late String _videoPublicId;
+
+  bool _busy = false;
+  bool _uploadingPhoto = false;
+  bool _uploadingVideo = false;
+  String? _formError;
+
+  bool get _isEdit => widget.existing != null;
+  bool get _canResubmitForApproval {
+    final String status =
+        widget.existing?['status']?.toString().toUpperCase() ?? '';
+    return _isEdit && (status == 'DRAFT' || status == 'REJECTED');
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final Map<String, dynamic>? e = widget.existing;
+    _scrollCtrl = ScrollController();
+    _titleCtrl = TextEditingController(text: e?['title']?.toString() ?? '');
+    _descCtrl = TextEditingController(text: e?['description']?.toString() ?? '');
+    _stateCtrl = TextEditingController(text: e?['state']?.toString() ?? '');
+    _cityCtrl = TextEditingController(text: e?['city']?.toString() ?? '');
+    _lgaCtrl = TextEditingController(text: e?['lga']?.toString() ?? '');
+    _hoodCtrl = TextEditingController(text: e?['neighborhood']?.toString() ?? '');
+    _addrCtrl = TextEditingController(text: e?['address']?.toString() ?? '');
+    _priceCtrl = TextEditingController(
+      text: e?['price'] != null ? e!['price'].toString() : '',
+    );
+    _bedsCtrl = TextEditingController(text: (e?['bedrooms'] ?? 0).toString());
+    _bathsCtrl = TextEditingController(text: (e?['bathrooms'] ?? 0).toString());
+    _featuresCtrl = TextEditingController(
+      text: (e?['features'] is List) ? (e!['features'] as List).join(', ') : '',
+    );
+    _category = e?['category']?.toString() ?? 'RENT_HOUSE';
+    _txType = e?['transactionType']?.toString() ?? 'RENT';
+    _paymentTerms = e?['paymentTerms']?.toString() ?? 'ANNUAL';
+    _furnishing = e?['furnishingStatus']?.toString() ?? 'UNFURNISHED';
+    _images = e?['images'] is List
+        ? (e!['images'] as List)
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList()
+        : <Map<String, dynamic>>[];
+    _videoUrl = e?['videoUrl']?.toString() ?? '';
+    _videoPublicId = e?['videoPublicId']?.toString() ?? '';
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    _titleCtrl.dispose();
+    _descCtrl.dispose();
+    _stateCtrl.dispose();
+    _cityCtrl.dispose();
+    _lgaCtrl.dispose();
+    _hoodCtrl.dispose();
+    _addrCtrl.dispose();
+    _priceCtrl.dispose();
+    _bedsCtrl.dispose();
+    _bathsCtrl.dispose();
+    _featuresCtrl.dispose();
+    super.dispose();
+  }
+
+  double? _parsePriceInput(String raw) {
+    final String cleaned = raw
+        .replaceAll(RegExp(r'[₦,\s]'), '')
+        .replaceFirst(RegExp(r'^NGN', caseSensitive: false), '')
+        .trim();
+    if (cleaned.isEmpty) return null;
+    return double.tryParse(cleaned);
+  }
+
+  String _formatError(Object e) {
+    if (e is PropertiesApiException) return e.detailedMessage;
+    return e.toString();
+  }
+
+  void _scrollToTop() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrollCtrl.hasClients) {
+        _scrollCtrl.animateTo(
+          0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  Future<void> _showErrorDialog({
+    required String title,
+    required String message,
+  }) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext errCtx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.error_outline_rounded, color: Colors.red.shade700),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: Colors.red.shade800,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 16,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            message,
+            style: TextStyle(fontSize: 13.5, color: widget.ink, height: 1.4),
+          ),
+        ),
+        actions: [
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: widget.forestMid),
+            onPressed: () => Navigator.of(errCtx).pop(),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showInlineError(
+    String message, {
+    bool alsoDialog = false,
+    String dialogTitle = 'Property Submission Error',
+  }) {
+    debugPrint('[PropertyForm] Error: $message');
+    if (!mounted) return;
+    setState(() => _formError = message);
+    _scrollToTop();
+    if (alsoDialog) {
+      _showErrorDialog(title: dialogTitle, message: message);
+    }
+  }
+
+  Future<void> _addImage() async {
+    if (_images.length >= 10) {
+      _showInlineError(
+        'Maximum of 10 property photos reached. Remove an existing photo to add another.',
+        alsoDialog: true,
+        dialogTitle: 'Photo Limit Reached',
+      );
+      return;
+    }
+    try {
+      final XFile? f = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (f == null) return;
+      final Uint8List bytes = await f.readAsBytes();
+      if (bytes.isEmpty) {
+        _showInlineError(
+          'Selected photo is empty. Please choose a valid JPEG, PNG, or WEBP image.',
+          alsoDialog: true,
+          dialogTitle: 'Invalid Photo',
+        );
+        return;
+      }
+      if (bytes.length > 5 * 1024 * 1024) {
+        _showInlineError(
+          'Photo "${f.name}" is larger than 5 MB. Please choose a smaller JPEG, PNG, or WEBP photo.',
+          alsoDialog: true,
+          dialogTitle: 'Photo Too Large',
+        );
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _uploadingPhoto = true;
+        _formError = null;
+      });
+      final String lower = f.name.toLowerCase();
+      final String mime = lower.endsWith('.png')
+          ? 'image/png'
+          : lower.endsWith('.webp')
+              ? 'image/webp'
+              : 'image/jpeg';
+      final Map<String, dynamic> up = await widget.api.uploadImageBytes(
+        bytes: bytes,
+        filename: f.name,
+        mimeType: mime,
+      );
+      final String url = up['url']?.toString().trim() ?? '';
+      if (!url.startsWith('https://')) {
+        throw const PropertiesApiException(
+          'Image upload did not return a valid HTTPS URL. Please try again.',
+          code: 'INVALID_UPLOAD_RESPONSE',
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _images.add(up);
+        _uploadingPhoto = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _uploadingPhoto = false);
+      _showInlineError(
+        _formatError(e),
+        alsoDialog: true,
+        dialogTitle: 'Photo Upload Failed',
+      );
+    }
+  }
+
+  Future<void> _addVideo() async {
+    try {
+      final FilePickerResult? picked = await FilePicker.platform.pickFiles(
+        type: FileType.video,
+        withData: true,
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final PlatformFile pf = picked.files.first;
+      if (pf.bytes == null || pf.bytes!.isEmpty) {
+        _showInlineError(
+          'Unable to read selected video bytes. Please choose an MP4, MOV, or WEBM video under 30 MB.',
+          alsoDialog: true,
+          dialogTitle: 'Invalid Video',
+        );
+        return;
+      }
+      if (pf.bytes!.length > 30 * 1024 * 1024) {
+        _showInlineError(
+          'Video tour exceeds the 30 MB maximum size.',
+          alsoDialog: true,
+          dialogTitle: 'Video Too Large',
+        );
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _uploadingVideo = true;
+        _formError = null;
+      });
+      final Map<String, dynamic> up = await widget.api.uploadVideoBytes(
+        bytes: pf.bytes!,
+        filename: pf.name,
+      );
+      if (!mounted) return;
+      setState(() {
+        _videoUrl = up['url']?.toString() ?? '';
+        _videoPublicId = up['publicId']?.toString() ?? '';
+        _uploadingVideo = false;
+      });
+    } catch (e) {
+      if (mounted) setState(() => _uploadingVideo = false);
+      _showInlineError(
+        _formatError(e),
+        alsoDialog: true,
+        dialogTitle: 'Video Upload Failed',
+      );
+    }
+  }
+
+  List<String> _validateClientFields() {
+    final List<String> errors = <String>[];
+    if (_titleCtrl.text.trim().length < 5) {
+      errors.add('Property Title must be at least 5 characters.');
+    }
+    final double? parsedPrice = _parsePriceInput(_priceCtrl.text);
+    if (parsedPrice == null || parsedPrice <= 0) {
+      errors.add('Enter a valid Price greater than 0 (e.g. 1,500,000).');
+    }
+    if (_stateCtrl.text.trim().isEmpty) {
+      errors.add('State is required.');
+    }
+    if (_cityCtrl.text.trim().isEmpty) {
+      errors.add('City is required.');
+    }
+    if (_addrCtrl.text.trim().length < 4) {
+      errors.add('Street / Estate Address must be at least 4 characters.');
+    }
+    if (_descCtrl.text.trim().length < 15) {
+      errors.add('Full Property Description must be at least 15 characters.');
+    }
+    final int? beds = int.tryParse(_bedsCtrl.text.trim());
+    if (_bedsCtrl.text.trim().isNotEmpty && (beds == null || beds < 0 || beds > 50)) {
+      errors.add('Bedrooms must be a whole number between 0 and 50.');
+    }
+    final int? baths = int.tryParse(_bathsCtrl.text.trim());
+    if (_bathsCtrl.text.trim().isNotEmpty && (baths == null || baths < 0 || baths > 50)) {
+      errors.add('Bathrooms must be a whole number between 0 and 50.');
+    }
+    if (_images.length > 10) {
+      errors.add('A property can have at most 10 photos.');
+    }
+    return errors;
+  }
+
+  Future<void> _submit({
+    bool draft = false,
+    bool resubmitForApproval = false,
+  }) async {
+    final List<String> clientErrors = _validateClientFields();
+    if (clientErrors.isNotEmpty) {
+      _showInlineError(
+        'Please fix the following before continuing:\n\n• ${clientErrors.join('\n• ')}',
+      );
+      return;
+    }
+    final double parsedPrice = _parsePriceInput(_priceCtrl.text)!;
+    setState(() {
+      _busy = true;
+      _formError = null;
+    });
+    try {
+      final Map<String, dynamic> payload = <String, dynamic>{
+        'title': _titleCtrl.text.trim(),
+        'description': _descCtrl.text.trim(),
+        'category': _category,
+        'transactionType': _txType,
+        'state': _stateCtrl.text.trim(),
+        'city': _cityCtrl.text.trim(),
+        'lga': _lgaCtrl.text.trim(),
+        'neighborhood': _hoodCtrl.text.trim(),
+        'address': _addrCtrl.text.trim(),
+        'price': parsedPrice,
+        'paymentTerms': _paymentTerms,
+        'bedrooms': int.tryParse(_bedsCtrl.text.trim()) ?? 0,
+        'bathrooms': int.tryParse(_bathsCtrl.text.trim()) ?? 0,
+        'furnishingStatus': _furnishing,
+        'features': _featuresCtrl.text
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList(),
+        'images': _images,
+        'videoUrl': _videoUrl,
+        if (_videoPublicId.isNotEmpty) 'videoPublicId': _videoPublicId,
+        if (draft) 'saveAsDraft': true,
+        if (resubmitForApproval) 'submitForApproval': true,
+      };
+      if (_isEdit) {
+        await widget.api.updateListing(widget.existing!['id'].toString(), payload);
+      } else {
+        await widget.api.createListing(payload);
+      }
+      if (!mounted) return;
+      final String msg = resubmitForApproval
+          ? 'Submitted for Head Office approval.'
+          : _isEdit
+              ? 'Property updated.'
+              : draft
+                  ? 'Saved as Draft.'
+                  : 'Submitted for Head Office approval.';
+      Navigator.of(context).pop(msg);
+    } catch (e) {
+      if (mounted) setState(() => _busy = false);
+      _showInlineError(
+        _formatError(e),
+        alsoDialog: true,
+        dialogTitle: _isEdit
+            ? 'Could Not Update Property'
+            : draft
+                ? 'Could Not Save Draft'
+                : 'Property Submission Failed',
+      );
+    }
+  }
+
+  Widget _responsivePair(bool wide, Widget left, Widget right) {
+    if (!wide) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          left,
+          const SizedBox(height: 10),
+          right,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: left),
+        const SizedBox(width: 10),
+        Expanded(child: right),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool anyBusy = _busy || _uploadingPhoto || _uploadingVideo;
+    final MediaQueryData mq = MediaQuery.of(context);
+    final double availableHeight =
+        (mq.size.height - mq.padding.vertical - mq.viewInsets.bottom - 24)
+            .clamp(300.0, 860.0);
+    final double modalWidth = (mq.size.width - 24).clamp(280.0, 620.0);
+
+    return SafeArea(
+      child: AnimatedPadding(
+        duration: const Duration(milliseconds: 150),
+        curve: Curves.easeOut,
+        padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+        child: Dialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: modalWidth,
+              maxHeight: availableHeight,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Sticky ServicePay dark-green header
+                Container(
+                  color: widget.forestDark,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.home_work_outlined,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _isEdit ? 'Edit Property Listing' : 'Add New Property',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close',
+                        onPressed: anyBusy ? null : () => Navigator.of(context).pop(),
+                        icon: const Icon(Icons.close_rounded, color: Colors.white),
+                      ),
+                    ],
+                  ),
+                ),
+                // Vertically scrollable form body
+                Flexible(
+                  child: LayoutBuilder(
+                    builder: (BuildContext bodyCtx, BoxConstraints box) {
+                      final bool wide = box.maxWidth >= 460;
+                      return SingleChildScrollView(
+                        controller: _scrollCtrl,
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (_formError != null) ...[
+                              Container(
+                                key: const Key('property_form_error_banner'),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFEF2F2),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: Colors.red.shade400,
+                                    width: 1.2,
+                                  ),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline_rounded,
+                                      color: Colors.red.shade700,
+                                      size: 20,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: SelectableText(
+                                        _formError!,
+                                        style: TextStyle(
+                                          color: Colors.red.shade900,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          height: 1.35,
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(),
+                                      icon: Icon(
+                                        Icons.close,
+                                        size: 18,
+                                        color: Colors.red.shade700,
+                                      ),
+                                      onPressed: () => setState(() => _formError = null),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            TextField(
+                              controller: _titleCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Property Title *',
+                                hintText: 'e.g. 3 Bedroom Flat in Wuse II',
+                                helperText: 'At least 5 characters',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _responsivePair(
+                              wide,
+                              DropdownButtonFormField<String>(
+                                value: _category,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Category',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: 'RENT_HOUSE', child: Text('Rent a House')),
+                                  DropdownMenuItem(value: 'BUY_HOUSE', child: Text('Buy a House')),
+                                  DropdownMenuItem(value: 'BUY_LAND', child: Text('Buy Land')),
+                                  DropdownMenuItem(value: 'COMMERCIAL', child: Text('Commercial')),
+                                  DropdownMenuItem(value: 'SHORT_LET', child: Text('Short-let')),
+                                ],
+                                onChanged: (v) {
+                                  final String next = v ?? 'RENT_HOUSE';
+                                  setState(() {
+                                    _category = next;
+                                    _txType = (next == 'BUY_HOUSE' || next == 'BUY_LAND')
+                                        ? 'SALE'
+                                        : 'RENT';
+                                  });
+                                },
+                              ),
+                              DropdownButtonFormField<String>(
+                                value: _txType,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Rent / Sale',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: 'RENT', child: Text('Rent')),
+                                  DropdownMenuItem(value: 'SALE', child: Text('Sale')),
+                                ],
+                                onChanged: (v) => setState(() => _txType = v ?? 'RENT'),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _responsivePair(
+                              wide,
+                              TextField(
+                                controller: _priceCtrl,
+                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                decoration: const InputDecoration(
+                                  labelText: 'Price (₦) *',
+                                  hintText: 'e.g. 1,500,000',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                              DropdownButtonFormField<String>(
+                                value: _paymentTerms,
+                                isExpanded: true,
+                                decoration: const InputDecoration(
+                                  labelText: 'Payment Terms',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: 'ANNUAL', child: Text('Annual')),
+                                  DropdownMenuItem(value: 'MONTHLY', child: Text('Monthly')),
+                                  DropdownMenuItem(value: 'DAILY', child: Text('Daily / Short-let')),
+                                  DropdownMenuItem(value: 'OUTRIGHT', child: Text('Outright Sale')),
+                                  DropdownMenuItem(value: 'INSTALLMENT', child: Text('Installment')),
+                                  DropdownMenuItem(value: 'NEGOTIABLE', child: Text('Negotiable')),
+                                ],
+                                onChanged: (v) => setState(() => _paymentTerms = v ?? 'ANNUAL'),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _responsivePair(
+                              wide,
+                              TextField(
+                                controller: _stateCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'State *',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                              TextField(
+                                controller: _cityCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'City *',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _responsivePair(
+                              wide,
+                              TextField(
+                                controller: _lgaCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Local Govt Area (LGA)',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                              TextField(
+                                controller: _hoodCtrl,
+                                decoration: const InputDecoration(
+                                  labelText: 'Neighborhood',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _addrCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Street / Estate Address *',
+                                helperText: 'At least 4 characters',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _responsivePair(
+                              wide,
+                              TextField(
+                                controller: _bedsCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Bedrooms',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                              TextField(
+                                controller: _bathsCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Bathrooms',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            DropdownButtonFormField<String>(
+                              value: _furnishing,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Furnishing',
+                                border: OutlineInputBorder(),
+                              ),
+                              items: const [
+                                DropdownMenuItem(value: 'UNFURNISHED', child: Text('Unfurnished')),
+                                DropdownMenuItem(value: 'SEMI_FURNISHED', child: Text('Semi-Furnished')),
+                                DropdownMenuItem(value: 'FURNISHED', child: Text('Furnished')),
+                                DropdownMenuItem(value: 'NOT_APPLICABLE', child: Text('N/A')),
+                              ],
+                              onChanged: (v) => setState(() => _furnishing = v ?? 'UNFURNISHED'),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _featuresCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Features (comma-separated)',
+                                hintText: '24/7 Power, Borehole, Security',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _descCtrl,
+                              maxLines: 4,
+                              decoration: const InputDecoration(
+                                labelText: 'Full Property Description *',
+                                helperText: 'At least 15 characters',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: widget.forestMid,
+                                    side: BorderSide(color: widget.emerald),
+                                  ),
+                                  onPressed: (anyBusy || _images.length >= 10)
+                                      ? null
+                                      : _addImage,
+                                  icon: _uploadingPhoto
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        )
+                                      : const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                                  label: Text(
+                                    _uploadingPhoto
+                                        ? 'Uploading Photo...'
+                                        : 'Upload Photos (${_images.length}/10)',
+                                  ),
+                                ),
+                                OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: widget.forestMid,
+                                    side: BorderSide(color: widget.emerald),
+                                  ),
+                                  onPressed: anyBusy ? null : _addVideo,
+                                  icon: _uploadingVideo
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        )
+                                      : const Icon(Icons.videocam_outlined, size: 18),
+                                  label: Text(
+                                    _uploadingVideo
+                                        ? 'Uploading Video...'
+                                        : _videoUrl.isEmpty
+                                            ? 'Upload Video Tour'
+                                            : 'Video Added ✓',
+                                  ),
+                                ),
+                              ],
+                            ),
+                            if (_images.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: List<Widget>.generate(_images.length, (int idx) {
+                                  return Chip(
+                                    backgroundColor: const Color(0xFFECFDF5),
+                                    label: Text('Photo ${idx + 1}'),
+                                    onDeleted: anyBusy
+                                        ? null
+                                        : () => setState(() => _images.removeAt(idx)),
+                                  );
+                                }),
+                              ),
+                            ],
+                            if (_videoUrl.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Chip(
+                                  backgroundColor: const Color(0xFFECFDF5),
+                                  avatar: Icon(
+                                    Icons.videocam_rounded,
+                                    size: 16,
+                                    color: widget.forestMid,
+                                  ),
+                                  label: const Text('Video Tour Attached'),
+                                  onDeleted: anyBusy
+                                      ? null
+                                      : () => setState(() {
+                                            _videoUrl = '';
+                                            _videoPublicId = '';
+                                          }),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                // Sticky bottom action bar (always accessible, never clipped)
+                Container(
+                  decoration: BoxDecoration(
+                    color: widget.surface,
+                    border: const Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: anyBusy ? null : () => Navigator.of(context).pop(),
+                        child: const Text('Cancel'),
+                      ),
+                      if (!_isEdit)
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: widget.forestMid,
+                            side: BorderSide(color: widget.forestMid),
+                          ),
+                          onPressed: anyBusy ? null : () => _submit(draft: true),
+                          child: const Text('Save Draft'),
+                        ),
+                      if (_canResubmitForApproval)
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: widget.forestMid,
+                            side: BorderSide(color: widget.forestMid),
+                          ),
+                          onPressed: anyBusy ? null : () => _submit(),
+                          child: const Text('Save Changes'),
+                        ),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: widget.emerald,
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: anyBusy
+                            ? null
+                            : () => _submit(
+                                  draft: false,
+                                  resubmitForApproval: _canResubmitForApproval,
+                                ),
+                        child: _busy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : Text(
+                                (!_isEdit || _canResubmitForApproval)
+                                    ? 'Submit for Approval'
+                                    : 'Save Changes',
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
