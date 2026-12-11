@@ -1,16 +1,36 @@
 const propertiesService = require("../services/properties.service");
 const propertyMedia = require("../services/propertyMedia.service");
 
-function handleError(res, err) {
+function handleError(res, err, req = null) {
+  const reqContext = req
+    ? {
+        method: req.method,
+        path: req.originalUrl || req.path,
+        userId: req.user?._id ? String(req.user._id) : null,
+      }
+    : {};
+
   if (err?.name === "ValidationError") {
-    const first = Object.values(err.errors || {})[0];
+    const details = Object.entries(err.errors || {}).map(([field, e]) => ({
+      field,
+      message: e?.message || `Invalid ${field}.`,
+    }));
+    const first = details[0];
+    console.warn("PROPERTIES VALIDATION ERROR:", {
+      ...reqContext,
+      status: 400,
+      code: "VALIDATION_ERROR",
+      details,
+    });
     return res.status(400).json({
       success: false,
       code: "VALIDATION_ERROR",
       message: first?.message || "Please check your submitted property information and try again.",
+      details,
     });
   }
   if (err?.code === 11000) {
+    console.warn("PROPERTIES DUPLICATE ERROR:", { ...reqContext, status: 409, code: "DUPLICATE_RECORD" });
     return res.status(409).json({
       success: false,
       code: "DUPLICATE_RECORD",
@@ -18,7 +38,7 @@ function handleError(res, err) {
     });
   }
   if (err?.code === "STORAGE_NOT_PROVISIONED") {
-    console.error("PROPERTIES STORAGE NOT PROVISIONED:", err.message);
+    console.error("PROPERTIES STORAGE NOT PROVISIONED:", { ...reqContext, message: err.message });
     return res.status(503).json({
       success: false,
       code: "STORAGE_NOT_PROVISIONED",
@@ -26,6 +46,7 @@ function handleError(res, err) {
     });
   }
   if (err?.code === "LIMIT_FILE_SIZE") {
+    console.warn("PROPERTIES FILE TOO LARGE:", { ...reqContext, status: 400 });
     return res.status(400).json({
       success: false,
       code: "FILE_TOO_LARGE",
@@ -33,7 +54,11 @@ function handleError(res, err) {
     });
   }
   if (err?.http_code && err.http_code >= 400) {
-    console.error("PROPERTIES CLOUDINARY ERROR:", err.http_code, err.message);
+    console.error("PROPERTIES CLOUDINARY ERROR:", {
+      ...reqContext,
+      httpCode: err.http_code,
+      message: err.message,
+    });
     return res.status(502).json({
       success: false,
       code: "UPLOAD_PROVIDER_ERROR",
@@ -41,20 +66,33 @@ function handleError(res, err) {
     });
   }
   const status = err?.statusCode || 500;
+  const code = err?.code || "PROPERTIES_ERROR";
+  const details = Array.isArray(err?.details) && err.details.length > 0 ? err.details : undefined;
   if (status >= 500) {
     console.error("PROPERTIES API ERROR:", {
+      ...reqContext,
+      status,
       code: err?.code || "INTERNAL_ERROR",
       name: err?.name || "Error",
       message: err?.message || "Unknown error",
     });
+  } else {
+    console.warn("PROPERTIES API CLIENT ERROR:", {
+      ...reqContext,
+      status,
+      code,
+      message: err?.message || "Bad request",
+      ...(details ? { details } : {}),
+    });
   }
   return res.status(status).json({
     success: false,
-    code: err?.code || "PROPERTIES_ERROR",
+    code,
     message:
       status >= 500
         ? "We could not save your property request due to a server error. Please try again."
         : err.message,
+    ...(details ? { details } : {}),
   });
 }
 
@@ -175,7 +213,7 @@ exports.createListing = async (req, res) => {
     const data = await propertiesService.createPropertyListing(req.user, req.body);
     return res.status(201).json({ success: true, data });
   } catch (err) {
-    return handleError(res, err);
+    return handleError(res, err, req);
   }
 };
 
@@ -188,7 +226,7 @@ exports.updateListing = async (req, res) => {
     );
     return res.json({ success: true, data });
   } catch (err) {
-    return handleError(res, err);
+    return handleError(res, err, req);
   }
 };
 
@@ -197,7 +235,7 @@ exports.deleteListing = async (req, res) => {
     const data = await propertiesService.deleteOwnPropertyListing(req.user, req.params.id);
     return res.json({ success: true, data });
   } catch (err) {
-    return handleError(res, err);
+    return handleError(res, err, req);
   }
 };
 
@@ -216,7 +254,7 @@ exports.uploadImage = async (req, res) => {
     });
     return res.status(201).json({ success: true, data });
   } catch (err) {
-    return handleError(res, err);
+    return handleError(res, err, req);
   }
 };
 
@@ -228,7 +266,7 @@ exports.uploadVideo = async (req, res) => {
     });
     return res.status(201).json({ success: true, data });
   } catch (err) {
-    return handleError(res, err);
+    return handleError(res, err, req);
   }
 };
 

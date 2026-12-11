@@ -375,3 +375,221 @@ test("Agent & Owner registration generate unique codes, separate ID type/number,
     PropertyAgent.create = origCreate;
   }
 });
+
+test("AGENT and OWNER property submission: required fields, formatted prices, 2 & 10 photos, Draft, validation details, API errors, and Admin Approval visibility", async () => {
+  const controller = require("../controllers/properties.controller");
+  const origAgentFindOne = PropertyAgent.findOne;
+  const origPropCreate = Property.create;
+  const origPropFindById = Property.findById;
+  const origPropFind = Property.find;
+  const origPropCount = Property.countDocuments;
+
+  const agentUser = { _id: oid(), email: "agent.submit@example.com" };
+  const ownerUser = { _id: oid(), email: "owner.submit@example.com" };
+  const agentProfile = {
+    _id: oid(),
+    user: agentUser._id,
+    accountType: "AGENT",
+    fullName: "Agent Musa",
+    status: "ACTIVE",
+    kycStatus: "VERIFIED",
+    verificationBadge: true,
+    publicListingEnabled: true,
+  };
+  const ownerProfile = {
+    _id: oid(),
+    user: ownerUser._id,
+    accountType: "OWNER",
+    fullName: "Owner Yusuf",
+    status: "ACTIVE",
+    kycStatus: "VERIFIED",
+    verificationBadge: false,
+    publicListingEnabled: true,
+  };
+
+  const createdProps = new Map();
+  const makePhotos = (count) =>
+    Array.from({ length: count }, (_, i) => ({
+      url: `https://res.cloudinary.com/demo/image/upload/v1/prop_${i + 1}.jpg`,
+      publicId: `prop_${i + 1}`,
+      width: 1200,
+      height: 800,
+      bytes: 120000,
+      format: "jpg",
+    }));
+
+  const validPayload = (overrides = {}) => ({
+    title: "3 Bedroom Modern Flat in Wuse II",
+    description: "Spacious newly renovated 3 bedroom apartment with 24/7 power and borehole.",
+    category: "RENT_HOUSE",
+    transactionType: "RENT",
+    state: "FCT Abuja",
+    city: "Abuja",
+    lga: "AMAC",
+    neighborhood: "Wuse II",
+    address: "14 Aminu Kano Crescent, Wuse II",
+    price: "1,500,000",
+    paymentTerms: "ANNUAL",
+    bedrooms: 3,
+    bathrooms: 3,
+    furnishingStatus: "SEMI_FURNISHED",
+    features: ["24/7 Power", "Borehole", "Security"],
+    images: makePhotos(2),
+    videoUrl: "",
+    ...overrides,
+  });
+
+  PropertyAgent.findOne = async ({ user }) => {
+    if (String(user) === String(agentUser._id)) return agentProfile;
+    if (String(user) === String(ownerUser._id)) return ownerProfile;
+    return null;
+  };
+  Property.create = async (doc) => {
+    const record = {
+      _id: oid(),
+      ...doc,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    createdProps.set(String(record._id), record);
+    return record;
+  };
+  Property.findById = (id) => {
+    const record = createdProps.get(String(id));
+    if (!record) return { populate() { return this; }, lean: async () => null };
+    const profile =
+      String(record.agentProfile) === String(agentProfile._id) ? agentProfile : ownerProfile;
+    const populated = { ...record, agentProfile: profile };
+    const q = {
+      ...record,
+      populate() { return q; },
+      lean: async () => populated,
+      async save() {
+        createdProps.set(String(record._id), { ...record, ...q });
+        return q;
+      },
+    };
+    return q;
+  };
+  Property.find = (filter = {}) => {
+    const items = Array.from(createdProps.values())
+      .filter((p) => (!filter.status || p.status === filter.status))
+      .map((p) => ({
+        ...p,
+        agentProfile:
+          String(p.agentProfile) === String(agentProfile._id) ? agentProfile : ownerProfile,
+      }));
+    return {
+      sort() { return this; },
+      skip() { return this; },
+      limit() { return this; },
+      populate() { return this; },
+      lean: async () => items,
+    };
+  };
+  Property.countDocuments = async (filter = {}) =>
+    Array.from(createdProps.values()).filter((p) => (!filter.status || p.status === filter.status)).length;
+
+  try {
+    // 1 & 2. Both AGENT and OWNER submit valid properties with formatted price & 2 photos
+    const agentProp = await propertiesService.createPropertyListing(agentUser, validPayload());
+    assert.equal(agentProp.price, 1500000);
+    assert.equal(agentProp.images.length, 2);
+    assert.equal(agentProp.status, "PENDING_APPROVAL");
+    assert.equal(agentProp.verificationStatus, "PENDING");
+
+    const ownerProp = await propertiesService.createPropertyListing(
+      ownerUser,
+      validPayload({ title: "4 Bedroom Duplex in Maitama", price: "₦4,500,000" })
+    );
+    assert.equal(ownerProp.price, 4500000);
+    assert.equal(ownerProp.images.length, 2);
+    assert.equal(ownerProp.status, "PENDING_APPROVAL");
+
+    // 3. Submit property with 10 photos succeeds; 11 photos rejected with 400
+    const tenPhotoProp = await propertiesService.createPropertyListing(
+      agentUser,
+      validPayload({ title: "Luxury Villa With 10 Photos", images: makePhotos(10) })
+    );
+    assert.equal(tenPhotoProp.images.length, 10);
+
+    await assert.rejects(
+      () =>
+        propertiesService.createPropertyListing(
+          ownerUser,
+          validPayload({ images: makePhotos(11) })
+        ),
+      (err) =>
+        err.statusCode === 400 &&
+        err.code === "VALIDATION_ERROR" &&
+        Array.isArray(err.details) &&
+        err.details.some((d) => d.field === "images")
+    );
+
+    // 4. Save Draft for both AGENT and OWNER
+    const draftProp = await propertiesService.createPropertyListing(
+      ownerUser,
+      validPayload({ title: "Draft Land Listing in Kano", saveAsDraft: true })
+    );
+    assert.equal(draftProp.status, "DRAFT");
+
+    // 5. Missing required fields returns HTTP 400 with structured details array
+    let capturedStatus = 0;
+    let capturedBody = null;
+    const mockRes = {
+      status(code) {
+        capturedStatus = code;
+        return this;
+      },
+      json(body) {
+        capturedBody = body;
+        return this;
+      },
+    };
+    await controller.createListing(
+      {
+        method: "POST",
+        originalUrl: "/api/properties",
+        user: agentUser,
+        body: { title: "Hi", description: "Short", price: "0", state: "", city: "", address: "" },
+      },
+      mockRes
+    );
+    assert.equal(capturedStatus, 400);
+    assert.equal(capturedBody.success, false);
+    assert.equal(capturedBody.code, "VALIDATION_ERROR");
+    assert.ok(Array.isArray(capturedBody.details) && capturedBody.details.length >= 5);
+
+    // 7. Server failure returns structured HTTP 500 response
+    const savedCreate = Property.create;
+    Property.create = async () => {
+      throw new Error("Simulated database outage");
+    };
+    await controller.createListing(
+      {
+        method: "POST",
+        originalUrl: "/api/properties",
+        user: ownerUser,
+        body: validPayload(),
+      },
+      mockRes
+    );
+    Property.create = savedCreate;
+    assert.equal(capturedStatus, 500);
+    assert.equal(capturedBody.success, false);
+    assert.match(capturedBody.message, /server error/i);
+
+    // 8. Admin Approval Dashboard lists all PENDING_APPROVAL properties from both AGENT and OWNER
+    const adminPending = await propertiesService.listAdminProperties({ status: "PENDING_APPROVAL" });
+    assert.equal(adminPending.total, 3);
+    assert.ok(adminPending.items.some((p) => p.id === agentProp.id));
+    assert.ok(adminPending.items.some((p) => p.id === ownerProp.id));
+    assert.ok(adminPending.items.some((p) => p.id === tenPhotoProp.id));
+  } finally {
+    PropertyAgent.findOne = origAgentFindOne;
+    Property.create = origPropCreate;
+    Property.findById = origPropFindById;
+    Property.find = origPropFind;
+    Property.countDocuments = origPropCount;
+  }
+});

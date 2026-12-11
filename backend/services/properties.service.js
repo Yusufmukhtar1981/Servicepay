@@ -24,8 +24,23 @@ const { sanitizeImageList, isSafeHttpsUrl } = require("./propertyMedia.service")
 
 const LAGOS_TZ = "Africa/Lagos";
 
-const serviceError = (message, statusCode = 400, code = "PROPERTY_ERROR") =>
-  Object.assign(new Error(message), { statusCode, code });
+const serviceError = (message, statusCode = 400, code = "PROPERTY_ERROR", details = null) => {
+  const err = Object.assign(new Error(message), { statusCode, code });
+  if (Array.isArray(details) && details.length > 0) {
+    err.details = details;
+  }
+  return err;
+};
+
+function parseNumericPrice(raw) {
+  if (typeof raw === "number") return raw;
+  const cleaned = String(raw ?? "")
+    .replace(/[₦,\s]/g, "")
+    .replace(/^NGN/i, "")
+    .trim();
+  if (!cleaned) return NaN;
+  return Number(cleaned);
+}
 
 const clean = (v, max = 300) => String(v ?? "").trim().slice(0, max);
 
@@ -600,49 +615,66 @@ async function getAgentDashboard(userId) {
 
 function validatePropertyPayload(body, { isUpdate = false } = {}) {
   const out = {};
+  const details = [];
+  const addError = (field, message) => details.push({ field, message });
 
   if (!isUpdate || body.title !== undefined) {
     const title = clean(body.title, 180);
-    if (title.length < 5) throw serviceError("Property title must be at least 5 characters.");
-    out.title = title;
+    if (title.length < 5) {
+      addError("title", "Property title must be at least 5 characters.");
+    } else {
+      out.title = title;
+    }
   }
   if (!isUpdate || body.description !== undefined) {
     const desc = clean(body.description, 5000);
     if (desc.length < 15) {
-      throw serviceError("Property description must be at least 15 characters.");
+      addError("description", "Property description must be at least 15 characters.");
+    } else {
+      out.description = desc;
     }
-    out.description = desc;
   }
   if (!isUpdate || body.category !== undefined) {
     const cat = clean(body.category, 40).toUpperCase();
     if (!PROPERTY_CATEGORIES.includes(cat)) {
-      throw serviceError(`Category must be one of: ${PROPERTY_CATEGORIES.join(", ")}.`);
+      addError("category", `Category must be one of: ${PROPERTY_CATEGORIES.join(", ")}.`);
+    } else {
+      out.category = cat;
     }
-    out.category = cat;
   }
   if (!isUpdate || body.transactionType !== undefined) {
     const tt = clean(body.transactionType, 20).toUpperCase();
     if (!PROPERTY_TRANSACTION_TYPES.includes(tt)) {
-      throw serviceError("Transaction type must be RENT or SALE.");
+      addError("transactionType", "Transaction type must be RENT or SALE.");
+    } else {
+      out.transactionType = tt;
     }
-    out.transactionType = tt;
   }
   if (!isUpdate || body.state !== undefined) {
     const st = clean(body.state, 80);
-    if (!st) throw serviceError("State is required.");
-    out.state = st;
+    if (!st) {
+      addError("state", "State is required.");
+    } else {
+      out.state = st;
+    }
   }
   if (!isUpdate || body.city !== undefined) {
     const city = clean(body.city, 100);
-    if (!city) throw serviceError("City is required.");
-    out.city = city;
+    if (!city) {
+      addError("city", "City is required.");
+    } else {
+      out.city = city;
+    }
   }
   if (body.lga !== undefined) out.lga = clean(body.lga, 100);
   if (body.neighborhood !== undefined) out.neighborhood = clean(body.neighborhood, 120);
   if (!isUpdate || body.address !== undefined) {
     const address = clean(body.address, 260);
-    if (address.length < 4) throw serviceError("Property address is required.");
-    out.address = address;
+    if (address.length < 4) {
+      addError("address", "Property address must be at least 4 characters.");
+    } else {
+      out.address = address;
+    }
   }
   if (body.gps !== undefined && body.gps !== null) {
     const lat = Number(body.gps.lat);
@@ -652,55 +684,85 @@ function validatePropertyPayload(body, { isUpdate = false } = {}) {
     } else if (body.gps.lat === null || body.gps.lat === "" || body.gps.lng === null || body.gps.lng === "") {
       out.gps = { lat: null, lng: null };
     } else {
-      throw serviceError("Invalid GPS coordinates.");
+      addError("gps", "Invalid GPS coordinates.");
     }
   }
   if (!isUpdate || body.price !== undefined) {
-    const price = Number(body.price);
+    const price = parseNumericPrice(body.price);
     if (!Number.isFinite(price) || price <= 0) {
-      throw serviceError("Enter a valid property price greater than 0.");
+      addError("price", "Enter a valid property price greater than 0.");
+    } else {
+      out.price = roundNgn(price);
     }
-    out.price = roundNgn(price);
   }
   if (body.paymentTerms !== undefined) {
     const pt = clean(body.paymentTerms, 30).toUpperCase();
-    if (!PAYMENT_TERMS.includes(pt)) throw serviceError("Invalid payment terms.");
-    out.paymentTerms = pt;
+    if (!PAYMENT_TERMS.includes(pt)) {
+      addError("paymentTerms", "Invalid payment terms.");
+    } else {
+      out.paymentTerms = pt;
+    }
   }
   if (body.bedrooms !== undefined) {
     const b = parseInt(body.bedrooms, 10);
-    if (!Number.isFinite(b) || b < 0 || b > 50) throw serviceError("Invalid bedrooms count.");
-    out.bedrooms = b;
+    if (!Number.isFinite(b) || b < 0 || b > 50) {
+      addError("bedrooms", "Bedrooms must be between 0 and 50.");
+    } else {
+      out.bedrooms = b;
+    }
   }
   if (body.bathrooms !== undefined) {
     const b = parseInt(body.bathrooms, 10);
-    if (!Number.isFinite(b) || b < 0 || b > 50) throw serviceError("Invalid bathrooms count.");
-    out.bathrooms = b;
+    if (!Number.isFinite(b) || b < 0 || b > 50) {
+      addError("bathrooms", "Bathrooms must be between 0 and 50.");
+    } else {
+      out.bathrooms = b;
+    }
   }
   if (body.furnishingStatus !== undefined) {
     const fs = clean(body.furnishingStatus, 30).toUpperCase();
-    if (!FURNISHING_STATUSES.includes(fs)) throw serviceError("Invalid furnishing status.");
-    out.furnishingStatus = fs;
+    if (!FURNISHING_STATUSES.includes(fs)) {
+      addError("furnishingStatus", "Invalid furnishing status.");
+    } else {
+      out.furnishingStatus = fs;
+    }
   }
   if (body.features !== undefined) {
-    if (!Array.isArray(body.features)) throw serviceError("Features must be a list.");
-    out.features = body.features
-      .map((f) => clean(f, 80))
-      .filter(Boolean)
-      .slice(0, 30);
+    if (!Array.isArray(body.features)) {
+      addError("features", "Features must be a list.");
+    } else {
+      out.features = body.features
+        .map((f) => clean(f, 80))
+        .filter(Boolean)
+        .slice(0, 30);
+    }
   }
   if (body.images !== undefined) {
-    out.images = sanitizeImageList(body.images);
+    try {
+      out.images = sanitizeImageList(body.images);
+    } catch (imgErr) {
+      addError("images", imgErr.message || "Invalid property images.");
+    }
   }
   if (body.videoUrl !== undefined) {
     const v = clean(body.videoUrl, 600);
     if (v && !isSafeHttpsUrl(v)) {
-      throw serviceError("Property video URL must be a valid HTTPS link.");
+      addError("videoUrl", "Property video URL must be a valid HTTPS link.");
+    } else {
+      out.videoUrl = v;
     }
-    out.videoUrl = v;
   }
   if (body.videoPublicId !== undefined) {
     out.videoPublicId = clean(body.videoPublicId, 260);
+  }
+
+  if (details.length > 0) {
+    const primary = details[0].message;
+    const summary =
+      details.length === 1
+        ? primary
+        : `${primary} (${details.length - 1} more field${details.length - 1 === 1 ? "" : "s"} need attention)`;
+    throw serviceError(summary, 400, "VALIDATION_ERROR", details);
   }
 
   return out;
