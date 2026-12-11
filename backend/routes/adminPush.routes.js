@@ -59,8 +59,57 @@ router.get("/customers", requirePermission("notifications.send"), wrap(async (re
   res.json({ success: true, page: paging.page, limit: paging.limit, total,
     customers: users.map(user => ({ id: user._id, fullName: user.fullName, email: user.email, phone: user.phone, status: user.status })) });
 }));
+router.get("/diagnostics", requirePermission("notifications.view"), wrap(async (req, res) => {
+  let storageReady = false;
+  try { await verifyManualPushStorage(); storageReady = true; } catch (_) {}
+  const firebaseReady = Boolean(firebaseMessaging());
+  const cutoff = new Date(Date.now() - 60 * 86400000);
+  const [totalCustomers, activeCustomers, totalRegisteredDevices, activeDevices, inactiveDevices, latestDevice] = await Promise.all([
+    User.countDocuments({ role: "CUSTOMER" }),
+    User.countDocuments({ role: "CUSTOMER", status: "ACTIVE" }),
+    storageReady ? Device.countDocuments({}) : 0,
+    storageReady ? Device.find({ active: true }).select("userId +authTokenVersion lastSeenAt").limit(50000).lean() : [],
+    storageReady ? Device.countDocuments({ active: false }) : 0,
+    storageReady ? Device.findOne({ active: true }).sort({ lastSeenAt: -1 }).select("lastSeenAt platform").lean() : null,
+  ]);
+  const userIds = [...new Set(activeDevices.map(d => String(d.userId)))];
+  const users = userIds.length
+    ? await User.find({ _id: { $in: userIds }, role: "CUSTOMER" }).select("_id status +authTokenVersion").lean()
+    : [];
+  const userMap = new Map(users.map(u => [String(u._id), u]));
+  let eligibleDevices = 0, staleDevices = 0, tokenVersionMismatchDevices = 0, inactiveAccountDevices = 0;
+  const reachableUsers = new Set();
+  for (const d of activeDevices) {
+    const u = userMap.get(String(d.userId));
+    if (!u || u.status !== "ACTIVE") { inactiveAccountDevices++; continue; }
+    if (!d.lastSeenAt || new Date(d.lastSeenAt) < cutoff) { staleDevices++; continue; }
+    if (Number(d.authTokenVersion || 0) !== Number(u.authTokenVersion || 0)) { tokenVersionMismatchDevices++; continue; }
+    eligibleDevices++;
+    reachableUsers.add(String(u._id));
+  }
+  res.json({
+    success: true,
+    diagnostics: {
+      firebaseReady,
+      storageReady,
+      manualSendingEnabled: manual.enabled() && storageReady && firebaseReady && req.user.role === "HEAD_OFFICE",
+      totalCustomers,
+      activeCustomers,
+      totalRegisteredDevices,
+      activeRegisteredDevices: activeDevices.length,
+      eligibleDevices,
+      uniqueCustomersWithEligibleDevice: reachableUsers.size,
+      staleDevices,
+      tokenVersionMismatchDevices,
+      inactiveAccountDevices,
+      inactiveOrRevokedDevices: inactiveDevices,
+      lastDeviceRegisteredAt: latestDevice?.lastSeenAt || null,
+    },
+  });
+}));
 router.post("/preview", requirePermission("notifications.send"), wrap(async (req, res) => {
-  res.json({ success: true, count: await manual.preview(req.body.audience) });
+  const result = await manual.preview(req.body.audience);
+  res.json({ success: true, count: result.count, eligibleDevices: result.eligibleDevices, reachableCustomers: result.reachableCustomers });
 }));
 router.post("/campaigns", requirePermission("notifications.send"), wrap(async (req, res) => {
   const result = await service.create(req.body, req.user, req);

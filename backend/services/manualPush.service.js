@@ -38,9 +38,31 @@ function view(row) {
     providerAcceptanceIsNotDelivery: true, deliveryEvidence: "DEVICE_REPORTED_DISPLAY_OR_OPEN" };
 }
 async function preview(input) {
-  const value = audience(input), count = await User.countDocuments(userFilter(value));
+  const value = audience(input);
+  const filter = userFilter(value);
+  const users = await User.find(filter).select("_id status +authTokenVersion").limit(MAX_CUSTOMERS + 1).lean();
+  const count = users.length > MAX_CUSTOMERS ? await User.countDocuments(filter) : users.length;
   if (value.userIds && count !== value.userIds.length) throw fail("Every selected recipient must be a customer.");
-  return count;
+  const versions = new Map(users.filter(u => u.status === "ACTIVE")
+    .map(u => [String(u._id), Number(u.authTokenVersion || 0)]));
+  let eligibleDevices = 0;
+  let reachableCustomers = 0;
+  if (versions.size > 0) {
+    const devices = await Device.find({
+      userId: { $in: [...versions.keys()] },
+      active: true,
+      lastSeenAt: { $gte: new Date(Date.now() - 60 * 86400000) },
+    }).select("userId +authTokenVersion").limit(MAX_DEVICES).lean();
+    const matchedCustomers = new Set();
+    for (const d of devices) {
+      if (Number(d.authTokenVersion || 0) === versions.get(String(d.userId))) {
+        eligibleDevices++;
+        matchedCustomers.add(String(d.userId));
+      }
+    }
+    reachableCustomers = matchedCustomers.size;
+  }
+  return { count, eligibleDevices, reachableCustomers };
 }
 function createSender({ messaging, decrypt, isEnabled = enabled, inline = true } = {}) {
   const processor = createProcessor({ messaging, decrypt, isEnabled });
