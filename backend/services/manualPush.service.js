@@ -30,7 +30,7 @@ function view(row) {
   const stale = row.status === "SENDING" && Date.now() - new Date(row.claimedAt || row.updatedAt).getTime() > 10 * 60000;
   return { id: String(row._id), status: stale ? "UNKNOWN" : row.status, totalDevices: row.totalDevices,
     acceptedCount: row.acceptedCount, failedCount: row.failedCount, skippedCount: row.skippedCount,
-    deliveredCount: row.deliveredCount || 0, retryableCount: row.retryableCount || 0,
+    deliveredCount: row.deliveredCount || 0, openedCount: row.openedCount || 0, retryableCount: row.retryableCount || 0,
     queuedCount: ["QUEUED", "SENDING"].includes(row.status) ? Math.max(0,
       row.totalDevices - row.acceptedCount - row.failedCount - row.skippedCount - (row.unknownCount || 0)) : 0,
     unknownCount: stale ? Math.max(row.unknownCount || 0,

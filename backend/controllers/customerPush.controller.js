@@ -86,8 +86,7 @@ exports.manualReceipt = async (req, res) => {
         !["DISPLAYED", "OPENED"].includes(event))
       return res.status(400).json({ success: false, message: "Invalid notification receipt." });
     const device = await Device.findOne({ userId: user._id, installationId, active: true,
-      authTokenVersion: Number(user.authTokenVersion || 0),
-      ...(req.customerSessionId ? { sessionId: req.customerSessionId } : {}) }).select("_id").lean();
+      authTokenVersion: Number(user.authTokenVersion || 0) }).select("_id").lean();
     if (!device) return res.status(404).json({ success: false, message: "Registered device not found." });
     const target = { deviceId: device._id, userId: user._id,
       authTokenVersion: Number(user.authTokenVersion || 0), state: { $in: ["CLAIMED", "ACCEPTED", "UNKNOWN"] } };
@@ -97,7 +96,7 @@ exports.manualReceipt = async (req, res) => {
     { $set: { "targets.$.deliveredAt": new Date() }, $inc: { deliveredCount: 1 } });
     if (event === "OPENED") await ManualRequest.updateOne({ _id: req.params.id,
       targets: { $elemMatch: { ...target, openedAt: { $exists: false } } } },
-    { $set: { "targets.$.openedAt": new Date() } });
+    { $set: { "targets.$.openedAt": new Date() }, $inc: { openedCount: 1 } });
     return res.json({ success: true });
   } catch (_) { return res.status(503).json({ success: false, message: "Receipt temporarily unavailable." }); }
 };

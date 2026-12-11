@@ -17,6 +17,7 @@ function statistics(targets) {
     acceptedCount: count("ACCEPTED"), failedCount: count("FAILED"), skippedCount: count("SKIPPED"),
     unknownCount: targets.filter(t => t.state === "UNKNOWN" || !t.state).length,
     deliveredCount: targets.filter(t => t.deliveredAt).length,
+    openedCount: targets.filter(t => t.openedAt).length,
     retryableCount: targets.filter(t => t.state === "FAILED" && t.retryable && t.attempts < 3).length,
   };
 }
@@ -104,7 +105,11 @@ function createProcessor({ messaging = () => require("./riderDeliveryAlert.servi
               notification: { title: request.title, body: request.message },
               data: { type: "SERVICEPAY_MANUAL_NOTIFICATION", action: "OPEN_APP", requestId: String(request._id) },
               android: { priority: "high", ttl: 86400000,
-                notification: { channelId: "servicepay_notifications", tag: String(request._id) } },
+                notification: {
+                  channelId: "servicepay_announcements",
+                  sound: "default",
+                  tag: String(request._id),
+                } },
             });
             if (!Array.isArray(response.responses) || response.responses.length !== ready.length)
               throw Error("Uncertain response count");

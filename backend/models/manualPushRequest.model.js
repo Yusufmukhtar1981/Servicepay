@@ -30,6 +30,7 @@ const schema = new mongoose.Schema({
   skippedCount: { type: Number, default: 0 },
   unknownCount: { type: Number, default: 0 },
   deliveredCount: { type: Number, default: 0 },
+  openedCount: { type: Number, default: 0 },
   retryableCount: { type: Number, default: 0 },
   claimedOffset: Number,
   completedAt: Date,
