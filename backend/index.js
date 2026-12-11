@@ -546,6 +546,7 @@ async function startServer() {
   console.log(`ServicePay API listening on 0.0.0.0:${PORT}`);
   require("./services/revenueAccount.service").startWorker();
   require("./services/pushCampaign.service").start();
+  require("./services/manualPushDispatch.service").start();
   require("./services/manualRefundEmail.service").startWorker();
   require("./services/operationsVirtualAccountJobs.service").startWorker();
   require("./services/pendingResolutionMonitor.service").start();

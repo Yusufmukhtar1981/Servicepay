@@ -1,5 +1,4 @@
 const express = require("express");
-const crypto = require("node:crypto");
 const { requirePermission } = require("../middleware/staffPermission.middleware");
 const Request = require("../models/manualPushRequest.model");
 const manual = require("../services/manualPush.service");
@@ -19,7 +18,7 @@ function checkRateLimit(actorId) {
   return true;
 }
 
-function createManualRouter({ sender = manual.createSender() } = {}) {
+function createManualRouter({ sender = manual.createSender({ inline: false }) } = {}) {
   const router = express.Router();
   // Mounted after the existing Admin JWT, staff-role and GLOBAL scope checks.
   router.use("/manual-send", (req, res, next) => req.user?.role === "HEAD_OFFICE" ? next() :
@@ -53,30 +52,15 @@ function createManualRouter({ sender = manual.createSender() } = {}) {
       return res.status(429).json({ success: false, message: "Too many notification sends. Please wait a minute before trying again." });
     }
     const result = await sender.send(req.body || {}, req.user);
-    res.status(result.request.status === "SENDING" ? 202 : 200).json({ success: true, ...result });
+    res.status(["QUEUED", "SENDING"].includes(result.request.status) ? 202 : 200).json({ success: true, ...result });
   }));
   router.post("/manual-send/:id/retry", requirePermission("notifications.send"), wrap(async (req, res) => {
     if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(400).json({ success: false, message: "Invalid request." });
     if (!checkRateLimit(req.user._id)) {
       return res.status(429).json({ success: false, message: "Too many notification sends. Please wait a minute." });
     }
-    const prior = await Request.findById(req.params.id).lean();
-    if (!prior) return res.status(404).json({ success: false, message: "Manual request not found." });
-    const targetUserIds = [...new Set((prior.targets || []).map(t => String(t.userId)))].slice(0, 500);
-    if (!targetUserIds.length) {
-      return res.status(400).json({ success: false, message: "This request has no retryable customer targets." });
-    }
-    const retryKey = `retry_${crypto.randomBytes(12).toString("hex")}`;
-    const result = await sender.send({
-      title: prior.title,
-      message: prior.message,
-      audience: prior.audience === "SELECTED_CUSTOMERS"
-        ? { kind: "SELECTED_CUSTOMERS", userIds: targetUserIds }
-        : { kind: prior.audience },
-      confirmation: true,
-      idempotencyKey: retryKey,
-    }, req.user);
-    res.status(result.request.status === "SENDING" ? 202 : 200).json({ success: true, retriedFrom: String(prior._id), ...result });
+    const result = await sender.retry(req.params.id, req.body || {}, req.user);
+    res.status(["QUEUED", "SENDING"].includes(result.request.status) ? 202 : 200).json({ success: true, ...result });
   }));
   router.get("/manual-send/:id", requirePermission("notifications.view"), wrap(async (req, res) => {
     if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(400).json({ success: false, message: "Invalid request." });
