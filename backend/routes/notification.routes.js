@@ -1,5 +1,8 @@
 const express = require("express");
+const customerPush = require("../controllers/customerPush.controller");
 const router = express.Router();
+router.post("/register-token", protect, customerPush.register);
+router.delete("/remove-token", protect, customerPush.remove);
 
 const {
   getMyNotifications,

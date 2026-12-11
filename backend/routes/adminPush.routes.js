@@ -7,7 +7,10 @@ const Campaign = require("../models/pushCampaign.model");
 const Recipient = require("../models/pushRecipient.model");
 const Notification = require("../models/notification.model");
 const User = require("../models/user.model");
+const manual = require("../services/manualPush.service");
+const { verifyManualPushStorage } = require("../services/manualPushStorage.service");
 const router = express.Router();
+router.use((req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
 router.use(protect, loadStaffRole);
 // Customer-wide campaigns require global authority, not a branch-scoped grant.
 router.use((req, res, next) => req.staffAccess?.scope?.type === "GLOBAL" ? next() :
@@ -26,16 +29,28 @@ const view = campaign => ({ id: campaign._id, title: campaign.title, message: ca
   audience: campaign.audience, status: campaign.status, recipientCount: campaign.recipientCount,
   senderName: campaign.senderName, createdAt: campaign.createdAt, completedAt: campaign.completedAt });
 const literal = value => new RegExp(String(value).slice(0,100).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+const Device = require("../models/customerPushDevice.model");
+const { firebaseMessaging } = require("../services/riderDeliveryAlert.service");
 router.get("/capabilities", wrap(async (req, res) => {
   let storageReady = false;
-  if (service.enabled()) {
-    try { await require("../services/pushStorage.service").verifyPushStorage(); storageReady = true; }
-    catch (_) { /* Keep send disabled; no automatic provisioning. */ }
-  }
-  res.json({ success: true, deliveryEnabled: service.enabled() && storageReady, storageReady,
-    canSend: hasPermission(req.staffAccess, "notifications.send"),
+  try { await verifyManualPushStorage(); storageReady = true; }
+  catch (_) { /* No automatic provisioning or index bypass. */ }
+  const firebaseReady = Boolean(firebaseMessaging());
+  const registeredDeviceCount = storageReady
+    ? await Device.countDocuments({ active: true }).catch(() => 0)
+    : 0;
+  const headOffice = req.user.role === "HEAD_OFFICE";
+  const manualSendingEnabled = manual.enabled() && storageReady && firebaseReady && headOffice;
+  res.json({ success: true, manualOnly: true, deliveryEnabled: manualSendingEnabled,
+    firebaseReady, registeredDeviceCount,
+    manualSendingEnabled,
+    manualBlockReason: !manual.enabled() ? "Manual sending is blocked until credential security and release checks are approved."
+      : !firebaseReady ? "Firebase Admin SDK credentials are not valid or configured."
+      : !storageReady ? "Required manual notification storage or indexes are missing." : null, storageReady,
+    canSend: headOffice && hasPermission(req.staffAccess, "notifications.send"),
     canView: hasPermission(req.staffAccess, "notifications.view"), scheduling: false });
 }));
+router.use(require("./adminManualPush.routes").createManualRouter());
 router.get("/customers", requirePermission("notifications.send"), wrap(async (req, res) => {
   const paging = page(req.query), filter = { role: "CUSTOMER" };
   if (req.query.search) filter.$or = ["fullName","email","phone"].map(key => ({ [key]: literal(req.query.search) }));
@@ -45,7 +60,7 @@ router.get("/customers", requirePermission("notifications.send"), wrap(async (re
     customers: users.map(user => ({ id: user._id, fullName: user.fullName, email: user.email, phone: user.phone, status: user.status })) });
 }));
 router.post("/preview", requirePermission("notifications.send"), wrap(async (req, res) => {
-  res.json({ success: true, count: await service.preview(req.body.audience) });
+  res.json({ success: true, count: await manual.preview(req.body.audience) });
 }));
 router.post("/campaigns", requirePermission("notifications.send"), wrap(async (req, res) => {
   const result = await service.create(req.body, req.user, req);
