@@ -469,6 +469,7 @@ const sendAssignmentCancellation = async ({ riderId, delivery, assignmentEventId
   sendDeliveryAlert({ type: "DELIVERY_ASSIGNMENT_CANCELLED", riderId, delivery, assignmentEventId });
 
 module.exports = {
+  firebaseMessaging,
   sendDeliveryAlert,
   sendAssignmentAlertIfOnline,
   sendRiderDiagnosticAlert,
