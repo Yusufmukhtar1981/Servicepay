@@ -54,6 +54,7 @@ import 'phone_financing/phone_financing_screen.dart';
 import 'marketplace/marketplace_screen.dart';
 import 'marketplace/marketplace_my_orders_screen.dart';
 import 'properties/properties_marketplace_screen.dart';
+import 'cash_gift/cash_gift_screen.dart';
 import 'trust/trust_dashboard_entry.dart';
 import 'trust/trust_search_screen.dart';
 import 'customer_champions_dashboard_entry.dart';
@@ -1680,6 +1681,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       'Empowerment': 'EMPOWERMENT',
       'Marketplace': 'MARKETPLACE',
       'Properties': 'PROPERTIES',
+      'Cash Gift': 'CASH_GIFT',
       'Organizations': 'ORGANIZATIONS',
       'Organization Withdrawals': 'ORGANIZATION_WITHDRAWALS',
       'Phone Financing': 'PHONE_FINANCING',
@@ -2142,6 +2144,19 @@ class _DashboardScreenState extends State<DashboardScreen>
           openScreen(
             const ServicePayPropertiesScreen(),
             routeName: '/properties',
+          );
+        },
+      ),
+      _DashboardService(
+        title: 'Cash Gift',
+        icon: Icons.card_giftcard_rounded,
+        iconColor: ServicePayColors.accent,
+        backgroundColor: softGreen,
+        keywords: 'cash gift send gift money birthday wedding eid mubarak congratulations thank you',
+        onTap: () {
+          openScreen(
+            const ServicePayCashGiftScreen(),
+            routeName: '/cash-gift',
           );
         },
       ),
@@ -3427,7 +3442,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     // entries and callbacks. Only the approved nine appear on Home.
     const preferred = <String>[
       'data', 'airtime', 'delivery', 'nin verification', 'marketplace',
-      'electricity', 'edupay', 'keke napep', 'flight booking', 'properties',
+      'electricity', 'edupay', 'keke napep', 'flight booking', 'properties', 'cash gift',
     ];
     final quick = <_DashboardService>[
       for (final title in preferred)

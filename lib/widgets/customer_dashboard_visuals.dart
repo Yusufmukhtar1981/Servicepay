@@ -65,6 +65,7 @@ abstract final class CustomerServiceColors {
     'Keke Napep': Color(0xFFFB7185),
     'Flight Booking': Color(0xFF60A5FA),
     'Properties': Color(0xFF20D69A),
+    'Cash Gift': Color(0xFF16A34A),
   };
 
   /// Colours do not change service identity, availability or navigation.

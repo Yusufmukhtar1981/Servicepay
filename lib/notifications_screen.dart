@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'services/session_store.dart';
 
+import 'cash_gift/cash_gift_details_screen.dart';
 import 'kyc_screen.dart';
 import 'marketplace/marketplace_my_orders_screen.dart';
 import 'profile_screen.dart';
@@ -256,6 +257,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   void _open(Map<String, dynamic> n) {
     final id = n['_id']?.toString();
     if (id != null && id.isNotEmpty) _read(id);
+    final action = n['action']?.toString().toUpperCase() ?? '';
+    final refType = n['referenceType']?.toString().toUpperCase() ?? '';
+    if (action == 'CASH_GIFT' || refType == 'CASH_GIFT') {
+      Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => CashGiftDetailsScreen(giftId: n['referenceId']?.toString(), reference: n['reference']?.toString())));
+      return;
+    }
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
