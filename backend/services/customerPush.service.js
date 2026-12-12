@@ -7,13 +7,21 @@ const { decryptToken } = require("./customerPushCredentials.service");
 const CHANNEL = "servicepay_notifications";
 const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const INVALID_CODES = new Set(["messaging/registration-token-not-registered", "messaging/invalid-registration-token"]);
-const allowedActions = new Set(["TRANSACTION", "KYC", "SECURITY", "DELIVERY", "MARKETPLACE", "SOLAR", "PHONE", "SUPPORT"]);
+const allowedActions = new Set(["TRANSACTION", "KYC", "SECURITY", "DELIVERY", "MARKETPLACE", "SOLAR", "PHONE", "SUPPORT", "CASH_GIFT"]);
 
 function messageFor(notification, tokens, soundEnabled = false) {
   // No amounts, personal information, OTPs or user-entered text on a lock screen.
+  const isCashGift = notification.action === "CASH_GIFT" || notification.type === "CASH_GIFT";
+  const isReceivedGift = isCashGift && String(notification.title || "").toLowerCase().includes("received");
+  const title = isCashGift ? "ServicePay Cash Gift" : "ServicePay update";
+  const body = isCashGift
+    ? (isReceivedGift
+        ? "You received a Cash Gift on ServicePay! Open the app to view your gift."
+        : "Your Cash Gift has been successfully delivered.")
+    : "Open ServicePay to view your new notification.";
   return {
     tokens,
-    notification: { title: "ServicePay update", body: "Open ServicePay to view your new notification." },
+    notification: { title, body },
     data: {
       type: "CUSTOMER_NOTIFICATION",
       notificationId: String(notification._id),

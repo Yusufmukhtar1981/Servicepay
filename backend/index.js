@@ -335,6 +335,8 @@ app.use("/api/admin/revenue", require("./routes/adminRevenue.routes"));
 app.use("/api/admin/profit-analytics", require("./routes/adminProfitAnalytics.routes"));
 app.use("/api/properties", require("./routes/properties.routes"));
 app.use("/api/admin/properties", require("./routes/adminProperties.routes"));
+app.use("/api/cash-gifts", require("./routes/cashGift.routes"));
+app.use("/api/admin/cash-gifts", require("./routes/adminCashGift.routes"));
 app.use("/api/admin/transaction-performance", require("./routes/adminTransactionPerformance.routes"));
 app.use("/api/admin/workforce", require("./routes/adminWorkforce.routes"));
 // Optional company-expense storage is provisioned by an approved operator only.

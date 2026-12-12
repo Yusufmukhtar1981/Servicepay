@@ -77,6 +77,7 @@ const transactionSchema =
            "INTERSTATE_LOGISTICS",
           "REFUND",
            "EDUPAY",
+           "CASH_GIFT",
         ],
         required: true,
         index: true,

@@ -25,6 +25,7 @@ const ALLOWED_TYPES = new Set([
   "PAYMENT",
   "SYSTEM",
   "CALL",
+  "CASH_GIFT",
 ]);
 
 const TRANSACTION_TYPES = new Set([
@@ -38,6 +39,7 @@ const TRANSACTION_TYPES = new Set([
   "GROUP_WALLET",
   "WITHDRAWAL",
   "PAYMENT",
+  "CASH_GIFT",
 ]);
 
 const clean = (value, max = 500) =>
@@ -67,6 +69,9 @@ const inferNotificationCategory = ({ category, type, referenceType }) => {
 
   const normalizedType = normalizeNotificationType(type);
   const reference = clean(referenceType, 100).toUpperCase();
+  if (normalizedType === "CASH_GIFT" || reference === "CASH_GIFT") {
+    return "CASH_GIFT";
+  }
   if (
     TRANSACTION_TYPES.has(normalizedType) ||
     reference.includes("TRANSACTION") ||
