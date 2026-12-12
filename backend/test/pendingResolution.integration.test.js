@@ -105,10 +105,10 @@ test("manual delivered resolution is atomic, audited, not provider-confirmed, an
   assert.equal(d.refund.eligible, false);
   await assert.rejects(refunds.refund(f.id, refundBody, actor), e => e.statusCode === 422);
 });
-test("manual successful resolution requires delivery evidence, confirmation and exact permission", async () => {
+test("manual successful resolution requires delivery confirmation, valid admin note and exact permission", async () => {
   const f = await fixture();
-  for (const change of [{ confirmation: false }, { deliveryConfirmed: false }, { evidenceReference: "" },
-    { idempotencyKey: "short" }, { reason: "short" }]) {
+  for (const change of [{ confirmation: false }, { deliveryConfirmed: false }, { evidenceReference: "ab" },
+    { idempotencyKey: "short" }, { reason: "ok" }]) {
     await assert.rejects(s.markSuccessful(f.id, { ...successBody, ...change }, req), e => e.statusCode === 400);
   }
   await assert.rejects(s.markSuccessful(f.id, successBody, { ...req, staffRole: { permissions: [] } }), e => e.statusCode === 403);
@@ -139,7 +139,7 @@ test("failed audit insertion rolls back successful state and notification togeth
 });
 for (const changes of [{ reversalLedgerEntryId: new mongoose.Types.ObjectId() },
   { providerResponse: { refundStatus: "REFUNDED" } }, { dispatchStatus: "SENDING" },
-  { serviceType: "ELECTRICITY" }, { providerResponse: { adminRecheck: { leaseUntil: new Date(Date.now() + 60000) } } }]) {
+  { serviceType: "WITHDRAWAL" }, { providerResponse: { adminRecheck: { leaseUntil: new Date(Date.now() + 60000) } } }]) {
   test("unsafe custody/dispatch/unsupported lifecycle blocks manual success " + JSON.stringify(changes), async () => {
     const f = await fixture(changes);
     await assert.rejects(s.markSuccessful(f.id, successBody, req), e => e.statusCode === 422);

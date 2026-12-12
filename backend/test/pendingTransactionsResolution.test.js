@@ -378,3 +378,39 @@ test("Provider filter, rich transaction detail fields, and batch reconciliation"
   assert.ok(batchRes.data.detected >= 2);
   assert.ok(batchRes.data.reconciled >= 1);
 });
+
+test("Manual Mark as Successful works across DATA, AIRTIME, ELECTRICITY, and CABLE with short admin note without requiring automatic provider API verification", async () => {
+  for (const [serviceType, provider] of [
+    ["DATA", "TELECOM_ABODE"],
+    ["AIRTIME", "CLUBKONNECT"],
+    ["ELECTRICITY", "NELLOBYTES"],
+    ["CABLE", "CLUBKONNECT"],
+  ]) {
+    const fx = await createPendingTx({
+      serviceType,
+      provider,
+      providerRequestId: undefined,
+      debitLedgerEntryId: undefined,
+    });
+    const res = await s.markSuccessful(
+      String(fx.id),
+      {
+        reason: `Confirmed delivered on ${provider} portal`,
+        confirmation: true,
+        deliveryConfirmed: true,
+        idempotencyKey: `manual_ok_${serviceType.toLowerCase()}_${Date.now()}`,
+      },
+      req
+    );
+    assert.equal(res.success, true);
+    assert.equal(res.data.status, "SUCCESSFUL");
+    const updated = await T.findById(fx.id).lean();
+    assert.equal(updated.status, "SUCCESSFUL");
+    assert.equal(updated.reference, fx.reference);
+    assert.equal(updated.providerResponse.adminResolution.note, `Confirmed delivered on ${provider} portal`);
+    const user = await U.findById(fx.uid).lean();
+    assert.equal(user.walletBalance, 850);
+    const notifCount = await N.countDocuments({ userId: fx.uid, dedupeKey: `manual-success:${fx.id}` });
+    assert.equal(notifCount, 1);
+  }
+});

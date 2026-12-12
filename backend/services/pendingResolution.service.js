@@ -10,6 +10,17 @@ const { isHistoricalBillManualReview } = require("./historicalBillManualReview.s
 const actions = ["TRANSACTION_MANUAL_SUCCEEDED", "TRANSACTION_MANUAL_REFUNDED",
   "TRANSACTION_RESOLUTION_RECHECK", "TRANSACTION_RESOLUTION_RECHECK_RESULT"];
 const successSupported = new Set(["DATA:TELECOM_ABODE", "AIRTIME:CLUBKONNECT", "AIRTIME:TELECOM_ABODE"]);
+const manualSuccessServiceTypes = new Set([
+  "DATA",
+  "AIRTIME",
+  "ELECTRICITY",
+  "CABLE",
+  "CABLE_TV",
+  "TV",
+  "BETTING",
+  "EXAM",
+  "EDUCATION",
+]);
 const fail = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, code });
 const idFor = value => new mongoose.Types.ObjectId(crypto.createHash("sha256").update(value).digest("hex").slice(0, 24));
 const queryFor = id => mongoose.isValidObjectId(id) ? { _id: id } : { reference: clean(id) };
@@ -186,10 +197,33 @@ async function list(q = {}, now = new Date()) {
     pages: Math.max(1, Math.ceil(total / limit)), generatedAt: now };
 }
 function successBlockers(t, state) {
-  const blockers = state.blockers.filter(message => message !== "Provider success evidence blocks a refund.");
-  if (!successSupported.has(`${t.serviceType}:${t.provider}`))
+  const blockers = [];
+  if (!manualSuccessServiceTypes.has(String(t.serviceType || "").toUpperCase())) {
     blockers.push("This lifecycle requires its own delivery/escrow/accounting workflow; generic successful resolution is not supported.");
-  if (t.status !== "PENDING") blockers.push("Only a pending purchase can be marked successful.");
+  }
+  if (t.status !== "PENDING") {
+    blockers.push("Only a pending purchase can be marked successful.");
+  }
+  if (
+    t.reversalLedgerEntryId ||
+    t.refundLedgerEntryId ||
+    String(t.providerResponse?.refundStatus || "").toUpperCase() === "REFUNDED" ||
+    t.providerResponse?.manualRefund?.reference
+  ) {
+    blockers.push("Transaction has already been refunded and cannot be marked successful.");
+  }
+  if (String(t.dispatchStatus || "").toUpperCase() === "SENDING") {
+    blockers.push("Transaction is currently dispatching to the provider; wait for dispatch to finish.");
+  }
+  if (
+    new Date(t.providerResponse?.adminRecheck?.leaseUntil || 0).getTime() > Date.now() ||
+    new Date(t.providerResponse?.statusReconciliation?.leaseUntil || 0).getTime() > Date.now()
+  ) {
+    blockers.push("An active provider verification check is in progress; wait before resolving.");
+  }
+  if (state?.refunded) {
+    blockers.push("Transaction has already been refunded and cannot be marked successful.");
+  }
   return [...new Set(blockers)];
 }
 function retryCapability(t) {
@@ -224,11 +258,14 @@ async function detail(id, req) {
 }
 function validated(body, action) {
   const reason = clean(body.reason), key = clean(body.idempotencyKey);
-  if (reason.length < 10 || reason.length > 500 || !/^[A-Za-z0-9_-]{16,128}$/.test(key))
-    throw fail(400, "RESOLUTION_CONFIRMATION_REQUIRED", "A 10–500 character reason and stable 16–128 character request key are required.");
-  if (action === "MARK_SUCCESSFUL" && (body.confirmation !== true || body.deliveryConfirmed !== true ||
-      clean(body.evidenceReference).length < 6 || clean(body.evidenceReference).length > 200))
-    throw fail(400, "DELIVERY_EVIDENCE_REQUIRED", "Confirm actual delivery and supply a 6–200 character evidence reference.");
+  const minReason = action === "MARK_SUCCESSFUL" ? 5 : 10;
+  if (reason.length < minReason || reason.length > 500 || !/^[A-Za-z0-9_-]{16,128}$/.test(key))
+    throw fail(400, "RESOLUTION_CONFIRMATION_REQUIRED", `A ${minReason}–500 character admin note and stable 16–128 character request key are required.`);
+  if (action === "MARK_SUCCESSFUL") {
+    const ev = clean(body.evidenceReference);
+    if (body.confirmation !== true || body.deliveryConfirmed !== true || (ev.length > 0 && (ev.length < 3 || ev.length > 200)))
+      throw fail(400, "DELIVERY_EVIDENCE_REQUIRED", "Confirm actual provider delivery before marking this transaction successful.");
+  }
   return { reason, key };
 }
 const requestHash = (t, req, b, action) => crypto.createHash("sha256").update(JSON.stringify({
@@ -268,26 +305,37 @@ async function markSuccessful(id, body, req) {
         "providerResponse.dataSuccessEffects.version": 1,
         "providerResponse.dataSuccessEffects.commission": { key: `DATA:${t.reference}:COMMISSION`,
           status: "PENDING", attempts: 0, createdAt: at, nextAttemptAt: at, leaseId: "", leaseUntil: null, lastErrorCode: "" },
-      } : { "providerResponse.airtimeCommissionRecovery": { status: "BLOCKED", attempts: 0,
-        nextAttemptAt: at, leaseUntil: null, lastErrorCode: "ADMIN_DELIVERY_COST_REVIEW_REQUIRED" } };
-      const changed = await T.updateOne({ _id: t._id, status: "PENDING", providerRequestId: initial.providerRequestId },
+      } : t.serviceType === "AIRTIME" ? { "providerResponse.airtimeCommissionRecovery": { status: "BLOCKED", attempts: 0,
+        nextAttemptAt: at, leaseUntil: null, lastErrorCode: "ADMIN_DELIVERY_COST_REVIEW_REQUIRED" } } : {};
+      const matchFilter = { _id: t._id, status: "PENDING" };
+      if (initial.providerRequestId !== undefined) {
+        matchFilter.providerRequestId = initial.providerRequestId;
+      }
+      const changed = await T.updateOne(matchFilter,
         { $set: { status: "SUCCESSFUL", dispatchStatus: "SUCCEEDED",
-          "providerResponse.adminResolution": { kind: "SUCCESSFUL", resolvedAt: at, auditId: claimId },
+          "providerResponse.adminResolution": {
+            kind: "SUCCESSFUL",
+            resolvedAt: at,
+            resolvedBy: req.user._id,
+            note: reason,
+            auditId: claimId,
+          },
           ...effect } }, { session });
       if (changed.modifiedCount !== 1) throw fail(409, "STATE_CHANGED", "A competing settlement won; no wallet change was made.");
+      const evidenceRef = clean(body.evidenceReference) || "ADMIN_PROVIDER_CONFIRMED";
       const [audit] = await Audit.create([{ _id: claimId, actorId: req.user._id, actorRole: "HEAD_OFFICE",
         actorName: req.user.fullName || req.user.name || "", targetUserId: t.customerId,
         targetUserName: customer.fullName || customer.name || "", action: "TRANSACTION_MANUAL_SUCCEEDED",
         reason, previousData: { status: t.status }, newData: { status: "SUCCESSFUL" },
         metadata: { requestHash: hash, originalTransactionId: t._id, originalReference: t.reference,
-          amount: t.amount, evidenceReference: clean(body.evidenceReference), evidenceSource: "ADMIN_DELIVERY_ATTESTATION",
+          amount: t.amount, evidenceReference: evidenceRef, evidenceSource: "ADMIN_DELIVERY_ATTESTATION",
           providerConfirmed: false, accountingNotice: "Use existing cost/commission recovery; no provider cost or profit was invented." },
       }], { session });
       await require("./referralReward.service").enqueueReferralRewardEvent({
         referredCustomerId: t.customerId, sourceType: t.serviceType, sourceId: t._id, session,
       });
-      await Notification.create([{ userId: t.customerId, title: "Transaction resolved",
-        message: `Your ${t.serviceType} transaction ${t.reference} was confirmed as delivered by authorized support.`,
+      await Notification.create([{ userId: t.customerId, title: "Transaction Successful",
+        message: `Your ${t.serviceType} transaction ${t.reference} has been completed successfully.`,
         type: "PAYMENT", category: "TRANSACTION", referenceId: t._id, referenceType: "TRANSACTION",
         reference: t.reference, relatedStatus: "SUCCESSFUL", action: "TRANSACTION", dedupeKey: `manual-success:${t._id}` }], { session });
       result = { success: true, data: { status: "SUCCESSFUL", audit: auditRow(audit.toObject()), replayed: false } };
