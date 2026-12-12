@@ -1679,6 +1679,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       'Solar': 'SOLAR',
       'Empowerment': 'EMPOWERMENT',
       'Marketplace': 'MARKETPLACE',
+      'Properties': 'PROPERTIES',
       'Organizations': 'ORGANIZATIONS',
       'Organization Withdrawals': 'ORGANIZATION_WITHDRAWALS',
       'Phone Financing': 'PHONE_FINANCING',
@@ -3426,7 +3427,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     // entries and callbacks. Only the approved nine appear on Home.
     const preferred = <String>[
       'data', 'airtime', 'delivery', 'nin verification', 'marketplace',
-      'electricity', 'edupay', 'keke napep', 'flight booking',
+      'electricity', 'edupay', 'keke napep', 'flight booking', 'properties',
     ];
     final quick = <_DashboardService>[
       for (final title in preferred)

@@ -40,6 +40,8 @@ class _PropertyAgentDashboardScreenState
   List<Map<String, dynamic>> _inquiries = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _payments = <Map<String, dynamic>>[];
   Map<String, dynamic> _pricing = <String, dynamic>{};
+  Map<String, dynamic> _subscription = <String, dynamic>{};
+  num _walletBalance = 0;
 
   static const List<String> _kycIdTypes = <String>[
     'NIN',
@@ -109,6 +111,10 @@ class _PropertyAgentDashboardScreenState
         _pricing = data['pricing'] is Map
             ? Map<String, dynamic>.from(data['pricing'] as Map)
             : <String, dynamic>{};
+        _subscription = data['subscription'] is Map
+            ? Map<String, dynamic>.from(data['subscription'] as Map)
+            : <String, dynamic>{};
+        _walletBalance = (data['walletBalance'] as num?) ?? 0;
         if (agent != null) {
           _accountType = agent['accountType']?.toString() ?? 'AGENT';
           _fullNameCtrl.text = agent['fullName']?.toString() ?? '';
@@ -497,7 +503,10 @@ class _PropertyAgentDashboardScreenState
   Widget _buildListingsTab() {
     final bool verified = _agent?['verificationBadge'] == true;
     final bool paidEnabled = _pricing['paidListingsEnabled'] == true;
-    final num featuredFee = (_pricing['featuredListingFee'] as num?) ?? 0;
+    final num basicFee = (_pricing['basicListingFee'] as num?) ?? 500;
+    final num featuredFee = (_pricing['featuredListingFee'] as num?) ?? 1000;
+    final int featuredDays = (_pricing['featuredListingDurationDays'] as num?)?.toInt() ?? 14;
+    final bool isPremiumActive = _subscription['isActive'] == true && _agent?['accountType'] == 'AGENT';
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
@@ -666,7 +675,31 @@ class _PropertyAgentDashboardScreenState
                             child: const Text('Mark Sold'),
                           ),
                         ],
-                        if (paidEnabled && featuredFee > 0 && p['isFeatured'] != true)
+                        if (paidEnabled &&
+                            basicFee > 0 &&
+                            !isPremiumActive &&
+                            p['basicListingPaid'] != true &&
+                            p['basicFeeWaivedByPremium'] != true)
+                          FilledButton(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: _forestMid,
+                              foregroundColor: Colors.white,
+                            ),
+                            onPressed: () => _payService(
+                              paymentType: 'BASIC_LISTING',
+                              label: 'Basic Listing (${formatPropertyNgn(basicFee)})',
+                              fee: basicFee,
+                              propertyId: id,
+                            ),
+                            child: Text('Pay Basic (${formatPropertyNgn(basicFee)})'),
+                          ),
+                        if (p['featuredPendingApproval'] == true)
+                          PropertyTheme.statusBadge('PENDING_FEATURED')
+                        else if (p['isFeatured'] == true)
+                          PropertyTheme.statusBadge(
+                            'FEATURED UNTIL ${formatPropertyDate(p['featuredUntil']?.toString())}',
+                          )
+                        else if (paidEnabled && featuredFee > 0)
                           FilledButton(
                             style: FilledButton.styleFrom(
                               backgroundColor: PropertyColors.warningSolid,
@@ -674,11 +707,11 @@ class _PropertyAgentDashboardScreenState
                             ),
                             onPressed: () => _payService(
                               paymentType: 'FEATURED_LISTING',
-                              label: 'Featured Listing',
+                              label: 'Featured Listing ($featuredDays days)',
                               fee: featuredFee,
                               propertyId: id,
                             ),
-                            child: Text('Feature (${formatPropertyNgn(featuredFee)})'),
+                            child: Text('Feature (${formatPropertyNgn(featuredFee)} • ${featuredDays}d)'),
                           ),
                         TextButton(
                           style: TextButton.styleFrom(foregroundColor: PropertyColors.danger),
@@ -828,56 +861,95 @@ class _PropertyAgentDashboardScreenState
   }
 
   Widget _buildPaymentsTab() {
-    final bool enabled = _pricing['paidListingsEnabled'] == true;
-    final num subFee = (_pricing['premiumSubscriptionFee'] as num?) ?? 0;
+    final bool enabled = _pricing['paidListingsEnabled'] != false;
+    final num basicFee = (_pricing['basicListingFee'] as num?) ?? 500;
+    final num featuredFee = (_pricing['featuredListingFee'] as num?) ?? 1000;
+    final int featuredDays = (_pricing['featuredListingDurationDays'] as num?)?.toInt() ?? 14;
+    final num subFee = (_pricing['premiumSubscriptionFee'] as num?) ?? 5000;
+    final int subDays = (_pricing['premiumSubscriptionDurationDays'] as num?)?.toInt() ?? 30;
+    final bool isAgentAccount = (_agent?['accountType']?.toString().toUpperCase() ?? 'AGENT') == 'AGENT';
+    final bool isPremiumActive = isAgentAccount && _subscription['isActive'] == true;
+    final String subStatus = _subscription['status']?.toString() ?? 'NONE';
+    final int remainingDays = (_subscription['remainingDays'] as num?)?.toInt() ?? 0;
+    final String? expiresAt = _subscription['expiresAt']?.toString();
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
       children: [
-        Card(
-          color: PropertyColors.card,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Listing & Subscription Plans',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 16,
-                    color: _ink,
-                  ),
+        // Official ServicePay Wallet balance card
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: PropertyColors.forestDark,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.account_balance_wallet_rounded, color: PropertyColors.emerald, size: 28),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'ServicePay Wallet Balance',
+                      style: TextStyle(color: Colors.white70, fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      formatPropertyNgn(_walletBalance),
+                      style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  enabled
-                      ? 'Paid boosts and subscriptions are configured by Head Office and authorized securely with your Transaction PIN.'
-                      : 'Paid listings are currently disabled by Head Office. Standard property listings are free.',
-                  style: const TextStyle(fontSize: 13.5, color: _muted),
-                ),
-                if (enabled) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    'Basic Listing: ${formatPropertyNgn((_pricing['basicListingFee'] as num?) ?? 0)}',
-                    style: const TextStyle(color: _ink, fontWeight: FontWeight.w600),
+              ),
+              IconButton(
+                onPressed: _loadDashboard,
+                icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+                tooltip: 'Refresh balance',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (isAgentAccount)
+          Card(
+            color: PropertyColors.card,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Premium Agent Subscription',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: _ink),
+                        ),
+                      ),
+                      PropertyTheme.statusBadge(
+                        subStatus == 'NONE' ? 'INACTIVE' : subStatus,
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Featured Listing: ${formatPropertyNgn((_pricing['featuredListingFee'] as num?) ?? 0)}',
-                    style: const TextStyle(color: _ink, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Promotional Listing: ${formatPropertyNgn((_pricing['promotionalListingFee'] as num?) ?? 0)}',
-                    style: const TextStyle(color: _ink, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Premium Agent Plan: ${formatPropertyNgn(subFee)}',
-                    style: const TextStyle(color: _ink, fontWeight: FontWeight.w700),
-                  ),
-                  if (subFee > 0) ...[
+                  const SizedBox(height: 8),
+                  if (isPremiumActive) ...[
+                    Text(
+                      'Active • $remainingDays day${remainingDays == 1 ? '' : 's'} remaining (Expires ${formatPropertyDate(expiresAt)})',
+                      style: const TextStyle(color: PropertyColors.successText, fontWeight: FontWeight.w700, fontSize: 13.5),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Unlimited listings, zero ₦500 Basic Listing fees, Priority search visibility, and Premium Agent badge active. Renewing before expiry adds 30 days to your existing expiry date.',
+                      style: TextStyle(color: _muted, fontSize: 13),
+                    ),
+                  ] else ...[
+                    Text(
+                      '${formatPropertyNgn(subFee)} for $subDays days — Unlimited property listings, zero Basic Listing fees, Priority search placement, and Premium Agent badge. Manual PIN authorization only (no automatic wallet deductions).',
+                      style: const TextStyle(color: _muted, fontSize: 13),
+                    ),
+                  ],
+                  if (enabled && subFee > 0) ...[
                     const SizedBox(height: 12),
                     FilledButton(
                       style: FilledButton.styleFrom(
@@ -886,13 +958,51 @@ class _PropertyAgentDashboardScreenState
                       ),
                       onPressed: () => _payService(
                         paymentType: 'AGENT_SUBSCRIPTION',
-                        label: 'Premium Agent Subscription',
+                        label: isPremiumActive
+                            ? 'Renew Premium Agent (+$subDays days)'
+                            : 'Premium Agent Subscription ($subDays days)',
                         fee: subFee,
                       ),
-                      child: Text('Subscribe (${formatPropertyNgn(subFee)})'),
+                      child: Text(
+                        isPremiumActive
+                            ? 'Renew Premium (${formatPropertyNgn(subFee)} • +${subDays}d)'
+                            : 'Subscribe Premium (${formatPropertyNgn(subFee)} • ${subDays}d)',
+                      ),
                     ),
                   ],
                 ],
+              ),
+            ),
+          ),
+        const SizedBox(height: 10),
+        Card(
+          color: PropertyColors.card,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Official Listing Plans',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: _ink),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '• Basic Listing: ${formatPropertyNgn(basicFee)} per property (one-time; free for active Premium Agents)',
+                  style: const TextStyle(color: _ink, fontWeight: FontWeight.w600, fontSize: 13.5),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '• Featured Listing: ${formatPropertyNgn(featuredFee)} for $featuredDays days (priority placement; $featuredDays-day clock starts upon Admin approval)',
+                  style: const TextStyle(color: _ink, fontWeight: FontWeight.w600, fontSize: 13.5),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  isAgentAccount
+                      ? '• Premium Agent: ${formatPropertyNgn(subFee)} for $subDays days (unlimited listings + priority search + Premium badge)'
+                      : '• Note: Premium Agent Subscription is for Agent accounts. Property Owners can use Basic Listing and Featured Listing.',
+                  style: const TextStyle(color: _muted, fontSize: 13),
+                ),
               ],
             ),
           ),
@@ -900,11 +1010,7 @@ class _PropertyAgentDashboardScreenState
         const SizedBox(height: 14),
         const Text(
           'Payment History',
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            fontSize: 15.5,
-            color: _ink,
-          ),
+          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: _ink),
         ),
         const SizedBox(height: 8),
         if (_payments.isEmpty)
@@ -914,28 +1020,34 @@ class _PropertyAgentDashboardScreenState
           )
         else
           ..._payments.map(
-            (Map<String, dynamic> pay) => Card(
-              color: PropertyColors.card,
-              margin: const EdgeInsets.only(bottom: 8),
-              child: ListTile(
-                title: Text(
-                  pay['paymentType']?.toString().replaceAll('_', ' ') ?? '',
-                  style: const TextStyle(color: _ink, fontWeight: FontWeight.w700),
-                ),
-                subtitle: Text(
-                  '${pay['reference'] ?? ''} • ${formatPropertyDate(pay['createdAt']?.toString())}',
-                  style: const TextStyle(color: _muted, fontSize: 12.5),
-                ),
-                trailing: Text(
-                  formatPropertyNgn((pay['amount'] as num?) ?? 0),
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w800,
-                    fontSize: 14.5,
-                    color: _forestMid,
+            (Map<String, dynamic> pay) {
+              final String subSt = pay['subscriptionStatus']?.toString() ?? '';
+              final String exp = pay['expiresAt']?.toString() ?? '';
+              return Card(
+                color: PropertyColors.card,
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  title: Text(
+                    pay['paymentType']?.toString().replaceAll('_', ' ') ?? '',
+                    style: const TextStyle(color: _ink, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    '${pay['reference'] ?? ''} • ${formatPropertyDate(pay['createdAt']?.toString())}'
+                    '${subSt.isNotEmpty ? ' • ${subSt.replaceAll('_', ' ')}' : ''}'
+                    '${exp.isNotEmpty ? ' • Exp ${formatPropertyDate(exp)}' : ''}',
+                    style: const TextStyle(color: _muted, fontSize: 12.5),
+                  ),
+                  trailing: Text(
+                    formatPropertyNgn((pay['amount'] as num?) ?? 0),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14.5,
+                      color: _forestMid,
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
       ],
     );

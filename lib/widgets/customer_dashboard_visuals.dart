@@ -64,6 +64,7 @@ abstract final class CustomerServiceColors {
     'EduPay': Color(0xFF818CF8),
     'Keke Napep': Color(0xFFFB7185),
     'Flight Booking': Color(0xFF60A5FA),
+    'Properties': Color(0xFF20D69A),
   };
 
   /// Colours do not change service identity, availability or navigation.
