@@ -369,6 +369,24 @@ exports.adminUpdatePricing = async (req, res) => {
   }
 };
 
+exports.adminPlansAndPayments = async (req, res) => {
+  try {
+    const data = await propertiesService.getAdminPlansAndPayments(req.query);
+    return res.json({ success: true, data });
+  } catch (err) {
+    return handleError(res, err);
+  }
+};
+
+exports.adminProcessExpiry = async (_req, res) => {
+  try {
+    const data = await propertiesService.processExpiredPropertyBenefits();
+    return res.json({ success: true, data });
+  } catch (err) {
+    return handleError(res, err);
+  }
+};
+
 exports.adminListReports = async (req, res) => {
   try {
     const data = await propertiesService.listAdminReports(req.query);

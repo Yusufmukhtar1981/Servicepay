@@ -554,6 +554,7 @@ async function startServer() {
   require("./services/businessNetwork.service").start();
   require("./services/profitSharing.worker").start();
   require("./services/telecomAbodeReconciliationWorker.service").startTelecomAbodeReconciliationWorker();
+    require("./services/properties.service").startPropertyExpiryWorker();
   logFirebaseConfigurationStatus();
 
   // Noncritical provider and campaign initialization must never hold API

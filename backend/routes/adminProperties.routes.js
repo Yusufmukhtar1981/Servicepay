@@ -63,6 +63,18 @@ router.post(
 router.get("/pricing", requirePermission(P.DASHBOARD_VIEW), controller.adminGetPricing);
 router.put("/pricing", requirePermission(P.SETTINGS_EDIT), controller.adminUpdatePricing);
 
+// Plans, Subscriptions & Payment History Management
+router.get(
+  "/plans-payments",
+  requirePermission(P.DASHBOARD_VIEW),
+  controller.adminPlansAndPayments
+);
+router.post(
+  "/process-expiry",
+  requirePermission(P.SETTINGS_EDIT),
+  controller.adminProcessExpiry
+);
+
 // Fraud Prevention & Reported Listings
 router.get("/reports", requirePermission(P.DASHBOARD_VIEW), controller.adminListReports);
 router.post(

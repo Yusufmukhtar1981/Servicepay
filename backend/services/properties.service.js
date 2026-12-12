@@ -17,12 +17,28 @@ const {
   PropertyListingPayment,
   PropertyPricingConfig,
 } = require("../models/property.models");
-const Wallet = require("../models/wallet.model");
+const User = require("../models/user.model");
+const Transaction = require("../models/transaction.model");
 const AdminAuditLog = require("../models/adminAuditLog.model");
+const { postDebit } = require("./ledger.service");
 const { createInAppNotification } = require("./inAppNotification.service");
 const { sanitizeImageList, isSafeHttpsUrl } = require("./propertyMedia.service");
 
 const LAGOS_TZ = "Africa/Lagos";
+const OFFICIAL_PRICING_VERSION = 2;
+const EXPIRING_SOON_DAYS = 5;
+const OFFICIAL_PRICING_DEFAULTS = Object.freeze({
+  pricingVersion: OFFICIAL_PRICING_VERSION,
+  paidListingsEnabled: true,
+  basicListingFee: 500,
+  basicListingDurationDays: 30,
+  featuredListingFee: 1000,
+  featuredListingDurationDays: 14,
+  premiumSubscriptionFee: 5000,
+  premiumSubscriptionDurationDays: 30,
+  promotionalListingFee: 0,
+  promotionalListingDurationDays: 14,
+});
 
 const serviceError = (message, statusCode = 400, code = "PROPERTY_ERROR", details = null) => {
   const err = Object.assign(new Error(message), { statusCode, code });
@@ -119,9 +135,85 @@ async function recordAdminAudit({ req, action, targetId, summary, metadata = {} 
   }
 }
 
+function computeSubscriptionLifecycle(agent, now = new Date()) {
+  if (!agent) {
+    return {
+      plan: "FREE",
+      status: "NONE",
+      isActive: false,
+      startedAt: null,
+      expiresAt: null,
+      remainingDays: 0,
+    };
+  }
+  const expiresAt = agent.subscriptionExpiresAt ? new Date(agent.subscriptionExpiresAt) : null;
+  const startedAt = agent.subscriptionStartedAt ? new Date(agent.subscriptionStartedAt) : null;
+
+  if (agent.subscriptionStatus === "CANCELLED") {
+    return {
+      plan: "FREE",
+      status: "CANCELLED",
+      isActive: false,
+      startedAt,
+      expiresAt,
+      remainingDays: 0,
+    };
+  }
+
+  if (agent.subscriptionPlan === "PREMIUM" && expiresAt) {
+    const msLeft = expiresAt.getTime() - now.getTime();
+    if (msLeft <= 0) {
+      return {
+        plan: "FREE",
+        status: "EXPIRED",
+        isActive: false,
+        startedAt,
+        expiresAt,
+        remainingDays: 0,
+      };
+    }
+    const remainingDays = Math.max(1, Math.ceil(msLeft / (24 * 60 * 60 * 1000)));
+    return {
+      plan: "PREMIUM",
+      status: remainingDays <= EXPIRING_SOON_DAYS ? "EXPIRING_SOON" : "ACTIVE",
+      isActive: true,
+      startedAt,
+      expiresAt,
+      remainingDays,
+    };
+  }
+
+  if (agent.subscriptionStatus === "EXPIRED" || (expiresAt && expiresAt.getTime() <= now.getTime())) {
+    return {
+      plan: "FREE",
+      status: "EXPIRED",
+      isActive: false,
+      startedAt,
+      expiresAt,
+      remainingDays: 0,
+    };
+  }
+
+  return {
+    plan: "FREE",
+    status: "NONE",
+    isActive: false,
+    startedAt: null,
+    expiresAt: null,
+    remainingDays: 0,
+  };
+}
+
+function isAgentPremiumActive(agent, now = new Date()) {
+  if (!agent || agent.accountType !== "AGENT") return false;
+  return computeSubscriptionLifecycle(agent, now).isActive;
+}
+
 function projectPublicAgent(agent) {
   if (!agent) return null;
   const approved = agent.publicContactApproved !== false;
+  const sub = computeSubscriptionLifecycle(agent);
+  const isPremium = agent.accountType === "AGENT" && sub.isActive;
   return {
     id: String(agent._id),
     agentCode: agent.agentCode || "",
@@ -136,6 +228,12 @@ function projectPublicAgent(agent) {
       agent.accountType === "AGENT" &&
       agent.verificationBadge === true &&
       agent.kycStatus === "VERIFIED",
+    isPremiumAgent: isPremium,
+    subscriptionPlan: isPremium ? "PREMIUM" : "FREE",
+    subscriptionStatus: sub.status,
+    subscriptionStartedAt: sub.startedAt,
+    subscriptionExpiresAt: sub.expiresAt,
+    remainingDays: sub.remainingDays,
     kycStatus: agent.kycStatus || "PENDING",
     publicListingEnabled: Boolean(agent.publicListingEnabled),
   };
@@ -146,6 +244,11 @@ function projectPropertyCard(doc, { isFavorite = false, includePrivate = false }
     doc.agentProfile && typeof doc.agentProfile === "object"
       ? projectPublicAgent(doc.agentProfile)
       : null;
+  const now = new Date();
+  const isFeaturedLive =
+    doc.isFeatured === true && (!doc.featuredUntil || new Date(doc.featuredUntil) > now);
+  const isPremiumListing =
+    Boolean(agent?.isPremiumAgent) || Boolean(doc.isPremiumAgentListing && !agent);
   const base = {
     id: String(doc._id),
     propertyCode: doc.propertyCode || "",
@@ -174,10 +277,16 @@ function projectPropertyCard(doc, { isFavorite = false, includePrivate = false }
     status: doc.status,
     availabilityStatus: doc.availabilityStatus,
     verificationStatus: doc.verificationStatus,
-    isFeatured: doc.isFeatured === true && (!doc.featuredUntil || new Date(doc.featuredUntil) > new Date()),
-    featuredUntil: doc.featuredUntil || null,
+    basicListingPaid: Boolean(doc.basicListingPaid),
+    basicFeeWaivedByPremium: Boolean(doc.basicFeeWaivedByPremium),
+    isFeatured: isFeaturedLive,
+    featuredPendingApproval: Boolean(doc.featuredPendingApproval),
+    featuredDurationDays: Number(doc.featuredDurationDays || 14),
+    featuredStartedAt: doc.featuredStartedAt || null,
+    featuredUntil: isFeaturedLive ? doc.featuredUntil || null : null,
+    isPremiumAgentListing: isPremiumListing,
     isPromotional:
-      doc.isPromotional === true && (!doc.promotionalUntil || new Date(doc.promotionalUntil) > new Date()),
+      doc.isPromotional === true && (!doc.promotionalUntil || new Date(doc.promotionalUntil) > now),
     promotionalUntil: doc.promotionalUntil || null,
     listingExpiresAt: doc.listingExpiresAt || null,
     viewsCount: Number(doc.viewsCount || 0),
@@ -200,14 +309,19 @@ function projectPropertyCard(doc, { isFavorite = false, includePrivate = false }
 
 async function getPricingConfig() {
   const existing = await PropertyPricingConfig.findOne({ configKey: "DEFAULT" }).lean();
-  if (existing) {
+  if (existing && Number(existing.pricingVersion || 0) >= OFFICIAL_PRICING_VERSION) {
     return {
+      pricingVersion: Number(existing.pricingVersion || OFFICIAL_PRICING_VERSION),
       paidListingsEnabled: Boolean(existing.paidListingsEnabled),
-      basicListingFee: Number(existing.basicListingFee || 0),
+      basicListingFee: Number(existing.basicListingFee ?? OFFICIAL_PRICING_DEFAULTS.basicListingFee),
       basicListingDurationDays: Number(existing.basicListingDurationDays || 30),
-      featuredListingFee: Number(existing.featuredListingFee || 0),
+      featuredListingFee: Number(
+        existing.featuredListingFee ?? OFFICIAL_PRICING_DEFAULTS.featuredListingFee
+      ),
       featuredListingDurationDays: Number(existing.featuredListingDurationDays || 14),
-      premiumSubscriptionFee: Number(existing.premiumSubscriptionFee || 0),
+      premiumSubscriptionFee: Number(
+        existing.premiumSubscriptionFee ?? OFFICIAL_PRICING_DEFAULTS.premiumSubscriptionFee
+      ),
       premiumSubscriptionDurationDays: Number(existing.premiumSubscriptionDurationDays || 30),
       promotionalListingFee: Number(existing.promotionalListingFee || 0),
       promotionalListingDurationDays: Number(existing.promotionalListingDurationDays || 14),
@@ -216,17 +330,9 @@ async function getPricingConfig() {
     };
   }
   return {
-    paidListingsEnabled: false,
-    basicListingFee: 0,
-    basicListingDurationDays: 30,
-    featuredListingFee: 0,
-    featuredListingDurationDays: 14,
-    premiumSubscriptionFee: 0,
-    premiumSubscriptionDurationDays: 30,
-    promotionalListingFee: 0,
-    promotionalListingDurationDays: 14,
-    updatedAt: null,
-    updatedByEmail: "",
+    ...OFFICIAL_PRICING_DEFAULTS,
+    updatedAt: existing?.updatedAt || null,
+    updatedByEmail: existing?.updatedByEmail || "",
   };
 }
 
@@ -248,6 +354,7 @@ async function updatePricingConfig(body, req) {
 
   const current = await getPricingConfig();
   const next = {
+    pricingVersion: OFFICIAL_PRICING_VERSION,
     paidListingsEnabled:
       body.paidListingsEnabled !== undefined
         ? Boolean(body.paidListingsEnabled)
@@ -283,8 +390,21 @@ async function updatePricingConfig(body, req) {
     req,
     action: "PROPERTY_PRICING_UPDATED",
     targetId: "DEFAULT",
-    summary: `Updated Properties pricing config (paidListingsEnabled=${saved.paidListingsEnabled})`,
-    metadata: next,
+    summary: `Updated Properties pricing: Basic ₦${saved.basicListingFee}, Featured ₦${saved.featuredListingFee}/${saved.featuredListingDurationDays}d, Premium ₦${saved.premiumSubscriptionFee}/${saved.premiumSubscriptionDurationDays}d`,
+    metadata: {
+      previous: {
+        paidListingsEnabled: current.paidListingsEnabled,
+        basicListingFee: current.basicListingFee,
+        featuredListingFee: current.featuredListingFee,
+        featuredListingDurationDays: current.featuredListingDurationDays,
+        premiumSubscriptionFee: current.premiumSubscriptionFee,
+        premiumSubscriptionDurationDays: current.premiumSubscriptionDurationDays,
+      },
+      next,
+      updatedById: req?.user?._id ? String(req.user._id) : "",
+      updatedByEmail: req?.user?.email || "",
+      updatedAt: new Date().toISOString(),
+    },
   });
 
   return getPricingConfig();
@@ -381,7 +501,7 @@ async function searchPublicProperties(query = {}, viewerUserId = null) {
   }
 
   const sortMap = {
-    featured: { isFeatured: -1, isPromotional: -1, createdAt: -1 },
+    featured: { isFeatured: -1, isPremiumAgentListing: -1, isPromotional: -1, createdAt: -1 },
     newest: { createdAt: -1 },
     price_asc: { price: 1, createdAt: -1 },
     price_desc: { price: -1, createdAt: -1 },
@@ -552,11 +672,25 @@ async function registerOrUpdateAgentProfile(user, body = {}) {
 
 async function getAgentDashboard(userId) {
   const uid = toObjectId(userId, "userId");
-  const agent = await PropertyAgent.findOne({ user: uid }).lean();
+  const [agent, userDoc] = await Promise.all([
+    PropertyAgent.findOne({ user: uid }).lean(),
+    User.findById(uid).select("_id walletBalance").lean(),
+  ]);
+  const walletBalance = roundNgn(userDoc?.walletBalance || 0);
   if (!agent) {
     return {
       registered: false,
       agent: null,
+      walletBalance,
+      subscription: {
+        plan: "FREE",
+        status: "NONE",
+        isActive: false,
+        startedAt: null,
+        expiresAt: null,
+        remainingDays: 0,
+        canUpgradeToPremium: false,
+      },
       stats: null,
       listings: [],
       inquiries: [],
@@ -575,6 +709,19 @@ async function getAgentDashboard(userId) {
     PropertyListingPayment.find({ user: uid }).sort({ createdAt: -1 }).limit(50).lean(),
     getPricingConfig(),
   ]);
+
+  const sub = computeSubscriptionLifecycle(agent);
+  const subscription = {
+    ...sub,
+    canUpgradeToPremium: agent.accountType === "AGENT",
+  };
+  const enrichedAgent = {
+    ...agent,
+    isPremiumAgent: agent.accountType === "AGENT" && sub.isActive,
+    subscriptionPlan: agent.accountType === "AGENT" && sub.isActive ? "PREMIUM" : "FREE",
+    subscriptionStatus: sub.status,
+    remainingDays: sub.remainingDays,
+  };
 
   const stats = listings.reduce(
     (acc, p) => {
@@ -602,10 +749,12 @@ async function getAgentDashboard(userId) {
 
   return {
     registered: true,
-    agent,
+    agent: enrichedAgent,
+    walletBalance,
+    subscription,
     stats,
     listings: listings.map((l) =>
-      projectPropertyCard({ ...l, agentProfile: agent }, { includePrivate: true })
+      projectPropertyCard({ ...l, agentProfile: enrichedAgent }, { includePrivate: true })
     ),
     inquiries,
     payments,
@@ -787,12 +936,17 @@ async function createPropertyListing(user, body = {}) {
 
   const fields = validatePropertyPayload(body, { isUpdate: false });
   const saveAsDraft = Boolean(body.saveAsDraft || clean(body.status, 20).toUpperCase() === "DRAFT");
+  const premiumActive = isAgentPremiumActive(agent, new Date());
 
   const doc = await Property.create({
     propertyCode: generatePropertyCode(),
     ownerUser: user._id,
     agentProfile: agent._id,
     ...fields,
+    // Active Premium Agents enjoy unlimited listings with zero Basic Listing fee
+    basicListingPaid: premiumActive,
+    basicFeeWaivedByPremium: premiumActive,
+    isPremiumAgentListing: premiumActive,
     // Never auto-approve on creation: always DRAFT or PENDING_APPROVAL until Admin approves
     status: saveAsDraft ? "DRAFT" : "PENDING_APPROVAL",
     availabilityStatus: "AVAILABLE",
@@ -800,7 +954,11 @@ async function createPropertyListing(user, body = {}) {
   });
 
   const populated = await Property.findById(doc._id).populate("agentProfile").lean();
-  return projectPropertyCard(populated, { includePrivate: true });
+  const card = projectPropertyCard(populated, { includePrivate: true });
+  return {
+    ...card,
+    basicFeeWaived: premiumActive,
+  };
 }
 
 async function updateOwnPropertyListing(user, propertyId, body = {}) {
@@ -1012,7 +1170,7 @@ async function reportPropertyListing(user, propertyId, body = {}) {
   return report.toObject();
 }
 
-// ---------- Server-Side Verified Monetization (Wallet + Transaction PIN + Idempotency) ----------
+// ---------- Server-Side Verified Monetization (Official ServicePay Wallet + Transaction PIN + Idempotency) ----------
 
 async function payForPropertyService(user, body = {}) {
   const paymentType = clean(body.paymentType, 40).toUpperCase();
@@ -1037,7 +1195,12 @@ async function payForPropertyService(user, body = {}) {
     if (String(existingPayment.user) !== String(user._id)) {
       throw serviceError("Duplicate payment key conflict.", 409, "DUPLICATE_PAYMENT");
     }
-    return { duplicate: true, payment: existingPayment };
+    const freshUser = await User.findById(user._id).select("walletBalance").lean();
+    return {
+      duplicate: true,
+      payment: existingPayment,
+      walletBalance: roundNgn(freshUser?.walletBalance ?? existingPayment.walletBalanceAfter ?? 0),
+    };
   }
 
   const pricing = await getPricingConfig();
@@ -1074,6 +1237,25 @@ async function payForPropertyService(user, body = {}) {
   if (!agent) {
     throw serviceError("Register your Agent or Owner profile first.", 403, "AGENT_PROFILE_REQUIRED");
   }
+  if (agent.status === "SUSPENDED") {
+    throw serviceError(
+      "Your Properties account is suspended and cannot make payments.",
+      403,
+      "AGENT_SUSPENDED"
+    );
+  }
+
+  const now = new Date();
+  const premiumActive = isAgentPremiumActive(agent, now);
+
+  // Premium subscription is for Agent accounts only; Owners retain Basic & Featured options
+  if (paymentType === "AGENT_SUBSCRIPTION" && agent.accountType !== "AGENT") {
+    throw serviceError(
+      "Premium Agent subscription is only available for Agent accounts. Property Owners can use Basic Listing and Featured Listing.",
+      403,
+      "PREMIUM_AGENT_ONLY"
+    );
+  }
 
   let property = null;
   if (paymentType !== "AGENT_SUBSCRIPTION") {
@@ -1084,19 +1266,115 @@ async function payForPropertyService(user, body = {}) {
     }
   }
 
-  // Atomic conditional wallet debit (requires Transaction PIN middleware before reaching here)
-  const updatedWallet = await Wallet.findOneAndUpdate(
-    { user: user._id, balance: { $gte: amount } },
-    { $inc: { balance: -amount } },
-    { new: true }
-  );
-  if (!updatedWallet) {
-    throw serviceError("Insufficient wallet balance for this property service.", 400, "INSUFFICIENT_BALANCE");
+  // Active Premium Agents do NOT pay the ₦500 Basic Listing fee
+  if (paymentType === "BASIC_LISTING" && premiumActive) {
+    property.basicListingPaid = true;
+    property.basicFeeWaivedByPremium = true;
+    property.isPremiumAgentListing = true;
+    await property.save();
+    const freshUser = await User.findById(user._id).select("walletBalance").lean();
+    return {
+      duplicate: false,
+      waived: true,
+      amount: 0,
+      payment: null,
+      walletBalance: roundNgn(freshUser?.walletBalance || 0),
+      message: "Basic Listing fee is waived under your active Premium Agent subscription.",
+    };
   }
 
-  const balanceAfter = roundNgn(updatedWallet.balance);
+  if (paymentType === "BASIC_LISTING" && property.basicListingPaid) {
+    throw serviceError("Basic Listing fee has already been paid for this property.", 409, "ALREADY_PAID");
+  }
+
+  // Featured Listing: allow repurchase after expiration, block double-buy while active or pending approval
+  if (paymentType === "FEATURED_LISTING") {
+    const stillFeatured =
+      property.isFeatured === true &&
+      property.featuredUntil &&
+      new Date(property.featuredUntil).getTime() > now.getTime();
+    if (stillFeatured) {
+      throw serviceError(
+        "This property is already Featured. You can repurchase Featured after it expires.",
+        409,
+        "ALREADY_FEATURED"
+      );
+    }
+    if (property.featuredPendingApproval === true) {
+      throw serviceError(
+        "Featured placement is already paid for this property and will activate for 14 days once Admin approves it.",
+        409,
+        "FEATURED_PENDING_APPROVAL"
+      );
+    }
+  }
+
+  // Atomic conditional debit against the OFFICIAL ServicePay User wallet (never stale/cached, never unused Wallet model)
+  const updatedUser = await User.findOneAndUpdate(
+    {
+      _id: user._id,
+      status: { $ne: "SUSPENDED" },
+      walletBalance: { $gte: amount },
+    },
+    { $inc: { walletBalance: -amount } },
+    { new: true }
+  );
+  if (!updatedUser) {
+    const currentUser = await User.findById(user._id).select("_id status walletBalance").lean();
+    if (!currentUser) {
+      throw serviceError("Authenticated ServicePay user account not found.", 404, "USER_NOT_FOUND");
+    }
+    if (currentUser.status === "SUSPENDED") {
+      throw serviceError("Your ServicePay wallet is currently suspended.", 403, "WALLET_SUSPENDED");
+    }
+    const available = roundNgn(currentUser.walletBalance || 0);
+    throw serviceError(
+      `Insufficient wallet balance. Available: ₦${available.toLocaleString("en-NG")}, Required: ₦${amount.toLocaleString("en-NG")}.`,
+      400,
+      "INSUFFICIENT_BALANCE"
+    );
+  }
+
+  const balanceAfter = roundNgn(updatedUser.walletBalance);
   const balanceBefore = roundNgn(balanceAfter + amount);
   const reference = `SPPROP-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+
+  // Compute UTC lifecycle timestamps before persisting
+  let startsAt = now;
+  let expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+  let paymentSubStatus = "ONE_TIME";
+
+  if (paymentType === "AGENT_SUBSCRIPTION") {
+    const existingExpiry =
+      agent.subscriptionPlan === "PREMIUM" &&
+      agent.subscriptionExpiresAt &&
+      new Date(agent.subscriptionExpiresAt).getTime() > now.getTime()
+        ? new Date(agent.subscriptionExpiresAt)
+        : null;
+    // Renewing before expiry adds 30 days to existing expiry, never removing remaining paid days
+    startsAt = existingExpiry ? agent.subscriptionStartedAt || now : now;
+    const baseTime = existingExpiry ? existingExpiry.getTime() : now.getTime();
+    expiresAt = new Date(baseTime + days * 24 * 60 * 60 * 1000);
+    paymentSubStatus = "ACTIVE";
+  } else if (paymentType === "FEATURED_LISTING") {
+    const isAlreadyPublished =
+      property.verificationStatus === "APPROVED" &&
+      ["APPROVED", "AVAILABLE"].includes(property.status);
+    if (isAlreadyPublished) {
+      startsAt = now;
+      expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+      paymentSubStatus = "ACTIVE";
+    } else {
+      // Do NOT consume Featured days while awaiting Admin approval
+      startsAt = null;
+      expiresAt = null;
+      paymentSubStatus = "PENDING_APPROVAL";
+    }
+  } else if (paymentType === "BASIC_LISTING") {
+    startsAt = now;
+    expiresAt = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+    paymentSubStatus = "ONE_TIME";
+  }
 
   let payment;
   try {
@@ -1105,53 +1383,139 @@ async function payForPropertyService(user, body = {}) {
       idempotencyKey,
       user: user._id,
       agentProfile: agent._id,
+      accountType: agent.accountType || "AGENT",
       property: property ? property._id : null,
       paymentType,
+      planType: paymentType,
       amount,
       currency: "NGN",
       paymentMethod: "WALLET",
       status: "SUCCESSFUL",
+      subscriptionStatus: paymentSubStatus,
       durationDays: days,
+      startsAt,
+      expiresAt,
       verifiedServerSide: true,
+      walletId: String(user._id),
       walletBalanceBefore: balanceBefore,
       walletBalanceAfter: balanceAfter,
       walletTransactionRef: reference,
     });
   } catch (err) {
     // Roll back wallet debit if payment persistence failed (e.g., concurrent duplicate idempotencyKey)
-    await Wallet.updateOne({ user: user._id }, { $inc: { balance: amount } });
+    await User.updateOne({ _id: user._id }, { $inc: { walletBalance: amount } });
     if (err?.code === 11000) {
       const replay = await PropertyListingPayment.findOne({ idempotencyKey }).lean();
       if (replay && String(replay.user) === String(user._id)) {
-        return { duplicate: true, payment: replay };
+        const freshUser = await User.findById(user._id).select("walletBalance").lean();
+        return {
+          duplicate: true,
+          payment: replay,
+          walletBalance: roundNgn(freshUser?.walletBalance ?? replay.walletBalanceAfter ?? 0),
+        };
       }
       throw serviceError("Duplicate payment prevented.", 409, "DUPLICATE_PAYMENT");
     }
     throw err;
   }
 
-  const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  // Record in official ServicePay Transaction history & Wallet Ledger (best-effort safe if stripped test DB)
+  let coreTxId = null;
+  try {
+    const coreTx = await Transaction.create({
+      reference,
+      customerId: user._id,
+      serviceType: "MARKETPLACE",
+      amount,
+      status: "SUCCESS",
+      balanceBefore,
+      balanceAfter,
+      idempotencyKey: `prop-tx-${idempotencyKey}`,
+      metadata: {
+        module: "PROPERTY_MARKETPLACE",
+        paymentType,
+        propertyId: property ? String(property._id) : null,
+        propertyCode: property?.propertyCode || null,
+        durationDays: days,
+      },
+    });
+    coreTxId = coreTx?._id || null;
+  } catch (txErr) {
+    console.warn("Property core transaction mirror skipped:", txErr.message);
+  }
+
+  try {
+    await postDebit({
+      userId: user._id,
+      amount,
+      openingBalance: balanceBefore,
+      closingBalance: balanceAfter,
+      service: "PROPERTY_MARKETPLACE",
+      reference,
+      idempotencyKey: `prop-ledger-${idempotencyKey}`,
+      transactionId: coreTxId,
+      narration: `Property Marketplace: ${paymentType.replace(/_/g, " ")}`,
+      metadata: {
+        paymentId: String(payment._id),
+        paymentType,
+        propertyId: property ? String(property._id) : null,
+      },
+    });
+  } catch (ledgerErr) {
+    console.warn("Property wallet ledger mirror skipped:", ledgerErr.message);
+  }
+
+  // Activate service ONLY after successful debit & payment record
   if (paymentType === "AGENT_SUBSCRIPTION") {
     agent.subscriptionPlan = "PREMIUM";
+    agent.subscriptionStatus = "ACTIVE";
+    agent.subscriptionStartedAt = startsAt;
     agent.subscriptionExpiresAt = expiresAt;
+    agent.subscriptionCancelledAt = null;
     await agent.save();
+    await Property.updateMany(
+      { ownerUser: user._id },
+      { $set: { isPremiumAgentListing: true } }
+    );
   } else if (property) {
     if (paymentType === "FEATURED_LISTING") {
-      property.isFeatured = true;
-      property.featuredUntil = expiresAt;
+      if (paymentSubStatus === "ACTIVE") {
+        property.isFeatured = true;
+        property.featuredPendingApproval = false;
+        property.featuredDurationDays = days;
+        property.featuredStartedAt = startsAt;
+        property.featuredUntil = expiresAt;
+      } else {
+        property.isFeatured = false;
+        property.featuredPendingApproval = true;
+        property.featuredDurationDays = days;
+        property.featuredStartedAt = null;
+        property.featuredUntil = null;
+      }
     } else if (paymentType === "PROMOTIONAL_AD") {
       property.isPromotional = true;
       property.promotionalUntil = expiresAt;
     } else if (paymentType === "BASIC_LISTING") {
+      property.basicListingPaid = true;
+      property.basicListingPaymentId = payment._id;
       property.listingExpiresAt = expiresAt;
     }
     await property.save();
   }
 
+  const labelMap = {
+    BASIC_LISTING: "Basic Listing",
+    FEATURED_LISTING: "Featured Listing (14 days)",
+    AGENT_SUBSCRIPTION: "Premium Agent Subscription (30 days)",
+    PROMOTIONAL_AD: "Promotional Ad",
+  };
   await notifySafe({
     userId: user._id,
-    title: "Property Service Payment Confirmed",
-    message: `Paid ₦${amount.toLocaleString("en-NG")} for ${paymentType.replace(/_/g, " ")} (Ref: ${reference}).`,
+    title: "Property Payment Confirmed",
+    message:
+      paymentType === "FEATURED_LISTING" && paymentSubStatus === "PENDING_APPROVAL"
+        ? `Paid ₦${amount.toLocaleString("en-NG")} for Featured Listing (Ref: ${reference}). Your 14-day Featured period will begin as soon as Admin approves your property.`
+        : `Paid ₦${amount.toLocaleString("en-NG")} for ${labelMap[paymentType] || paymentType} (Ref: ${reference}).`,
     type: "PAYMENT",
     category: "TRANSACTION",
     reference,
@@ -1159,7 +1523,16 @@ async function payForPropertyService(user, body = {}) {
     dedupeKey: `property-payment:${reference}`,
   });
 
-  return { duplicate: false, payment: payment.toObject(), expiresAt };
+  return {
+    duplicate: false,
+    payment: payment.toObject(),
+    startsAt,
+    expiresAt,
+    subscriptionStatus: paymentSubStatus,
+    walletBalanceBefore: balanceBefore,
+    walletBalanceAfter: balanceAfter,
+    walletBalance: balanceAfter,
+  };
 }
 
 // ---------- Admin Management, Analytics & Fraud Prevention ----------
@@ -1401,13 +1774,37 @@ async function moderateProperty(req, propertyId, action, body = {}) {
   const reason = clean(body.reason, 400);
 
   if (act === "APPROVE") {
+    const now = new Date();
     prop.verificationStatus = "APPROVED";
     prop.status = "AVAILABLE";
     prop.availabilityStatus = "AVAILABLE";
     prop.rejectionReason = "";
     prop.suspensionReason = "";
-    prop.approvedAt = new Date();
+    prop.approvedAt = now;
     prop.approvedBy = req.user._id;
+    // Start the 14-day Featured period ONLY when the property is approved and published
+    if (prop.featuredPendingApproval === true) {
+      const days = Math.max(1, Number(prop.featuredDurationDays || 14));
+      const featuredUntil = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
+      prop.isFeatured = true;
+      prop.featuredPendingApproval = false;
+      prop.featuredStartedAt = now;
+      prop.featuredUntil = featuredUntil;
+      await PropertyListingPayment.updateMany(
+        {
+          property: prop._id,
+          paymentType: "FEATURED_LISTING",
+          subscriptionStatus: "PENDING_APPROVAL",
+        },
+        {
+          $set: {
+            subscriptionStatus: "ACTIVE",
+            startsAt: now,
+            expiresAt: featuredUntil,
+          },
+        }
+      );
+    }
   } else if (act === "REJECT") {
     if (!reason) throw serviceError("Provide a reason when rejecting a property.");
     prop.verificationStatus = "REJECTED";
@@ -1687,7 +2084,323 @@ async function sendAdminPropertiesAnnouncement(req, body = {}) {
   return { targetedAgents: agents.length, delivered: sent };
 }
 
+// ---------- Automatic Expiry Processing (Featured 14d & Premium Agent 30d) ----------
+
+async function processExpiredPropertyBenefits(now = new Date()) {
+  const soonCutoff = new Date(now.getTime() + EXPIRING_SOON_DAYS * 24 * 60 * 60 * 1000);
+
+  // 1. Expire Featured listings whose 14-day window has ended
+  const expiredFeatured = await Property.find({
+    isFeatured: true,
+    featuredUntil: { $ne: null, $lte: now },
+  })
+    .select("_id ownerUser title")
+    .lean();
+
+  let featuredExpiredCount = 0;
+  if (expiredFeatured.length > 0) {
+    const ids = expiredFeatured.map((p) => p._id);
+    const res = await Property.updateMany(
+      { _id: { $in: ids }, isFeatured: true, featuredUntil: { $lte: now } },
+      { $set: { isFeatured: false } }
+    );
+    featuredExpiredCount = res.modifiedCount || ids.length;
+    await PropertyListingPayment.updateMany(
+      {
+        property: { $in: ids },
+        paymentType: "FEATURED_LISTING",
+        subscriptionStatus: "ACTIVE",
+        expiresAt: { $lte: now },
+      },
+      { $set: { subscriptionStatus: "EXPIRED" } }
+    );
+  }
+
+  // 2. Expire Premium Agent subscriptions whose 30-day window has ended (preserve all published properties)
+  const expiredAgents = await PropertyAgent.find({
+    subscriptionPlan: "PREMIUM",
+    subscriptionExpiresAt: { $ne: null, $lte: now },
+  })
+    .select("_id user fullName")
+    .lean();
+
+  let premiumExpiredCount = 0;
+  if (expiredAgents.length > 0) {
+    const agentIds = expiredAgents.map((a) => a._id);
+    const userIds = expiredAgents.map((a) => a.user);
+    const res = await PropertyAgent.updateMany(
+      { _id: { $in: agentIds } },
+      { $set: { subscriptionPlan: "FREE", subscriptionStatus: "EXPIRED" } }
+    );
+    premiumExpiredCount = res.modifiedCount || agentIds.length;
+    await Property.updateMany(
+      { ownerUser: { $in: userIds } },
+      { $set: { isPremiumAgentListing: false } }
+    );
+    await PropertyListingPayment.updateMany(
+      {
+        user: { $in: userIds },
+        paymentType: "AGENT_SUBSCRIPTION",
+        subscriptionStatus: { $in: ["ACTIVE", "EXPIRING_SOON"] },
+        expiresAt: { $lte: now },
+      },
+      { $set: { subscriptionStatus: "EXPIRED" } }
+    );
+    for (const a of expiredAgents) {
+      await notifySafe({
+        userId: a.user,
+        title: "Premium Agent Subscription Expired",
+        message:
+          "Your 30-day Premium Agent subscription has expired. Previously published listings remain live; renew with your Transaction PIN to restore unlimited listings and priority placement.",
+        type: "MARKETPLACE",
+        category: "ACCOUNT",
+        reference: String(a._id),
+        referenceType: "PROPERTY_SUBSCRIPTION_EXPIRED",
+        dedupeKey: `property-sub-expired:${a._id}:${now.toISOString().slice(0, 10)}`,
+      });
+    }
+  }
+
+  // 3. Flag active Premium Agent subscriptions expiring within 5 days as EXPIRING_SOON
+  const soonRes = await PropertyAgent.updateMany(
+    {
+      subscriptionPlan: "PREMIUM",
+      subscriptionStatus: "ACTIVE",
+      subscriptionExpiresAt: { $gt: now, $lte: soonCutoff },
+    },
+    { $set: { subscriptionStatus: "EXPIRING_SOON" } }
+  );
+
+  return {
+    processedAt: now.toISOString(),
+    featuredExpiredCount,
+    premiumExpiredCount,
+    expiringSoonFlagged: soonRes?.modifiedCount || 0,
+  };
+}
+
+let _propertyExpiryTimer = null;
+function startPropertyExpiryWorker(intervalMs = 10 * 60 * 1000) {
+  if (_propertyExpiryTimer) return _propertyExpiryTimer;
+  processExpiredPropertyBenefits().catch((err) => {
+    console.warn("[PropertyExpiryWorker] initial sweep skipped:", err.message);
+  });
+  _propertyExpiryTimer = setInterval(() => {
+    processExpiredPropertyBenefits().catch((err) => {
+      console.warn("[PropertyExpiryWorker] sweep error:", err.message);
+    });
+  }, intervalMs);
+  _propertyExpiryTimer.unref?.();
+  return _propertyExpiryTimer;
+}
+
+// ---------- Admin Plans, Subscriptions & Payment History ----------
+
+async function getAdminPlansAndPayments(query = {}) {
+  const page = Math.max(1, parseInt(query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(query.limit, 10) || 30));
+  const skip = (page - 1) * limit;
+
+  const paymentFilter = {};
+  if (query.paymentType && query.paymentType !== "ALL") {
+    const pt = clean(query.paymentType, 40).toUpperCase();
+    if (["BASIC_LISTING", "FEATURED_LISTING", "AGENT_SUBSCRIPTION", "PROMOTIONAL_AD"].includes(pt)) {
+      paymentFilter.paymentType = pt;
+    }
+  }
+  if (query.startDate || query.endDate) {
+    paymentFilter.createdAt = {};
+    if (query.startDate) {
+      const sd = new Date(query.startDate);
+      if (!Number.isNaN(sd.getTime())) paymentFilter.createdAt.$gte = sd;
+    }
+    if (query.endDate) {
+      const ed = new Date(query.endDate);
+      if (!Number.isNaN(ed.getTime())) {
+        if (String(query.endDate).length <= 10) ed.setUTCHours(23, 59, 59, 999);
+        paymentFilter.createdAt.$lte = ed;
+      }
+    }
+    if (Object.keys(paymentFilter.createdAt).length === 0) delete paymentFilter.createdAt;
+  }
+
+  const search = clean(query.search, 100);
+  if (search) {
+    const rx = { $regex: escapeRegex(search), $options: "i" };
+    const matchedAgents = await PropertyAgent.find({
+      $or: [{ fullName: rx }, { businessName: rx }, { email: rx }, { phone: rx }],
+    })
+      .select("_id")
+      .lean();
+    const matchedProps = await Property.find({
+      $or: [{ title: rx }, { propertyCode: rx }],
+    })
+      .select("_id")
+      .lean();
+    paymentFilter.$or = [
+      { reference: rx },
+      { walletTransactionRef: rx },
+      ...(matchedAgents.length ? [{ agentProfile: { $in: matchedAgents.map((a) => a._id) } }] : []),
+      ...(matchedProps.length ? [{ property: { $in: matchedProps.map((p) => p._id) } }] : []),
+    ];
+  }
+
+  const [payments, totalPayments, breakdownAgg, allAgents, pricing, pricingAuditLogs] =
+    await Promise.all([
+      PropertyListingPayment.find(paymentFilter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .populate("agentProfile", "fullName businessName email phone accountType agentCode")
+        .populate("property", "propertyCode title city state")
+        .lean(),
+      PropertyListingPayment.countDocuments(paymentFilter),
+      PropertyListingPayment.aggregate([
+        { $match: { status: "SUCCESSFUL" } },
+        {
+          $group: {
+            _id: "$paymentType",
+            revenue: { $sum: "$amount" },
+            count: { $sum: 1 },
+          },
+        },
+      ]),
+      PropertyAgent.find({
+        $or: [
+          { subscriptionPlan: "PREMIUM" },
+          { subscriptionStatus: { $in: ["ACTIVE", "EXPIRING_SOON", "EXPIRED", "CANCELLED"] } },
+          { subscriptionExpiresAt: { $ne: null } },
+        ],
+      })
+        .sort({ subscriptionExpiresAt: -1, updatedAt: -1 })
+        .limit(200)
+        .lean(),
+      getPricingConfig(),
+      AdminAuditLog.find({ action: "PROPERTY_PRICING_UPDATED" })
+        .sort({ createdAt: -1 })
+        .limit(15)
+        .lean()
+        .catch(() => []),
+    ]);
+
+  const now = new Date();
+  const byType = new Map(breakdownAgg.map((b) => [b._id, b]));
+  const totalRevenue = roundNgn(
+    breakdownAgg.reduce((acc, b) => acc + Number(b.revenue || 0), 0)
+  );
+
+  let subscriptions = allAgents.map((a) => {
+    const sub = computeSubscriptionLifecycle(a, now);
+    return {
+      agentId: String(a._id),
+      userId: String(a.user),
+      agentCode: a.agentCode || "",
+      accountType: a.accountType || "AGENT",
+      fullName: a.fullName || "",
+      businessName: a.businessName || "",
+      email: a.email || "",
+      phone: a.phone || "",
+      plan: sub.plan,
+      status: sub.status,
+      isActive: sub.isActive,
+      startedAt: sub.startedAt,
+      expiresAt: sub.expiresAt,
+      remainingDays: sub.remainingDays,
+    };
+  });
+
+  const activeCount = subscriptions.filter((s) => s.status === "ACTIVE").length;
+  const expiringSoonCount = subscriptions.filter((s) => s.status === "EXPIRING_SOON").length;
+  const expiredCount = subscriptions.filter((s) => s.status === "EXPIRED").length;
+  const cancelledCount = subscriptions.filter((s) => s.status === "CANCELLED").length;
+
+  const subFilter = clean(query.subscriptionStatus, 30).toUpperCase();
+  if (subFilter && subFilter !== "ALL") {
+    subscriptions = subscriptions.filter((s) => s.status === subFilter);
+  }
+  if (search) {
+    const q = search.toLowerCase();
+    subscriptions = subscriptions.filter(
+      (s) =>
+        s.fullName.toLowerCase().includes(q) ||
+        s.businessName.toLowerCase().includes(q) ||
+        s.email.toLowerCase().includes(q) ||
+        s.phone.toLowerCase().includes(q) ||
+        s.agentCode.toLowerCase().includes(q)
+    );
+  }
+
+  return {
+    summary: {
+      totalRevenue,
+      basicListingRevenue: roundNgn(byType.get("BASIC_LISTING")?.revenue || 0),
+      basicListingCount: byType.get("BASIC_LISTING")?.count || 0,
+      featuredListingRevenue: roundNgn(byType.get("FEATURED_LISTING")?.revenue || 0),
+      featuredListingCount: byType.get("FEATURED_LISTING")?.count || 0,
+      premiumSubscriptionRevenue: roundNgn(byType.get("AGENT_SUBSCRIPTION")?.revenue || 0),
+      premiumSubscriptionCount: byType.get("AGENT_SUBSCRIPTION")?.count || 0,
+      activeSubscriptionsCount: activeCount,
+      expiringSoonSubscriptionsCount: expiringSoonCount,
+      expiredSubscriptionsCount: expiredCount,
+      cancelledSubscriptionsCount: cancelledCount,
+    },
+    payments: payments.map((p) => ({
+      id: String(p._id),
+      reference: p.reference,
+      paymentType: p.paymentType,
+      planType: p.planType || p.paymentType,
+      accountType: p.accountType || p.agentProfile?.accountType || "AGENT",
+      amount: Number(p.amount || 0),
+      currency: p.currency || "NGN",
+      status: p.status,
+      subscriptionStatus: p.subscriptionStatus || "ONE_TIME",
+      durationDays: Number(p.durationDays || 0),
+      startsAt: p.startsAt || null,
+      expiresAt: p.expiresAt || null,
+      walletBalanceBefore: p.walletBalanceBefore,
+      walletBalanceAfter: p.walletBalanceAfter,
+      createdAt: p.createdAt,
+      agent: p.agentProfile
+        ? {
+            id: String(p.agentProfile._id),
+            fullName: p.agentProfile.fullName || "",
+            businessName: p.agentProfile.businessName || "",
+            email: p.agentProfile.email || "",
+            phone: p.agentProfile.phone || "",
+            accountType: p.agentProfile.accountType || "AGENT",
+          }
+        : null,
+      property: p.property
+        ? {
+            id: String(p.property._id),
+            propertyCode: p.property.propertyCode || "",
+            title: p.property.title || "",
+            city: p.property.city || "",
+            state: p.property.state || "",
+          }
+        : null,
+    })),
+    pagination: {
+      page,
+      limit,
+      total: totalPayments,
+      pages: Math.max(1, Math.ceil(totalPayments / limit)),
+    },
+    subscriptions,
+    pricing,
+    pricingAuditLogs: pricingAuditLogs.map((log) => ({
+      id: String(log._id),
+      adminEmail: log.adminEmail || "",
+      summary: log.summary || "",
+      createdAt: log.createdAt,
+    })),
+  };
+}
+
 module.exports = {
+  OFFICIAL_PRICING_DEFAULTS,
+  computeSubscriptionLifecycle,
+  isAgentPremiumActive,
   getPricingConfig,
   updatePricingConfig,
   searchPublicProperties,
@@ -1703,7 +2416,10 @@ module.exports = {
   replyToInquiry,
   reportPropertyListing,
   payForPropertyService,
+  processExpiredPropertyBenefits,
+  startPropertyExpiryWorker,
   getAdminOverviewAndAnalytics,
+  getAdminPlansAndPayments,
   listAdminProperties,
   moderateProperty,
   adminDeleteProperty,

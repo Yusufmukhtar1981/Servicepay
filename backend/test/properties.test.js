@@ -15,7 +15,9 @@ const {
   PropertyListingPayment,
   PropertyPricingConfig,
 } = require("../models/property.models");
-const Wallet = require("../models/wallet.model");
+const User = require("../models/user.model");
+const Transaction = require("../models/transaction.model");
+const LedgerEntry = require("../models/ledgerEntry.model");
 const adminPropertiesRouter = require("../routes/adminProperties.routes");
 
 const oid = () => new mongoose.Types.ObjectId();
@@ -180,93 +182,324 @@ test("unapproved property details are blocked for public viewers and non-owners"
   }
 });
 
-test("payForPropertyService blocks disabled pricing, prevents duplicate charges, and debits atomically", async () => {
+test("Official pricing defaults and Property Marketplace wallet payments (Basic ₦500, Featured ₦1,000/14d on approval, Premium ₦5,000/30d, active waiver, expiry, insufficient balance, duplicate idempotency, renewal)", async () => {
   const userId = oid();
+  const ownerUserId = oid();
   const agentId = oid();
-  const propId = oid();
+  const ownerAgentId = oid();
+  const propId1 = oid();
+  const propId2 = oid();
 
   const origPayFindOne = PropertyListingPayment.findOne;
   const origPayCreate = PropertyListingPayment.create;
+  const origPayUpdateMany = PropertyListingPayment.updateMany;
   const origConfigFindOne = PropertyPricingConfig.findOne;
   const origAgentFindOne = PropertyAgent.findOne;
+  const origAgentFind = PropertyAgent.find;
+  const origAgentUpdateMany = PropertyAgent.updateMany;
   const origPropFindById = Property.findById;
-  const origWalletUpdate = Wallet.findOneAndUpdate;
+  const origPropFind = Property.find;
+  const origPropUpdateMany = Property.updateMany;
+  const origPropCreate = Property.create;
+  const origUserFindOneAndUpdate = User.findOneAndUpdate;
+  const origUserFindById = User.findById;
+  const origUserUpdateOne = User.updateOne;
+  const origTxCreate = Transaction.create;
+  const origLedgerFindOne = LedgerEntry.findOne;
+  const origLedgerCreate = LedgerEntry.create;
+
+  const balances = new Map([
+    [String(userId), 2000],
+    [String(ownerUserId), 2000],
+  ]);
+  const paymentsByKey = new Map();
+  const propertiesById = new Map();
+  const agentsByUser = new Map();
 
   try {
-    // 1. Paid listings disabled by default -> rejected
-    PropertyListingPayment.findOne = () => ({ lean: async () => null });
+    // Wire official User wallet mock + ledger/tx mocks
+    Transaction.create = async (doc) => ({ _id: oid(), ...doc });
+    LedgerEntry.findOne = async () => null;
+    LedgerEntry.create = async (doc) => ({ _id: oid(), ...doc });
+    PropertyListingPayment.updateMany = async () => ({ modifiedCount: 1 });
+    Property.updateMany = async (filter, update) => {
+      let modified = 0;
+      for (const p of propertiesById.values()) {
+        if (filter.ownerUser && String(p.ownerUser) === String(filter.ownerUser)) {
+          Object.assign(p, update.$set || {});
+          modified++;
+        } else if (filter.ownerUser?.$in && filter.ownerUser.$in.some((id) => String(id) === String(p.ownerUser))) {
+          Object.assign(p, update.$set || {});
+          modified++;
+        } else if (filter._id?.$in && filter._id.$in.some((id) => String(id) === String(p._id))) {
+          Object.assign(p, update.$set || {});
+          modified++;
+        }
+      }
+      return { modifiedCount: modified };
+    };
+    User.findOneAndUpdate = async (filter, update) => {
+      const uid = String(filter._id);
+      const cur = balances.get(uid) ?? 0;
+      const required = filter.walletBalance?.$gte ?? 0;
+      if (cur < required) return null;
+      const next = cur + (update.$inc?.walletBalance || 0);
+      balances.set(uid, next);
+      return { _id: filter._id, walletBalance: next };
+    };
+    User.findById = (id) => ({
+      select() {
+        return {
+          lean: async () => ({
+            _id: id,
+            status: "ACTIVE",
+            walletBalance: balances.get(String(id)) ?? 0,
+          }),
+        };
+      },
+    });
+    User.updateOne = async (filter, update) => {
+      const uid = String(filter._id);
+      balances.set(uid, (balances.get(uid) ?? 0) + (update.$inc?.walletBalance || 0));
+      return { modifiedCount: 1 };
+    };
+    PropertyListingPayment.findOne = (q) => ({
+      lean: async () => paymentsByKey.get(q.idempotencyKey) || null,
+    });
+    PropertyListingPayment.create = async (doc) => {
+      const saved = { _id: oid(), ...doc };
+      paymentsByKey.set(doc.idempotencyKey, saved);
+      return { ...saved, toObject: () => saved };
+    };
     PropertyPricingConfig.findOne = () => ({ lean: async () => null });
+
+    // Verify official default pricing: Basic ₦500, Featured ₦1,000/14d, Premium ₦5,000/30d
+    const cfg = await propertiesService.getPricingConfig();
+    assert.equal(cfg.paidListingsEnabled, true);
+    assert.equal(cfg.basicListingFee, 500);
+    assert.equal(cfg.featuredListingFee, 1000);
+    assert.equal(cfg.featuredListingDurationDays, 14);
+    assert.equal(cfg.premiumSubscriptionFee, 5000);
+    assert.equal(cfg.premiumSubscriptionDurationDays, 30);
+
+    const agentDoc = {
+      _id: agentId,
+      user: userId,
+      accountType: "AGENT",
+      fullName: "Musa Agent",
+      status: "ACTIVE",
+      subscriptionPlan: "FREE",
+      subscriptionStatus: "NONE",
+      subscriptionStartedAt: null,
+      subscriptionExpiresAt: null,
+      async save() {},
+    };
+    const ownerDoc = {
+      _id: ownerAgentId,
+      user: ownerUserId,
+      accountType: "OWNER",
+      fullName: "Amina Owner",
+      status: "ACTIVE",
+      subscriptionPlan: "FREE",
+      subscriptionStatus: "NONE",
+      async save() {},
+    };
+    agentsByUser.set(String(userId), agentDoc);
+    agentsByUser.set(String(ownerUserId), ownerDoc);
+    PropertyAgent.findOne = async (q) => agentsByUser.get(String(q.user)) || null;
+
+    const prop1 = {
+      _id: propId1,
+      propertyCode: "SPP-TEST1",
+      ownerUser: userId,
+      agentProfile: agentId,
+      title: "3 Bedroom Duplex in Wuse",
+      status: "PENDING_APPROVAL",
+      verificationStatus: "PENDING",
+      availabilityStatus: "AVAILABLE",
+      basicListingPaid: false,
+      isFeatured: false,
+      featuredPendingApproval: false,
+      featuredDurationDays: 14,
+      featuredStartedAt: null,
+      featuredUntil: null,
+      async save() {},
+    };
+    propertiesById.set(String(propId1), prop1);
+    Property.findById = (id) => {
+      const found = propertiesById.get(String(id)) || null;
+      const promise = Promise.resolve(found);
+      promise.populate = () => ({ lean: async () => found });
+      return promise;
+    };
+
+    // Scenario A: Basic Listing — Balance ₦2,000 -> Charge ₦500 -> Expected balance ₦1,500
+    const basicRes = await propertiesService.payForPropertyService(
+      { _id: userId },
+      { paymentType: "BASIC_LISTING", propertyId: propId1, idempotencyKey: "basic-pay-0001" }
+    );
+    assert.equal(basicRes.duplicate, false);
+    assert.equal(basicRes.payment.amount, 500);
+    assert.equal(basicRes.walletBalanceBefore, 2000);
+    assert.equal(basicRes.walletBalanceAfter, 1500);
+    assert.equal(balances.get(String(userId)), 1500);
+    assert.equal(prop1.basicListingPaid, true);
+
+    // Scenario G: Duplicate payment returns existing payment with NO second debit
+    const dupRes = await propertiesService.payForPropertyService(
+      { _id: userId },
+      { paymentType: "BASIC_LISTING", propertyId: propId1, idempotencyKey: "basic-pay-0001" }
+    );
+    assert.equal(dupRes.duplicate, true);
+    assert.equal(balances.get(String(userId)), 1500);
+
+    // Scenario B: Featured Listing — Balance ₦2,000 -> Charge ₦1,000 -> Expected balance ₦1,000;
+    // stays PENDING_APPROVAL until Admin approves, then activates for 14 days!
+    balances.set(String(userId), 2000);
+    const featRes = await propertiesService.payForPropertyService(
+      { _id: userId },
+      { paymentType: "FEATURED_LISTING", propertyId: propId1, idempotencyKey: "feat-pay-0001" }
+    );
+    assert.equal(featRes.payment.amount, 1000);
+    assert.equal(featRes.walletBalanceBefore, 2000);
+    assert.equal(featRes.walletBalanceAfter, 1000);
+    assert.equal(balances.get(String(userId)), 1000);
+    assert.equal(prop1.featuredPendingApproval, true);
+    assert.equal(prop1.isFeatured, false); // No days consumed before approval!
+    assert.equal(prop1.featuredUntil, null);
+
+    // Admin approves property -> 14-day Featured period starts NOW
+    await propertiesService.moderateProperty(
+      { user: { _id: oid(), email: "admin@servicepay.ng" } },
+      propId1,
+      "APPROVE",
+      {}
+    );
+    assert.equal(prop1.verificationStatus, "APPROVED");
+    assert.equal(prop1.isFeatured, true);
+    assert.equal(prop1.featuredPendingApproval, false);
+    const featDays = Math.round((prop1.featuredUntil.getTime() - prop1.featuredStartedAt.getTime()) / 86400000);
+    assert.equal(featDays, 14);
+
+    // Scenario F: Insufficient balance -> rejected with NO debit
+    balances.set(String(userId), 300);
     await assert.rejects(
       () =>
         propertiesService.payForPropertyService(
           { _id: userId },
-          { paymentType: "FEATURED_LISTING", propertyId: propId, idempotencyKey: "key-12345678" }
+          { paymentType: "AGENT_SUBSCRIPTION", idempotencyKey: "prem-insuff-0001" }
         ),
-      (err) => err.statusCode === 400 && err.code === "PAID_LISTINGS_DISABLED"
+      (err) => err.statusCode === 400 && err.code === "INSUFFICIENT_BALANCE"
     );
+    assert.equal(balances.get(String(userId)), 300);
 
-    // 2. Duplicate idempotencyKey returns existing payment without touching Wallet
-    let walletCalled = false;
-    Wallet.findOneAndUpdate = async () => {
-      walletCalled = true;
-      return null;
-    };
-    PropertyListingPayment.findOne = () => ({
-      lean: async () => ({
-        _id: oid(),
-        user: userId,
-        reference: "SPPROP-EXISTING",
-        idempotencyKey: "key-duplicate-01",
-        amount: 5000,
-        status: "SUCCESSFUL",
-      }),
-    });
-    const dup = await propertiesService.payForPropertyService(
+    // Owner cannot subscribe to Premium Agent (Agent-only)
+    balances.set(String(ownerUserId), 10000);
+    await assert.rejects(
+      () =>
+        propertiesService.payForPropertyService(
+          { _id: ownerUserId },
+          { paymentType: "AGENT_SUBSCRIPTION", idempotencyKey: "owner-prem-0001" }
+        ),
+      (err) => err.statusCode === 403 && err.code === "PREMIUM_AGENT_ONLY"
+    );
+    assert.equal(balances.get(String(ownerUserId)), 10000);
+
+    // Scenario C: Premium Agent — Balance ₦10,000 -> Charge ₦5,000 -> Expected balance ₦5,000, active 30 days
+    balances.set(String(userId), 10000);
+    const premRes = await propertiesService.payForPropertyService(
       { _id: userId },
-      { paymentType: "FEATURED_LISTING", propertyId: propId, idempotencyKey: "key-duplicate-01" }
+      { paymentType: "AGENT_SUBSCRIPTION", idempotencyKey: "prem-pay-0001" }
     );
-    assert.equal(dup.duplicate, true);
-    assert.equal(dup.payment.reference, "SPPROP-EXISTING");
-    assert.equal(walletCalled, false);
+    assert.equal(premRes.payment.amount, 5000);
+    assert.equal(premRes.walletBalanceBefore, 10000);
+    assert.equal(premRes.walletBalanceAfter, 5000);
+    assert.equal(balances.get(String(userId)), 5000);
+    assert.equal(agentDoc.subscriptionPlan, "PREMIUM");
+    assert.equal(agentDoc.subscriptionStatus, "ACTIVE");
+    const premDays = Math.round(
+      (agentDoc.subscriptionExpiresAt.getTime() - agentDoc.subscriptionStartedAt.getTime()) / 86400000
+    );
+    assert.equal(premDays, 30);
 
-    // 3. Enabled pricing + sufficient wallet balance succeeds and marks property featured
-    let propSaved = false;
-    PropertyListingPayment.findOne = () => ({ lean: async () => null });
-    PropertyPricingConfig.findOne = () => ({
-      lean: async () => ({
-        paidListingsEnabled: true,
-        featuredListingFee: 5000,
-        featuredListingDurationDays: 14,
-      }),
-    });
-    PropertyAgent.findOne = async () => ({ _id: agentId, user: userId });
-    Property.findById = async () => ({
-      _id: propId,
+    // Scenario H: Renewal before expiry preserves remaining days (+30 days on top of existing expiry)
+    const firstExpiry = agentDoc.subscriptionExpiresAt.getTime();
+    const renewRes = await propertiesService.payForPropertyService(
+      { _id: userId },
+      { paymentType: "AGENT_SUBSCRIPTION", idempotencyKey: "prem-renew-0001" }
+    );
+    assert.equal(renewRes.walletBalanceAfter, 0);
+    const addedDays = Math.round((agentDoc.subscriptionExpiresAt.getTime() - firstExpiry) / 86400000);
+    assert.equal(addedDays, 30);
+
+    // Scenario D: Active Premium Agent creates multiple listings with ZERO Basic Listing charges
+    const prop2 = {
+      _id: propId2,
+      propertyCode: "SPP-TEST2",
       ownerUser: userId,
-      isFeatured: false,
-      featuredUntil: null,
-      async save() {
-        propSaved = true;
-      },
-    });
-    Wallet.findOneAndUpdate = async () => ({ _id: oid(), user: userId, balance: 15000 });
-    PropertyListingPayment.create = async (doc) => ({ toObject: () => doc });
-
-    const ok = await propertiesService.payForPropertyService(
+      agentProfile: agentId,
+      title: "4 Bedroom Terrace in Maitama",
+      status: "PENDING_APPROVAL",
+      verificationStatus: "PENDING",
+      availabilityStatus: "AVAILABLE",
+      basicListingPaid: false,
+      basicFeeWaivedByPremium: false,
+      async save() {},
+    };
+    propertiesById.set(String(propId2), prop2);
+    const waivedRes = await propertiesService.payForPropertyService(
       { _id: userId },
-      { paymentType: "FEATURED_LISTING", propertyId: propId, idempotencyKey: "key-fresh-0001" }
+      { paymentType: "BASIC_LISTING", propertyId: propId2, idempotencyKey: "basic-waived-0001" }
     );
-    assert.equal(ok.duplicate, false);
-    assert.equal(ok.payment.amount, 5000);
-    assert.equal(ok.payment.verifiedServerSide, true);
-    assert.equal(propSaved, true);
+    assert.equal(waivedRes.waived, true);
+    assert.equal(waivedRes.amount, 0);
+    assert.equal(prop2.basicFeeWaivedByPremium, true);
+    assert.equal(balances.get(String(userId)), 0);
+
+    // Scenario E: Expired Premium -> automatic expiry removes Premium benefits, preserves listings, restores ₦500 Basic fee
+    agentDoc.subscriptionExpiresAt = new Date(Date.now() - 3600 * 1000);
+    Property.find = () => ({ select() { return { lean: async () => [] }; } });
+    PropertyAgent.find = () => ({ select() { return { lean: async () => [agentDoc] }; } });
+    PropertyAgent.updateMany = async (filter, update) => {
+      if (filter._id?.$in && update.$set) {
+        Object.assign(agentDoc, update.$set);
+        return { modifiedCount: 1 };
+      }
+      return { modifiedCount: 0 };
+    };
+    const expReport = await propertiesService.processExpiredPropertyBenefits(new Date());
+    assert.equal(expReport.premiumExpiredCount, 1);
+    assert.equal(agentDoc.subscriptionPlan, "FREE");
+    assert.equal(agentDoc.subscriptionStatus, "EXPIRED");
+    assert.equal(prop1.verificationStatus, "APPROVED"); // Previously published property preserved!
+
+    // Now Basic Listing fee ₦500 is required again
+    prop2.basicListingPaid = false;
+    balances.set(String(userId), 1000);
+    const restoredBasic = await propertiesService.payForPropertyService(
+      { _id: userId },
+      { paymentType: "BASIC_LISTING", propertyId: propId2, idempotencyKey: "basic-restored-0001" }
+    );
+    assert.equal(restoredBasic.payment.amount, 500);
+    assert.equal(balances.get(String(userId)), 500);
   } finally {
     PropertyListingPayment.findOne = origPayFindOne;
     PropertyListingPayment.create = origPayCreate;
+    PropertyListingPayment.updateMany = origPayUpdateMany;
     PropertyPricingConfig.findOne = origConfigFindOne;
     PropertyAgent.findOne = origAgentFindOne;
+    PropertyAgent.find = origAgentFind;
+    PropertyAgent.updateMany = origAgentUpdateMany;
     Property.findById = origPropFindById;
-    Wallet.findOneAndUpdate = origWalletUpdate;
+    Property.find = origPropFind;
+    Property.updateMany = origPropUpdateMany;
+    Property.create = origPropCreate;
+    User.findOneAndUpdate = origUserFindOneAndUpdate;
+    User.findById = origUserFindById;
+    User.updateOne = origUserUpdateOne;
+    Transaction.create = origTxCreate;
+    LedgerEntry.findOne = origLedgerFindOne;
+    LedgerEntry.create = origLedgerCreate;
   }
 });
 
