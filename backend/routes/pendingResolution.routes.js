@@ -5,6 +5,7 @@ const service = require("../services/pendingResolution.service");
 const monitor = require("../services/pendingResolutionMonitor.service");
 const refund = require("../services/manualRefund.service").createRefundService().refund;
 const recheck = service.createRechecker();
+const reconcileBatch = service.createBatchReconciler();
 router.use(protect, loadStaffRole);
 router.use((req, res, next) => service.permissions(req).view ? next() :
   res.status(403).json({ success: false, code: "RESOLUTION_ACCESS_DENIED", message: "Authorized global Head Office or Operations access required." }));
@@ -26,7 +27,7 @@ router.get("/transactions/:id", run(async req => ({ success: true, data: await s
 router.post("/transactions/:id/resolve", run(async req => {
   const body = { ...req.body, idempotencyKey: req.get("X-Idempotency-Key") || req.body?.idempotencyKey };
   if (body.action === "MARK_SUCCESSFUL") return service.markSuccessful(req.params.id, body, req);
-  if (body.action !== "REFUND") throw service.fail(400, "INVALID_ACTION", "Choose a supported resolution action.");
+  if (body.action !== "REFUND" && body.action !== "MARK_FAILED") throw service.fail(400, "INVALID_ACTION", "Choose a supported resolution action.");
   if (!service.permissions(req).refund) throw service.fail(403, "REFUND_PERMISSION_REQUIRED", "Explicit refund permission required.");
   const auth = req.user.role === "STAFF" ? { roleName: req.staffAccess.roleName,
     scope: req.staffAccess.scope, explicitPermissions: req.staffRole.permissions } : undefined;
@@ -34,4 +35,7 @@ router.post("/transactions/:id/resolve", run(async req => {
 }));
 router.post("/transactions/:id/retry", run(req => recheck(req.params.id,
   { ...req.body, idempotencyKey: req.get("X-Idempotency-Key") || req.body?.idempotencyKey }, req)));
+router.post("/transactions/:id/verify", run(req => recheck(req.params.id,
+  { ...req.body, idempotencyKey: req.get("X-Idempotency-Key") || req.body?.idempotencyKey }, req)));
+router.post("/reconcile-batch", run(req => reconcileBatch(req, { limit: req.body?.limit })));
 module.exports = router;

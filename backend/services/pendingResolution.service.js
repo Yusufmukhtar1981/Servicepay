@@ -35,11 +35,56 @@ function category(t, now = Date.now()) {
   return { category: seconds < 300 ? "RECENT" : seconds < 1800 ? "DELAYED" :
     seconds < 3600 ? "LONG_STANDING" : "ATTENTION", pendingSeconds: seconds };
 }
+function sanitizeProviderResponse(t) {
+  const pr = t?.providerResponse && typeof t.providerResponse === "object" ? t.providerResponse : {};
+  const resp = pr.response && typeof pr.response === "object" ? pr.response : {};
+  const recon = pr.statusReconciliation && typeof pr.statusReconciliation === "object" ? pr.statusReconciliation : {};
+  const lifecycle = pr.airtimeLifecycle && typeof pr.airtimeLifecycle === "object" ? pr.airtimeLifecycle : {};
+  const adminRes = pr.adminResolution && typeof pr.adminResolution === "object" ? pr.adminResolution : null;
+  return {
+    provider: t.provider || pr.provider || "LEGACY",
+    providerReference: String(
+      t.providerReference ||
+      t.providerOrderId ||
+      resp.providerReference ||
+      lifecycle.orderId ||
+      t.providerRequestId ||
+      ""
+    ),
+    providerRequestId: String(t.providerRequestId || resp.requestId || lifecycle.requestId || ""),
+    providerStatus: String(t.providerStatus || resp.status || lifecycle.orderStatus || pr.outcome || ""),
+    dispatchStatus: String(t.dispatchStatus || ""),
+    httpStatus: pr.httpStatus ?? resp.httpStatus ?? lifecycle.httpStatus ?? null,
+    outcome: String(recon.outcome || pr.outcome || lifecycle.outcome || ""),
+    reason: String(recon.reason || resp.reason || lifecycle.reasonCode || ""),
+    providerMessage: String(resp.providerMessage || resp.message || pr.message || "").slice(0, 400),
+    reconciliationAttempts: Number(recon.attemptCount || 0),
+    lastCheckedAt: recon.checkedAt || lifecycle.receivedAt || null,
+    nextCheckAt: recon.nextCheckAt || null,
+    adminResolution: adminRes
+      ? { kind: adminRes.kind || "", resolvedAt: adminRes.resolvedAt || null }
+      : null,
+  };
+}
 function row(t, customer, now) {
   const end = t.status === "PENDING" ? now :
     t.providerResponse?.adminResolution?.resolvedAt || t.providerResponse?.manualRefund?.observedAt || t.updatedAt;
+  const provRef = String(
+    t.providerReference ||
+    t.providerOrderId ||
+    t.providerResponse?.response?.providerReference ||
+    t.providerResponse?.airtimeLifecycle?.orderId ||
+    t.providerRequestId ||
+    ""
+  );
   return { id: String(t._id), reference: t.reference, serviceType: t.serviceType, provider: t.provider || "LEGACY",
-    amount: t.amount, status: t.status, createdAt: t.createdAt,
+    providerReference: provRef,
+    providerStatus: String(t.providerStatus || t.providerResponse?.outcome || ""),
+    dispatchStatus: String(t.dispatchStatus || ""),
+    amount: t.amount,
+    balanceBefore: t.balanceBefore ?? t.walletBalanceBefore ?? null,
+    balanceAfter: t.balanceAfter ?? t.walletBalanceAfter ?? null,
+    status: t.status, createdAt: t.createdAt,
     ...(t.status !== "PENDING" && !end ? { category: "ATTENTION", pendingSeconds: null } : category(t, end ? +new Date(end) : now)),
     customer: { id: customer?._id ? String(customer._id) : String(t.customerId || ""),
       name: customer?.fullName || customer?.name || "", phone: customer?.phone || "", email: customer?.email || "" } };
@@ -88,6 +133,17 @@ async function list(q = {}, now = new Date()) {
     if (!/^[A-Z_]{2,40}$/.test(q.type)) throw fail(400, "INVALID_TYPE", "Invalid transaction type.");
     match.serviceType = q.type;
   }
+  if (q.provider) {
+    const prov = clean(q.provider).toUpperCase();
+    if (!/^[A-Z0-9_-]{2,40}$/.test(prov)) throw fail(400, "INVALID_PROVIDER", "Invalid provider filter.");
+    if (prov === "LEGACY") {
+      match.$and = [...(match.$and || []), {
+        $or: [{ provider: null }, { provider: "" }, { provider: { $exists: false } }, { provider: "LEGACY" }],
+      }];
+    } else {
+      match.provider = prov;
+    }
+  }
   const from = date(q.from), to = date(q.to, true);
   if (from && to && from >= to) throw fail(400, "INVALID_RANGE", "End date must be later than start date.");
   if (from || to) match.createdAt = { ...(from ? { $gte: from } : {}), ...(to ? { $lt: to } : {}) };
@@ -116,7 +172,11 @@ async function list(q = {}, now = new Date()) {
       .map(field => ({ [field]: regex })).concat(mongoose.isValidObjectId(search) ? [{ _id: new mongoose.Types.ObjectId(search) }] : []) } });
   }
   pipeline.push({ $facet: { items: [{ $sort: { createdAt: 1, _id: 1 } }, { $skip: (page - 1) * limit }, { $limit: limit },
-    { $project: { reference: 1, serviceType: 1, provider: 1, amount: 1, status: 1, createdAt: 1, updatedAt: 1,
+    { $project: { reference: 1, serviceType: 1, provider: 1, providerReference: 1, providerOrderId: 1,
+      providerRequestId: 1, providerStatus: 1, dispatchStatus: 1, amount: 1, balanceBefore: 1, balanceAfter: 1,
+      walletBalanceBefore: 1, walletBalanceAfter: 1, status: 1, createdAt: 1, updatedAt: 1,
+      "providerResponse.outcome": 1, "providerResponse.response.providerReference": 1,
+      "providerResponse.airtimeLifecycle.orderId": 1,
       "providerResponse.adminResolution.resolvedAt": 1, "providerResponse.manualRefund.observedAt": 1,
       customerId: 1, customer: 1 } }],
   total: [{ $count: "count" }] } });
@@ -156,7 +216,8 @@ async function detail(id, req) {
       .sort({ createdAt: -1, _id: -1 }).limit(200).lean(),
   ]);
   const blockers = successBlockers(t, state);
-  return { transaction: row(t, customer), refund: refund.refund,
+  return { transaction: row(t, customer), providerResponseSummary: sanitizeProviderResponse(t),
+    refund: refund.refund,
     success: { eligible: !blockers.length, blockers }, retry: retryCapability(t),
     permissions: permissions(req), history: history.map(auditRow),
     historyNotice: "Most recent 200 immutable administrative events. Uncertain legacy custody requires separate reconciliation." };
@@ -259,6 +320,7 @@ function createRechecker({ verify = defaultRecheck } = {}) {
       const result = await Audit.findById(resultId).lean();
       return { success: true, data: result ? { state: "COMPLETED", status: result.newData.status,
         providerQueryCompleted: result.metadata.providerQueryCompleted,
+        providerVerification: result.metadata.providerVerification || null,
         message: result.metadata.providerQueryCompleted ?
           `Status query attempt recorded. Current financial status: ${result.newData.status}. No purchase was resent.` :
           `Provider response was unavailable. Current financial status: ${result.newData.status}; no purchase was resent.`,
@@ -295,16 +357,87 @@ function createRechecker({ verify = defaultRecheck } = {}) {
     try { await verify(t); } catch (_) { queryFailed = true; }
     // Record the actual persisted state, not an ambiguous provider HTTP body.
     const current = await find(t._id), customer = await User.findById(t.customerId).select("fullName name").lean();
+    const providerVerification = sanitizeProviderResponse(current);
+    if (t.status === "PENDING" && current.status === "SUCCESSFUL") {
+      try {
+        await Notification.updateOne(
+          { userId: current.customerId, dedupeKey: `reconcile-success:${current._id}` },
+          {
+            $setOnInsert: {
+              userId: current.customerId,
+              title: "Transaction completed",
+              message: `Your ${current.serviceType} transaction ${current.reference} has been confirmed successful.`,
+              type: "PAYMENT",
+              category: "TRANSACTION",
+              referenceId: current._id,
+              referenceType: "TRANSACTION",
+              reference: current.reference,
+              relatedStatus: "SUCCESSFUL",
+              action: "TRANSACTION",
+              dedupeKey: `reconcile-success:${current._id}`,
+            },
+          },
+          { upsert: true }
+        );
+      } catch (_) {}
+    }
     await Audit.create({ _id: resultId, actorId: req.user._id, actorRole: "HEAD_OFFICE",
       actorName: req.user.fullName || req.user.name || "", targetUserId: t.customerId,
       targetUserName: customer?.fullName || customer?.name || "", action: "TRANSACTION_RESOLUTION_RECHECK_RESULT",
       reason, previousData: { status: t.status }, newData: { status: current.status },
       metadata: { originalTransactionId: t._id, originalReference: t.reference, requestHash: hash,
-        mode: "STATUS_QUERY_ONLY", providerQueryCompleted: !queryFailed } });
+        mode: "STATUS_QUERY_ONLY", providerQueryCompleted: !queryFailed, providerVerification } });
     await T.updateOne({ _id: t._id, "providerResponse.adminRecheck.claimId": claimId },
       { $set: { "providerResponse.adminRecheck.leaseUntil": new Date() } });
     return replay();
   };
 }
+function createBatchReconciler({ verify = defaultRecheck } = {}) {
+  const runOne = createRechecker({ verify });
+  return async (req, { limit = 25 } = {}) => {
+    if (!permissions(req).retry) throw fail(403, "RESOLUTION_PERMISSION_REQUIRED", "Explicit Head Office requery permission required.");
+    const safeLimit = Math.min(50, Math.max(1, Number(limit) || 25));
+    const pendingDocs = await T.find({ status: "PENDING" }).sort({ createdAt: 1, _id: 1 }).limit(safeLimit).lean();
+    let reconciled = 0;
+    let failed = 0;
+    let stillPending = 0;
+    let manualReviewRequired = 0;
+    const results = [];
+    for (const doc of pendingDocs) {
+      const cap = retryCapability(doc);
+      if (!cap.eligible) {
+        manualReviewRequired += 1;
+        results.push({ id: String(doc._id), reference: doc.reference, status: doc.status, outcome: "MANUAL_REVIEW_REQUIRED", reason: cap.reason });
+        continue;
+      }
+      const key = `batch_verify_${String(doc._id)}_${Date.now()}`.slice(0, 64);
+      try {
+        const res = await runOne(String(doc._id), {
+          reason: "Authorized batch provider status verification check.",
+          idempotencyKey: key,
+        }, req);
+        const nextStatus = res?.data?.status || doc.status;
+        if (nextStatus === "SUCCESSFUL") reconciled += 1;
+        else if (nextStatus === "FAILED") failed += 1;
+        else stillPending += 1;
+        results.push({ id: String(doc._id), reference: doc.reference, status: nextStatus, outcome: nextStatus === "PENDING" ? "STILL_PENDING" : nextStatus });
+      } catch (err) {
+        stillPending += 1;
+        results.push({ id: String(doc._id), reference: doc.reference, status: doc.status, outcome: "CHECK_SKIPPED", reason: err?.message || "Verification skipped" });
+      }
+    }
+    return {
+      success: true,
+      data: {
+        detected: pendingDocs.length,
+        reconciled,
+        failed,
+        stillPending,
+        manualReviewRequired,
+        results,
+      },
+    };
+  };
+}
 module.exports = { permissions, category, summary, list, detail, markSuccessful, createRechecker,
-  find, validated, fail, successBlockers, retryCapability };
+  createBatchReconciler, sanitizeProviderResponse, find, validated, fail, successBlockers, retryCapability };
