@@ -96,32 +96,21 @@ function formatGiftDto(gift, viewerId = null) {
 }
 
 async function getCashGiftConfig() {
-  let config = await CashGiftConfig.findOne({ singletonKey: "DEFAULT" }).lean();
-  if (!config) {
-    config = await CashGiftConfig.findOneAndUpdate(
-      { singletonKey: "DEFAULT" },
-      {
-        $setOnInsert: {
-          singletonKey: "DEFAULT",
-          enabled: true,
-          minAmount: 100,
-          maxAmount: 500000,
-          disabledMessage:
-            "ServicePay Cash Gift is currently unavailable. Please try again later.",
-        },
-      },
-      { upsert: true, new: true }
-    ).lean();
+  let config = null;
+  try {
+    config = await CashGiftConfig.findOne({ singletonKey: "DEFAULT" }).lean();
+  } catch (_) {
+    config = null;
   }
   return {
-    enabled: config.enabled !== false,
-    minAmount: Number(config.minAmount || 100),
-    maxAmount: Number(config.maxAmount || 500000),
+    enabled: config ? config.enabled !== false : true,
+    minAmount: Number(config?.minAmount || 100),
+    maxAmount: Number(config?.maxAmount || 500000),
     disabledMessage:
-      config.disabledMessage ||
+      config?.disabledMessage ||
       "ServicePay Cash Gift is currently unavailable. Please try again later.",
     occasions: CASH_GIFT_OCCASIONS,
-    updatedAt: config.updatedAt || null,
+    updatedAt: config?.updatedAt || null,
   };
 }
 
