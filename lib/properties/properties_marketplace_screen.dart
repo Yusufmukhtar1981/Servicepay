@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'properties_api.dart';
 import 'property_agent_dashboard_screen.dart';
 import 'property_details_screen.dart';
+import 'property_theme.dart';
 
 class ServicePayPropertiesScreen extends StatefulWidget {
   const ServicePayPropertiesScreen({super.key, this.api});
@@ -16,12 +17,12 @@ class ServicePayPropertiesScreen extends StatefulWidget {
 
 class _ServicePayPropertiesScreenState
     extends State<ServicePayPropertiesScreen> {
-  static const Color _forestDark = Color(0xFF0B3D24);
-  static const Color _forestMid = Color(0xFF14532D);
-  static const Color _emerald = Color(0xFF16A34A);
-  static const Color _surface = Color(0xFFF4F7F5);
-  static const Color _ink = Color(0xFF0F172A);
-  static const Color _muted = Color(0xFF64748B);
+  static const Color _forestDark = PropertyColors.forestDark;
+  static const Color _forestMid = PropertyColors.forestMid;
+  static const Color _emerald = PropertyColors.emerald;
+  static const Color _surface = PropertyColors.surface;
+  static const Color _ink = PropertyColors.ink;
+  static const Color _muted = PropertyColors.muted;
 
   static const List<MapEntry<String, String>> _categories =
       <MapEntry<String, String>>[
@@ -139,222 +140,245 @@ class _ServicePayPropertiesScreenState
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      backgroundColor: PropertyColors.card,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setSheet) {
-            return Padding(
-              padding: EdgeInsets.only(
-                left: 16,
-                right: 16,
-                top: 16,
-                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        return Theme(
+          data: PropertyTheme.data(ctx),
+          child: StatefulBuilder(
+            builder: (BuildContext ctx, StateSetter setSheet) {
+              return SafeArea(
+                top: false,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: 16,
+                    right: 16,
+                    top: 16,
+                    bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+                  ),
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
-                          'Filter Properties',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              'Filter Properties',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: _ink,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () {
+                                _stateCtrl.clear();
+                                _cityCtrl.clear();
+                                _lgaCtrl.clear();
+                                _hoodCtrl.clear();
+                                _minPriceCtrl.clear();
+                                _maxPriceCtrl.clear();
+                                setSheet(() {
+                                  _bedrooms = 'ALL';
+                                  _bathrooms = 'ALL';
+                                  _furnishing = 'ALL';
+                                  _sortBy = 'featured';
+                                });
+                              },
+                              child: const Text('Reset'),
+                            ),
+                          ],
                         ),
-                        TextButton(
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _stateCtrl,
+                                scrollPadding: const EdgeInsets.only(bottom: 120),
+                                style: const TextStyle(color: _ink),
+                                decoration: const InputDecoration(
+                                  labelText: 'State (e.g., Lagos, Kano, Abuja)',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _cityCtrl,
+                                scrollPadding: const EdgeInsets.only(bottom: 120),
+                                style: const TextStyle(color: _ink),
+                                decoration: const InputDecoration(
+                                  labelText: 'City',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _lgaCtrl,
+                                scrollPadding: const EdgeInsets.only(bottom: 120),
+                                style: const TextStyle(color: _ink),
+                                decoration: const InputDecoration(
+                                  labelText: 'LGA',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _hoodCtrl,
+                                scrollPadding: const EdgeInsets.only(bottom: 120),
+                                style: const TextStyle(color: _ink),
+                                decoration: const InputDecoration(
+                                  labelText: 'Neighborhood',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _minPriceCtrl,
+                                keyboardType: TextInputType.number,
+                                scrollPadding: const EdgeInsets.only(bottom: 120),
+                                style: const TextStyle(color: _ink),
+                                decoration: const InputDecoration(
+                                  labelText: 'Min Price (₦)',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: TextField(
+                                controller: _maxPriceCtrl,
+                                keyboardType: TextInputType.number,
+                                scrollPadding: const EdgeInsets.only(bottom: 120),
+                                style: const TextStyle(color: _ink),
+                                decoration: const InputDecoration(
+                                  labelText: 'Max Price (₦)',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                value: _bedrooms,
+                                dropdownColor: PropertyColors.card,
+                                style: const TextStyle(color: _ink, fontSize: 14),
+                                decoration: const InputDecoration(
+                                  labelText: 'Min Bedrooms',
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: 'ALL', child: Text('Any')),
+                                  DropdownMenuItem(value: '1', child: Text('1+')),
+                                  DropdownMenuItem(value: '2', child: Text('2+')),
+                                  DropdownMenuItem(value: '3', child: Text('3+')),
+                                  DropdownMenuItem(value: '4', child: Text('4+')),
+                                  DropdownMenuItem(value: '5', child: Text('5+')),
+                                ],
+                                onChanged: (v) => setSheet(() => _bedrooms = v ?? 'ALL'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                value: _bathrooms,
+                                dropdownColor: PropertyColors.card,
+                                style: const TextStyle(color: _ink, fontSize: 14),
+                                decoration: const InputDecoration(
+                                  labelText: 'Min Bathrooms',
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: 'ALL', child: Text('Any')),
+                                  DropdownMenuItem(value: '1', child: Text('1+')),
+                                  DropdownMenuItem(value: '2', child: Text('2+')),
+                                  DropdownMenuItem(value: '3', child: Text('3+')),
+                                  DropdownMenuItem(value: '4', child: Text('4+')),
+                                ],
+                                onChanged: (v) => setSheet(() => _bathrooms = v ?? 'ALL'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                value: _furnishing,
+                                dropdownColor: PropertyColors.card,
+                                style: const TextStyle(color: _ink, fontSize: 14),
+                                decoration: const InputDecoration(
+                                  labelText: 'Furnishing',
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: 'ALL', child: Text('Any')),
+                                  DropdownMenuItem(value: 'FURNISHED', child: Text('Furnished')),
+                                  DropdownMenuItem(value: 'SEMI_FURNISHED', child: Text('Semi-Furnished')),
+                                  DropdownMenuItem(value: 'UNFURNISHED', child: Text('Unfurnished')),
+                                ],
+                                onChanged: (v) => setSheet(() => _furnishing = v ?? 'ALL'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: DropdownButtonFormField<String>(
+                                value: _sortBy,
+                                dropdownColor: PropertyColors.card,
+                                style: const TextStyle(color: _ink, fontSize: 14),
+                                decoration: const InputDecoration(
+                                  labelText: 'Sort By',
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: 'featured', child: Text('Featured First')),
+                                  DropdownMenuItem(value: 'newest', child: Text('Newest')),
+                                  DropdownMenuItem(value: 'price_asc', child: Text('Lowest Price')),
+                                  DropdownMenuItem(value: 'price_desc', child: Text('Highest Price')),
+                                  DropdownMenuItem(value: 'most_viewed', child: Text('Most Viewed')),
+                                ],
+                                onChanged: (v) => setSheet(() => _sortBy = v ?? 'featured'),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _forestMid,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
                           onPressed: () {
-                            _stateCtrl.clear();
-                            _cityCtrl.clear();
-                            _lgaCtrl.clear();
-                            _hoodCtrl.clear();
-                            _minPriceCtrl.clear();
-                            _maxPriceCtrl.clear();
-                            setSheet(() {
-                              _bedrooms = 'ALL';
-                              _bathrooms = 'ALL';
-                              _furnishing = 'ALL';
-                              _sortBy = 'featured';
-                            });
+                            Navigator.of(ctx).pop();
+                            setState(() => _favoritesOnly = false);
+                            _loadProperties(page: 1);
                           },
-                          child: const Text('Reset'),
+                          child: const Text('Apply Filters'),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _stateCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'State (e.g., Lagos, Kano, Abuja)',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: _cityCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'City',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _lgaCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'LGA',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: _hoodCtrl,
-                            decoration: const InputDecoration(
-                              labelText: 'Neighborhood',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _minPriceCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Min Price (₦)',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: TextField(
-                            controller: _maxPriceCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Max Price (₦)',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: _bedrooms,
-                            decoration: const InputDecoration(
-                              labelText: 'Min Bedrooms',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: const [
-                              DropdownMenuItem(value: 'ALL', child: Text('Any')),
-                              DropdownMenuItem(value: '1', child: Text('1+')),
-                              DropdownMenuItem(value: '2', child: Text('2+')),
-                              DropdownMenuItem(value: '3', child: Text('3+')),
-                              DropdownMenuItem(value: '4', child: Text('4+')),
-                              DropdownMenuItem(value: '5', child: Text('5+')),
-                            ],
-                            onChanged: (v) => setSheet(() => _bedrooms = v ?? 'ALL'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: _bathrooms,
-                            decoration: const InputDecoration(
-                              labelText: 'Min Bathrooms',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: const [
-                              DropdownMenuItem(value: 'ALL', child: Text('Any')),
-                              DropdownMenuItem(value: '1', child: Text('1+')),
-                              DropdownMenuItem(value: '2', child: Text('2+')),
-                              DropdownMenuItem(value: '3', child: Text('3+')),
-                              DropdownMenuItem(value: '4', child: Text('4+')),
-                            ],
-                            onChanged: (v) => setSheet(() => _bathrooms = v ?? 'ALL'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: _furnishing,
-                            decoration: const InputDecoration(
-                              labelText: 'Furnishing',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: const [
-                              DropdownMenuItem(value: 'ALL', child: Text('Any')),
-                              DropdownMenuItem(value: 'FURNISHED', child: Text('Furnished')),
-                              DropdownMenuItem(value: 'SEMI_FURNISHED', child: Text('Semi-Furnished')),
-                              DropdownMenuItem(value: 'UNFURNISHED', child: Text('Unfurnished')),
-                            ],
-                            onChanged: (v) => setSheet(() => _furnishing = v ?? 'ALL'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: DropdownButtonFormField<String>(
-                            value: _sortBy,
-                            decoration: const InputDecoration(
-                              labelText: 'Sort By',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: const [
-                              DropdownMenuItem(value: 'featured', child: Text('Featured First')),
-                              DropdownMenuItem(value: 'newest', child: Text('Newest')),
-                              DropdownMenuItem(value: 'price_asc', child: Text('Lowest Price')),
-                              DropdownMenuItem(value: 'price_desc', child: Text('Highest Price')),
-                              DropdownMenuItem(value: 'most_viewed', child: Text('Most Viewed')),
-                            ],
-                            onChanged: (v) => setSheet(() => _sortBy = v ?? 'featured'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _forestMid,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        setState(() => _favoritesOnly = false);
-                        _loadProperties(page: 1);
-                      },
-                      child: const Text('Apply Filters'),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         );
       },
     );
@@ -368,7 +392,7 @@ class _ServicePayPropertiesScreenState
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: Colors.red.shade700),
+          PropertyTheme.snackBar(e.toString(), error: true),
         );
       }
     }
@@ -379,231 +403,260 @@ class _ServicePayPropertiesScreenState
     final double width = MediaQuery.of(context).size.width;
     final int crossAxisCount = width >= 1100 ? 3 : (width >= 700 ? 2 : 1);
 
-    return Scaffold(
-      backgroundColor: _surface,
-      appBar: AppBar(
-        backgroundColor: _forestDark,
-        foregroundColor: Colors.white,
-        title: const Text('ServicePay Properties'),
-        actions: [
-          IconButton(
-            key: const Key('properties_favorites_toggle'),
-            tooltip: 'Saved Favorites',
-            icon: Icon(
-              _favoritesOnly ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-              color: _favoritesOnly ? Colors.redAccent.shade100 : Colors.white,
+    return Theme(
+      data: PropertyTheme.data(context),
+      child: Scaffold(
+        backgroundColor: _surface,
+        appBar: AppBar(
+          backgroundColor: _forestDark,
+          foregroundColor: Colors.white,
+          title: const Text('ServicePay Properties'),
+          actions: [
+            IconButton(
+              key: const Key('properties_favorites_toggle'),
+              tooltip: 'Saved Favorites',
+              icon: Icon(
+                _favoritesOnly ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                color: _favoritesOnly ? Colors.redAccent.shade100 : Colors.white,
+              ),
+              onPressed: () {
+                setState(() => _favoritesOnly = !_favoritesOnly);
+                _loadProperties(page: 1);
+              },
             ),
-            onPressed: () {
-              setState(() => _favoritesOnly = !_favoritesOnly);
-              _loadProperties(page: 1);
-            },
-          ),
-          TextButton.icon(
-            key: const Key('properties_agent_portal_btn'),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => PropertyAgentDashboardScreen(api: _api),
+            TextButton.icon(
+              key: const Key('properties_agent_portal_btn'),
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => PropertyAgentDashboardScreen(api: _api),
+                ),
+              ),
+              icon: const Icon(Icons.add_business_outlined, color: Colors.white, size: 18),
+              label: const Text(
+                'List Property',
+                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
               ),
             ),
-            icon: const Icon(Icons.add_business_outlined, color: Colors.white, size: 18),
-            label: const Text(
-              'List Property',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-            ),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Container(
-            color: _forestDark,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _searchCtrl,
-                        onSubmitted: (_) {
-                          setState(() => _favoritesOnly = false);
-                          _loadProperties(page: 1);
-                        },
-                        decoration: InputDecoration(
-                          hintText: 'Search Lagos, Kano, Abuja, 3 bedroom, land...',
-                          filled: true,
-                          fillColor: Colors.white,
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      key: const Key('properties_filter_btn'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _emerald,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-                      ),
-                      onPressed: _openFilterSheet,
-                      icon: const Icon(Icons.tune_rounded, size: 18),
-                      label: const Text('Filters'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  height: 36,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _categories.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 8),
-                    itemBuilder: (_, int i) {
-                      final MapEntry<String, String> c = _categories[i];
-                      final bool active = !_favoritesOnly && _category == c.key;
-                      return ChoiceChip(
-                        key: Key('properties_cat_${c.key}'),
-                        label: Text(
-                          c.value,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: active ? _forestDark : Colors.white,
-                          ),
-                        ),
-                        selected: active,
-                        selectedColor: Colors.white,
-                        backgroundColor: _forestMid,
-                        side: BorderSide.none,
-                        onSelected: (_) {
-                          setState(() {
-                            _favoritesOnly = false;
-                            _category = c.key;
-                          });
-                          _loadProperties(page: 1);
-                        },
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(24),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(_error!, textAlign: TextAlign.center),
-                              const SizedBox(height: 12),
-                              FilledButton(
-                                onPressed: () => _loadProperties(),
-                                child: const Text('Retry'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    : _items.isEmpty
-                        ? Center(
-                            child: Padding(
-                              padding: const EdgeInsets.all(32),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.home_work_outlined,
-                                      size: 56, color: _muted),
-                                  const SizedBox(height: 10),
-                                  Text(
-                                    _favoritesOnly
-                                        ? 'No saved properties yet.'
-                                        : 'No approved properties match your filters yet.',
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: _ink,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  const Text(
-                                    'Try adjusting your filters or list your own property via the Agent Portal.',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(color: _muted, fontSize: 13),
-                                  ),
-                                ],
-                              ),
+          ],
+        ),
+        body: Column(
+          children: [
+            Container(
+              color: _forestDark,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _searchCtrl,
+                          style: const TextStyle(color: _ink, fontSize: 14.5),
+                          cursorColor: _forestDark,
+                          onSubmitted: (_) {
+                            setState(() => _favoritesOnly = false);
+                            _loadProperties(page: 1);
+                          },
+                          decoration: InputDecoration(
+                            hintText: 'Search Lagos, Kano, Abuja, 3 bedroom, land...',
+                            hintStyle: const TextStyle(color: PropertyColors.hint),
+                            filled: true,
+                            fillColor: Colors.white,
+                            prefixIcon: const Icon(Icons.search_rounded, color: _muted),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
                             ),
-                          )
-                        : RefreshIndicator(
-                            onRefresh: () => _loadProperties(page: 1),
-                            child: ListView(
-                              padding: const EdgeInsets.all(16),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: const BorderSide(color: PropertyColors.emeraldBright, width: 1.8),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        key: const Key('properties_filter_btn'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: PropertyColors.emeraldBright,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                        ),
+                        onPressed: _openFilterSheet,
+                        icon: const Icon(Icons.tune_rounded, size: 18),
+                        label: const Text('Filters'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _categories.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, int i) {
+                        final MapEntry<String, String> c = _categories[i];
+                        final bool active = !_favoritesOnly && _category == c.key;
+                        return ChoiceChip(
+                          key: Key('properties_cat_${c.key}'),
+                          label: Text(
+                            c.value,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: active ? _forestDark : Colors.white,
+                            ),
+                          ),
+                          selected: active,
+                          showCheckmark: false,
+                          selectedColor: Colors.white,
+                          backgroundColor: _forestMid,
+                          side: BorderSide(
+                            color: active ? Colors.white : const Color(0xFF2D8E6E),
+                          ),
+                          onSelected: (_) {
+                            setState(() {
+                              _favoritesOnly = false;
+                              _category = c.key;
+                            });
+                            _loadProperties(page: 1);
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error != null
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: Text(
-                                    _favoritesOnly
-                                        ? 'Saved Favorites ($_total)'
-                                        : '$_total Available Properties',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      color: _ink,
-                                    ),
-                                  ),
+                                Text(
+                                  _error!,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(color: _ink, fontSize: 14),
                                 ),
-                                GridView.builder(
-                                  shrinkWrap: true,
-                                  physics: const NeverScrollableScrollPhysics(),
-                                  gridDelegate:
-                                      SliverGridDelegateWithFixedCrossAxisCount(
-                                    crossAxisCount: crossAxisCount,
-                                    crossAxisSpacing: 14,
-                                    mainAxisSpacing: 14,
-                                    mainAxisExtent: 348,
-                                  ),
-                                  itemCount: _items.length,
-                                  itemBuilder: (_, int index) =>
-                                      _buildPropertyCard(_items[index]),
+                                const SizedBox(height: 12),
+                                FilledButton(
+                                  onPressed: () => _loadProperties(),
+                                  child: const Text('Retry'),
                                 ),
-                                if (!_favoritesOnly && _pages > 1)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 16),
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        OutlinedButton(
-                                          onPressed: _page > 1
-                                              ? () => _loadProperties(page: _page - 1)
-                                              : null,
-                                          child: const Text('Previous'),
-                                        ),
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                                          child: Text('Page $_page of $_pages'),
-                                        ),
-                                        OutlinedButton(
-                                          onPressed: _page < _pages
-                                              ? () => _loadProperties(page: _page + 1)
-                                              : null,
-                                          child: const Text('Next'),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
                               ],
                             ),
                           ),
-          ),
-        ],
+                        )
+                      : _items.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(32),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.home_work_outlined,
+                                        size: 56, color: _muted),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      _favoritesOnly
+                                          ? 'No saved properties yet.'
+                                          : 'No approved properties match your filters yet.',
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: _ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const Text(
+                                      'Try adjusting your filters or list your own property via the Agent Portal.',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(color: _muted, fontSize: 13),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : RefreshIndicator(
+                              onRefresh: () => _loadProperties(page: 1),
+                              child: ListView(
+                                padding: const EdgeInsets.all(16),
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: Text(
+                                      _favoritesOnly
+                                          ? 'Saved Favorites ($_total)'
+                                          : '$_total Available Properties',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        color: _ink,
+                                      ),
+                                    ),
+                                  ),
+                                  GridView.builder(
+                                    shrinkWrap: true,
+                                    physics: const NeverScrollableScrollPhysics(),
+                                    gridDelegate:
+                                        SliverGridDelegateWithFixedCrossAxisCount(
+                                      crossAxisCount: crossAxisCount,
+                                      crossAxisSpacing: 14,
+                                      mainAxisSpacing: 14,
+                                      mainAxisExtent: 348,
+                                    ),
+                                    itemCount: _items.length,
+                                    itemBuilder: (_, int index) =>
+                                        _buildPropertyCard(_items[index]),
+                                  ),
+                                  if (!_favoritesOnly && _pages > 1)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 16),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: [
+                                          OutlinedButton(
+                                            onPressed: _page > 1
+                                                ? () => _loadProperties(page: _page - 1)
+                                                : null,
+                                            child: const Text('Previous'),
+                                          ),
+                                          Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                                            child: Text(
+                                              'Page $_page of $_pages',
+                                              style: const TextStyle(
+                                                color: _ink,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                          OutlinedButton(
+                                            onPressed: _page < _pages
+                                                ? () => _loadProperties(page: _page + 1)
+                                                : null,
+                                            child: const Text('Next'),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -621,11 +674,12 @@ class _ServicePayPropertiesScreenState
     final int baths = (p['bathrooms'] as num?)?.toInt() ?? 0;
 
     return Card(
+      color: PropertyColors.card,
       clipBehavior: Clip.antiAlias,
       elevation: 1,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: Color(0xFFE2E8F0)),
+        side: const BorderSide(color: PropertyColors.borderSubtle),
       ),
       child: InkWell(
         onTap: () => Navigator.of(context).push(

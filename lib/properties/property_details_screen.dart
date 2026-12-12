@@ -3,6 +3,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'properties_api.dart';
+import 'property_theme.dart';
 
 class PropertyDetailsScreen extends StatefulWidget {
   const PropertyDetailsScreen({
@@ -21,12 +22,12 @@ class PropertyDetailsScreen extends StatefulWidget {
 }
 
 class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
-  static const Color _forestDark = Color(0xFF0B3D24);
-  static const Color _forestMid = Color(0xFF14532D);
-  static const Color _emerald = Color(0xFF16A34A);
-  static const Color _surface = Color(0xFFF4F7F5);
-  static const Color _ink = Color(0xFF0F172A);
-  static const Color _muted = Color(0xFF64748B);
+  static const Color _forestDark = PropertyColors.forestDark;
+  static const Color _forestMid = PropertyColors.forestMid;
+  static const Color _emerald = PropertyColors.emerald;
+  static const Color _surface = PropertyColors.surface;
+  static const Color _ink = PropertyColors.ink;
+  static const Color _muted = PropertyColors.muted;
 
   late final PropertiesApi _api;
   final PageController _pageController = PageController();
@@ -165,81 +166,94 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
     await showDialog<void>(
       context: context,
       builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setLocal) {
-            return AlertDialog(
-              title: const Text('Send Property Inquiry'),
-              content: SizedBox(
-                width: 420,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      'Your inquiry is sent directly to the listing agent. Private ServicePay account details are never shared.',
-                      style: TextStyle(fontSize: 12, color: _muted),
+        return Theme(
+          data: PropertyTheme.data(ctx),
+          child: StatefulBuilder(
+            builder: (BuildContext ctx, StateSetter setLocal) {
+              return AlertDialog(
+                title: const Text('Send Property Inquiry'),
+                content: SizedBox(
+                  width: 420,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'Your inquiry is sent directly to the listing agent. Private ServicePay account details are never shared.',
+                          style: TextStyle(fontSize: 12.5, color: _muted),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: phoneCtrl,
+                          keyboardType: TextInputType.phone,
+                          scrollPadding: const EdgeInsets.only(bottom: 120),
+                          style: const TextStyle(color: _ink),
+                          decoration: const InputDecoration(
+                            labelText: 'Preferred Contact Phone (optional)',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: msgCtrl,
+                          maxLines: 4,
+                          minLines: 3,
+                          textAlignVertical: TextAlignVertical.top,
+                          scrollPadding: const EdgeInsets.only(bottom: 140),
+                          style: const TextStyle(color: _ink),
+                          decoration: const InputDecoration(
+                            labelText: 'Your Message',
+                            alignLabelWithHint: true,
+                            hintText: 'Ask about inspection time, terms, or availability...',
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: phoneCtrl,
-                      keyboardType: TextInputType.phone,
-                      decoration: const InputDecoration(
-                        labelText: 'Preferred Contact Phone (optional)',
-                        border: OutlineInputBorder(),
-                      ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: sending ? null : () => Navigator.of(ctx).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _forestMid,
+                      foregroundColor: Colors.white,
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: msgCtrl,
-                      maxLines: 4,
-                      decoration: const InputDecoration(
-                        labelText: 'Your Message',
-                        hintText: 'Ask about inspection time, terms, or availability...',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: sending ? null : () => Navigator.of(ctx).pop(),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: _forestMid),
-                  onPressed: sending
-                      ? null
-                      : () async {
-                          final String text = msgCtrl.text.trim();
-                          if (text.length < 5) {
-                            _snack('Enter at least 5 characters.', error: true);
-                            return;
-                          }
-                          setLocal(() => sending = true);
-                          try {
-                            await _api.submitInquiry(
-                              widget.propertyId,
-                              message: text,
-                              senderContactPhone: phoneCtrl.text.trim(),
-                            );
-                            if (ctx.mounted) Navigator.of(ctx).pop();
-                            if (mounted) _snack('Inquiry sent to the agent.');
-                          } catch (e) {
-                            if (mounted) _snack(e.toString(), error: true);
-                            setLocal(() => sending = false);
-                          }
-                        },
-                  child: sending
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                        )
-                      : const Text('Send Inquiry'),
-                ),
-              ],
-            );
-          },
+                    onPressed: sending
+                        ? null
+                        : () async {
+                            final String text = msgCtrl.text.trim();
+                            if (text.length < 5) {
+                              _snack('Enter at least 5 characters.', error: true);
+                              return;
+                            }
+                            setLocal(() => sending = true);
+                            try {
+                              await _api.submitInquiry(
+                                widget.propertyId,
+                                message: text,
+                                senderContactPhone: phoneCtrl.text.trim(),
+                              );
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                              if (mounted) _snack('Inquiry sent to the agent.');
+                            } catch (e) {
+                              if (mounted) _snack(e.toString(), error: true);
+                              setLocal(() => sending = false);
+                            }
+                          },
+                    child: sending
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Text('Send Inquiry'),
+                  ),
+                ],
+              );
+            },
+          ),
         );
       },
     );
@@ -255,74 +269,87 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
     await showDialog<void>(
       context: context,
       builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setLocal) {
-            return AlertDialog(
-              title: const Text('Report Listing'),
-              content: SizedBox(
-                width: 420,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DropdownButtonFormField<String>(
-                      value: reason,
-                      decoration: const InputDecoration(
-                        labelText: 'Reason',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: const [
-                        DropdownMenuItem(value: 'FRAUD_SCAM', child: Text('Suspected Fraud / Scam')),
-                        DropdownMenuItem(value: 'FAKE_PHOTOS', child: Text('Fake or Misleading Photos')),
-                        DropdownMenuItem(value: 'WRONG_PRICE', child: Text('Incorrect Price')),
-                        DropdownMenuItem(value: 'UNAVAILABLE', child: Text('Property Already Rented / Sold')),
-                        DropdownMenuItem(value: 'DUPLICATE', child: Text('Duplicate Listing')),
-                        DropdownMenuItem(value: 'OTHER', child: Text('Other Issue')),
+        return Theme(
+          data: PropertyTheme.data(ctx),
+          child: StatefulBuilder(
+            builder: (BuildContext ctx, StateSetter setLocal) {
+              return AlertDialog(
+                title: const Text('Report Listing'),
+                content: SizedBox(
+                  width: 420,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        DropdownButtonFormField<String>(
+                          value: reason,
+                          dropdownColor: PropertyColors.card,
+                          style: const TextStyle(color: _ink, fontSize: 14),
+                          decoration: const InputDecoration(
+                            labelText: 'Reason',
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'FRAUD_SCAM', child: Text('Suspected Fraud / Scam')),
+                            DropdownMenuItem(value: 'FAKE_PHOTOS', child: Text('Fake or Misleading Photos')),
+                            DropdownMenuItem(value: 'WRONG_PRICE', child: Text('Incorrect Price')),
+                            DropdownMenuItem(value: 'UNAVAILABLE', child: Text('Property Already Rented / Sold')),
+                            DropdownMenuItem(value: 'DUPLICATE', child: Text('Duplicate Listing')),
+                            DropdownMenuItem(value: 'OTHER', child: Text('Other Issue')),
+                          ],
+                          onChanged: (v) => setLocal(() => reason = v ?? 'FRAUD_SCAM'),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: detailsCtrl,
+                          maxLines: 3,
+                          minLines: 2,
+                          textAlignVertical: TextAlignVertical.top,
+                          scrollPadding: const EdgeInsets.only(bottom: 140),
+                          style: const TextStyle(color: _ink),
+                          decoration: const InputDecoration(
+                            labelText: 'Additional details (optional)',
+                            alignLabelWithHint: true,
+                          ),
+                        ),
                       ],
-                      onChanged: (v) => setLocal(() => reason = v ?? 'FRAUD_SCAM'),
                     ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: detailsCtrl,
-                      maxLines: 3,
-                      decoration: const InputDecoration(
-                        labelText: 'Additional details (optional)',
-                        border: OutlineInputBorder(),
-                      ),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: sending ? null : () => Navigator.of(ctx).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: PropertyColors.danger,
+                      foregroundColor: Colors.white,
                     ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: sending ? null : () => Navigator.of(ctx).pop(),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
-                  onPressed: sending
-                      ? null
-                      : () async {
-                          setLocal(() => sending = true);
-                          try {
-                            await _api.reportProperty(
-                              widget.propertyId,
-                              reason: reason,
-                              details: detailsCtrl.text.trim(),
-                            );
-                            if (ctx.mounted) Navigator.of(ctx).pop();
-                            if (mounted) {
-                              _snack('Report submitted to ServicePay Head Office for review.');
+                    onPressed: sending
+                        ? null
+                        : () async {
+                            setLocal(() => sending = true);
+                            try {
+                              await _api.reportProperty(
+                                widget.propertyId,
+                                reason: reason,
+                                details: detailsCtrl.text.trim(),
+                              );
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                              if (mounted) {
+                                _snack('Report submitted to ServicePay Head Office for review.');
+                              }
+                            } catch (e) {
+                              if (mounted) _snack(e.toString(), error: true);
+                              setLocal(() => sending = false);
                             }
-                          } catch (e) {
-                            if (mounted) _snack(e.toString(), error: true);
-                            setLocal(() => sending = false);
-                          }
-                        },
-                  child: const Text('Submit Report'),
-                ),
-              ],
-            );
-          },
+                          },
+                    child: const Text('Submit Report'),
+                  ),
+                ],
+              );
+            },
+          ),
         );
       },
     );
@@ -336,10 +363,7 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
 
   void _snack(String msg, {bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: error ? Colors.red.shade700 : _forestMid,
-      ),
+      PropertyTheme.snackBar(msg, error: error),
     );
   }
 
@@ -359,51 +383,57 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
         ? (p!['features'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
         : <String>[];
 
-    return Scaffold(
-      backgroundColor: _surface,
-      appBar: AppBar(
-        backgroundColor: _forestDark,
-        foregroundColor: Colors.white,
-        title: Text(p?['propertyCode']?.toString() ?? 'Property Details'),
-        actions: [
-          IconButton(
-            tooltip: 'Save to favorites',
-            icon: Icon(isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded),
-            color: isFav ? Colors.redAccent.shade100 : Colors.white,
-            onPressed: _toggleFavorite,
-          ),
-          IconButton(
-            tooltip: 'Share property',
-            icon: const Icon(Icons.share_rounded),
-            onPressed: _shareProperty,
-          ),
-          IconButton(
-            tooltip: 'Report listing',
-            icon: const Icon(Icons.flag_outlined),
-            onPressed: _openReportDialog,
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null && p == null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(_error!, textAlign: TextAlign.center),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: _loadDetails,
-                          child: const Text('Retry'),
-                        ),
-                      ],
+    return Theme(
+      data: PropertyTheme.data(context),
+      child: Scaffold(
+        backgroundColor: _surface,
+        appBar: AppBar(
+          backgroundColor: _forestDark,
+          foregroundColor: Colors.white,
+          title: Text(p?['propertyCode']?.toString() ?? 'Property Details'),
+          actions: [
+            IconButton(
+              tooltip: 'Save to favorites',
+              icon: Icon(isFav ? Icons.favorite_rounded : Icons.favorite_border_rounded),
+              color: isFav ? Colors.redAccent.shade100 : Colors.white,
+              onPressed: _toggleFavorite,
+            ),
+            IconButton(
+              tooltip: 'Share property',
+              icon: const Icon(Icons.share_rounded),
+              onPressed: _shareProperty,
+            ),
+            IconButton(
+              tooltip: 'Report listing',
+              icon: const Icon(Icons.flag_outlined),
+              onPressed: _openReportDialog,
+            ),
+          ],
+        ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null && p == null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _error!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: _ink, fontSize: 14),
+                          ),
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: _loadDetails,
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                )
-              : SingleChildScrollView(
+                  )
+                : SingleChildScrollView(
                   padding: const EdgeInsets.only(bottom: 32),
                   child: Center(
                     child: ConstrainedBox(
@@ -549,8 +579,18 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
                                                 size: 16,
                                                 color: _emerald,
                                               ),
-                                              label: Text(f),
-                                              backgroundColor: const Color(0xFFECFDF5),
+                                              label: Text(
+                                                f,
+                                                style: const TextStyle(
+                                                  color: PropertyColors.successText,
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              backgroundColor: PropertyColors.successSoft,
+                                              side: const BorderSide(
+                                                color: PropertyColors.successBorder,
+                                              ),
                                             ),
                                           )
                                           .toList(),
@@ -567,6 +607,7 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
                     ),
                   ),
                 ),
+      ),
     );
   }
 
@@ -619,7 +660,10 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
               bottom: 12,
               left: 12,
               child: FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: _forestDark),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _forestDark,
+                  foregroundColor: Colors.white,
+                ),
                 onPressed: () => _launchExternal(
                   Uri.parse(videoUrl),
                   'Unable to open property video tour.',
@@ -694,18 +738,28 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
             runSpacing: 8,
             children: [
               FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: _forestMid),
+                style: FilledButton.styleFrom(
+                  backgroundColor: _forestMid,
+                  foregroundColor: Colors.white,
+                ),
                 onPressed: _openInquiryDialog,
                 icon: const Icon(Icons.mail_outline_rounded, size: 18),
                 label: const Text('Send Inquiry'),
               ),
               FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF16A34A)),
+                style: FilledButton.styleFrom(
+                  backgroundColor: PropertyColors.emeraldBright,
+                  foregroundColor: Colors.white,
+                ),
                 onPressed: _openWhatsApp,
                 icon: const Icon(Icons.chat_rounded, size: 18),
                 label: const Text('WhatsApp'),
               ),
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _forestDark,
+                  side: const BorderSide(color: _forestMid),
+                ),
                 onPressed: _callAgent,
                 icon: const Icon(Icons.call_outlined, size: 18),
                 label: const Text('Call Agent'),
@@ -734,14 +788,21 @@ class _PropertyDetailsScreenState extends State<PropertyDetailsScreen> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
+          border: Border.all(color: PropertyColors.borderSubtle),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 15, color: _forestMid),
             const SizedBox(width: 5),
-            Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: _ink,
+              ),
+            ),
           ],
         ),
       );

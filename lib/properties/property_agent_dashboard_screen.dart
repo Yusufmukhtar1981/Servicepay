@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'properties_api.dart';
 import 'property_details_screen.dart';
+import 'property_theme.dart';
 
 class PropertyAgentDashboardScreen extends StatefulWidget {
   const PropertyAgentDashboardScreen({super.key, this.api});
@@ -20,12 +21,12 @@ class PropertyAgentDashboardScreen extends StatefulWidget {
 class _PropertyAgentDashboardScreenState
     extends State<PropertyAgentDashboardScreen>
     with SingleTickerProviderStateMixin {
-  static const Color _forestDark = Color(0xFF0B3D24);
-  static const Color _forestMid = Color(0xFF14532D);
-  static const Color _emerald = Color(0xFF16A34A);
-  static const Color _surface = Color(0xFFF4F7F5);
-  static const Color _ink = Color(0xFF0F172A);
-  static const Color _muted = Color(0xFF64748B);
+  static const Color _forestDark = PropertyColors.forestDark;
+  static const Color _forestMid = PropertyColors.forestMid;
+  static const Color _emerald = PropertyColors.emerald;
+  static const Color _surface = PropertyColors.surface;
+  static const Color _ink = PropertyColors.ink;
+  static const Color _muted = PropertyColors.muted;
 
   late final PropertiesApi _api;
   late final TabController _tabController;
@@ -303,64 +304,76 @@ class _PropertyAgentDashboardScreenState
     await showDialog<void>(
       context: context,
       builder: (BuildContext ctx) {
-        return StatefulBuilder(
-          builder: (BuildContext ctx, StateSetter setLocal) {
-            return AlertDialog(
-              title: Text('Confirm $label'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Fee: ${formatPropertyNgn(fee)} (debited from your ServicePay Wallet)'),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: pinCtrl,
-                    obscureText: true,
-                    maxLength: 4,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: '4-Digit Transaction PIN',
-                      border: OutlineInputBorder(),
+        return Theme(
+          data: PropertyTheme.data(ctx),
+          child: StatefulBuilder(
+            builder: (BuildContext ctx, StateSetter setLocal) {
+              return AlertDialog(
+                title: Text('Confirm $label'),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Fee: ${formatPropertyNgn(fee)} (debited from your ServicePay Wallet)',
+                        style: const TextStyle(color: _ink, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: pinCtrl,
+                        obscureText: true,
+                        maxLength: 4,
+                        keyboardType: TextInputType.number,
+                        scrollPadding: const EdgeInsets.only(bottom: 120),
+                        style: const TextStyle(color: _ink),
+                        decoration: const InputDecoration(
+                          labelText: '4-Digit Transaction PIN',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: busy ? null : () => Navigator.of(ctx).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: _forestMid,
+                      foregroundColor: Colors.white,
                     ),
+                    onPressed: busy
+                        ? null
+                        : () async {
+                            final String pin = pinCtrl.text.trim();
+                            if (pin.length != 4) {
+                              _snack('Enter your 4-digit Transaction PIN.', error: true);
+                              return;
+                            }
+                            setLocal(() => busy = true);
+                            try {
+                              await _api.payForListingService(
+                                paymentType: paymentType,
+                                transactionPin: pin,
+                                idempotencyKey: idempKey,
+                                propertyId: propertyId,
+                              );
+                              if (ctx.mounted) Navigator.of(ctx).pop();
+                              if (mounted) _snack('$label activated successfully.');
+                              await _loadDashboard();
+                            } catch (e) {
+                              setLocal(() => busy = false);
+                              if (mounted) _snack(e.toString(), error: true);
+                            }
+                          },
+                    child: const Text('Authorize & Pay'),
                   ),
                 ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: busy ? null : () => Navigator.of(ctx).pop(),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: _forestMid),
-                  onPressed: busy
-                      ? null
-                      : () async {
-                          final String pin = pinCtrl.text.trim();
-                          if (pin.length != 4) {
-                            _snack('Enter your 4-digit Transaction PIN.', error: true);
-                            return;
-                          }
-                          setLocal(() => busy = true);
-                          try {
-                            await _api.payForListingService(
-                              paymentType: paymentType,
-                              transactionPin: pin,
-                              idempotencyKey: idempKey,
-                              propertyId: propertyId,
-                            );
-                            if (ctx.mounted) Navigator.of(ctx).pop();
-                            if (mounted) _snack('$label activated successfully.');
-                            await _loadDashboard();
-                          } catch (e) {
-                            setLocal(() => busy = false);
-                            if (mounted) _snack(e.toString(), error: true);
-                          }
-                        },
-                  child: const Text('Authorize & Pay'),
-                ),
-              ],
-            );
-          },
+              );
+            },
+          ),
         );
       },
     );
@@ -369,105 +382,115 @@ class _PropertyAgentDashboardScreenState
 
   void _snack(String msg, {bool error = false}) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: error ? Colors.red.shade700 : _forestMid,
-      ),
+      PropertyTheme.snackBar(msg, error: error),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: _surface,
-      appBar: AppBar(
-        backgroundColor: _forestDark,
-        foregroundColor: Colors.white,
-        title: const Text('Agent & Owner Dashboard'),
-        actions: [
-          if (_registered)
+    return Theme(
+      data: PropertyTheme.data(context),
+      child: Scaffold(
+        backgroundColor: _surface,
+        resizeToAvoidBottomInset: true,
+        appBar: AppBar(
+          backgroundColor: _forestDark,
+          foregroundColor: Colors.white,
+          title: const Text('Agent & Owner Dashboard'),
+          actions: [
+            if (_registered)
+              IconButton(
+                tooltip: 'Add new property',
+                icon: const Icon(Icons.add_home_work_outlined),
+                onPressed: () => _openListingEditor(),
+              ),
             IconButton(
-              tooltip: 'Add new property',
-              icon: const Icon(Icons.add_home_work_outlined),
-              onPressed: () => _openListingEditor(),
+              tooltip: 'Refresh',
+              icon: const Icon(Icons.refresh_rounded),
+              onPressed: _loadDashboard,
             ),
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _loadDashboard,
-          ),
-        ],
-        bottom: _registered
-            ? TabBar(
-                controller: _tabController,
-                indicatorColor: Colors.white,
-                labelColor: Colors.white,
-                unselectedLabelColor: Colors.white70,
-                isScrollable: true,
-                tabs: [
-                  Tab(text: 'Listings (${_listings.length})'),
-                  Tab(text: 'Inquiries (${_inquiries.length})'),
-                  const Tab(text: 'Plans & Payments'),
-                  const Tab(text: 'Agent Profile'),
-                ],
+          ],
+          bottom: _registered
+              ? TabBar(
+                  controller: _tabController,
+                  indicatorColor: Colors.white,
+                  labelColor: Colors.white,
+                  unselectedLabelColor: PropertyColors.onDarkMuted,
+                  isScrollable: true,
+                  tabs: [
+                    Tab(text: 'Listings (${_listings.length})'),
+                    Tab(text: 'Inquiries (${_inquiries.length})'),
+                    const Tab(text: 'Plans & Payments'),
+                    const Tab(text: 'Agent Profile'),
+                  ],
+                )
+              : null,
+        ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _error != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _error!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: _ink, fontSize: 14),
+                          ),
+                          const SizedBox(height: 12),
+                          FilledButton(
+                            onPressed: _loadDashboard,
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : !_registered
+                    ? SingleChildScrollView(
+                        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 40),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 640),
+                            child: _buildProfileForm(isRegistration: true),
+                          ),
+                        ),
+                      )
+                    : TabBarView(
+                        controller: _tabController,
+                        children: [
+                          _buildListingsTab(),
+                          _buildInquiriesTab(),
+                          _buildPaymentsTab(),
+                          SingleChildScrollView(
+                            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+                            child: Center(
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 640),
+                                child: _buildProfileForm(isRegistration: false),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+        floatingActionButton: _registered
+            ? FloatingActionButton.extended(
+                backgroundColor: _forestMid,
+                foregroundColor: Colors.white,
+                onPressed: () => _openListingEditor(),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text(
+                  'Add Property',
+                  style: TextStyle(color: Colors.white, fontWeight: FontWeight.w800),
+                ),
               )
             : null,
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(_error!, textAlign: TextAlign.center),
-                        const SizedBox(height: 12),
-                        FilledButton(
-                          onPressed: _loadDashboard,
-                          child: const Text('Retry'),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : !_registered
-                  ? SingleChildScrollView(
-                      padding: const EdgeInsets.all(16),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 640),
-                          child: _buildProfileForm(isRegistration: true),
-                        ),
-                      ),
-                    )
-                  : TabBarView(
-                      controller: _tabController,
-                      children: [
-                        _buildListingsTab(),
-                        _buildInquiriesTab(),
-                        _buildPaymentsTab(),
-                        SingleChildScrollView(
-                          padding: const EdgeInsets.all(16),
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 640),
-                              child: _buildProfileForm(isRegistration: false),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-      floatingActionButton: _registered
-          ? FloatingActionButton.extended(
-              backgroundColor: _forestMid,
-              foregroundColor: Colors.white,
-              onPressed: () => _openListingEditor(),
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('Add Property'),
-            )
-          : null,
     );
   }
 
@@ -477,22 +500,22 @@ class _PropertyAgentDashboardScreenState
     final num featuredFee = (_pricing['featuredListingFee'] as num?) ?? 0;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
       children: [
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: verified ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+            color: verified ? PropertyColors.successSoft : PropertyColors.warningSoft,
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: verified ? const Color(0xFFA7F3D0) : const Color(0xFFFDE68A),
+              color: verified ? PropertyColors.successBorder : PropertyColors.warningBorder,
             ),
           ),
           child: Row(
             children: [
               Icon(
                 verified ? Icons.verified_rounded : Icons.pending_actions_rounded,
-                color: verified ? _emerald : Colors.amber.shade800,
+                color: verified ? PropertyColors.successText : PropertyColors.warningText,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -500,7 +523,11 @@ class _PropertyAgentDashboardScreenState
                   verified
                       ? 'Verified Property Agent badge is active on your listings.'
                       : 'Verification status: ${_agent?['kycStatus'] ?? 'PENDING'}. Head Office approval is required for the Verified Agent badge.',
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: verified ? PropertyColors.successText : PropertyColors.warningText,
+                  ),
                 ),
               ),
             ],
@@ -527,7 +554,7 @@ class _PropertyAgentDashboardScreenState
               child: Text(
                 'You have not added any properties yet. Tap "Add Property" to list a house, land, commercial property, or short-let.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: _muted),
+                style: TextStyle(color: _muted, fontSize: 14),
               ),
             ),
           )
@@ -536,6 +563,7 @@ class _PropertyAgentDashboardScreenState
             final String id = p['id'].toString();
             final String status = p['status']?.toString() ?? '';
             return Card(
+              color: PropertyColors.card,
               margin: const EdgeInsets.only(bottom: 12),
               child: Padding(
                 padding: const EdgeInsets.all(14),
@@ -543,33 +571,52 @@ class _PropertyAgentDashboardScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
                           child: Text(
                             p['title']?.toString() ?? '',
                             style: const TextStyle(
                               fontWeight: FontWeight.w800,
-                              fontSize: 15,
+                              fontSize: 15.5,
                               color: _ink,
                             ),
                           ),
                         ),
-                        Chip(
-                          label: Text(status, style: const TextStyle(fontSize: 11)),
-                          visualDensity: VisualDensity.compact,
-                        ),
+                        const SizedBox(width: 8),
+                        PropertyTheme.statusBadge(status),
                       ],
                     ),
+                    const SizedBox(height: 4),
                     Text(
-                      '${formatPropertyNgn((p['price'] as num?) ?? 0)} • ${p['city']}, ${p['state']} • Views: ${p['viewsCount'] ?? 0}',
-                      style: const TextStyle(fontSize: 12, color: _muted),
+                      formatPropertyNgn((p['price'] as num?) ?? 0),
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                        color: _forestMid,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${p['city']}, ${p['state']} • Views: ${p['viewsCount'] ?? 0}',
+                      style: const TextStyle(fontSize: 12.5, color: _muted),
                     ),
                     if ((p['rejectionReason']?.toString() ?? '').isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
+                      Container(
+                        margin: const EdgeInsets.only(top: 8),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: PropertyColors.dangerSoft,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: PropertyColors.dangerBorder),
+                        ),
                         child: Text(
                           'Rejection reason: ${p['rejectionReason']}',
-                          style: TextStyle(fontSize: 12, color: Colors.red.shade700),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: PropertyColors.danger,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     const SizedBox(height: 10),
@@ -621,7 +668,10 @@ class _PropertyAgentDashboardScreenState
                         ],
                         if (paidEnabled && featuredFee > 0 && p['isFeatured'] != true)
                           FilledButton(
-                            style: FilledButton.styleFrom(backgroundColor: Colors.amber.shade800),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: PropertyColors.warningSolid,
+                              foregroundColor: Colors.white,
+                            ),
                             onPressed: () => _payService(
                               paymentType: 'FEATURED_LISTING',
                               label: 'Featured Listing',
@@ -631,6 +681,7 @@ class _PropertyAgentDashboardScreenState
                             child: Text('Feature (${formatPropertyNgn(featuredFee)})'),
                           ),
                         TextButton(
+                          style: TextButton.styleFrom(foregroundColor: PropertyColors.danger),
                           onPressed: () async {
                             try {
                               await _api.deleteListing(id);
@@ -640,7 +691,10 @@ class _PropertyAgentDashboardScreenState
                               _snack(e.toString(), error: true);
                             }
                           },
-                          child: Text('Delete', style: TextStyle(color: Colors.red.shade700)),
+                          child: const Text(
+                            'Delete',
+                            style: TextStyle(color: PropertyColors.danger, fontWeight: FontWeight.w700),
+                          ),
                         ),
                       ],
                     ),
@@ -656,11 +710,11 @@ class _PropertyAgentDashboardScreenState
   Widget _buildInquiriesTab() {
     if (_inquiries.isEmpty) {
       return const Center(
-        child: Text('No customer inquiries yet.', style: TextStyle(color: _muted)),
+        child: Text('No customer inquiries yet.', style: TextStyle(color: _muted, fontSize: 14)),
       );
     }
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
       itemCount: _inquiries.length,
       itemBuilder: (_, int idx) {
         final Map<String, dynamic> inq = _inquiries[idx];
@@ -668,6 +722,7 @@ class _PropertyAgentDashboardScreenState
             ? Map<String, dynamic>.from(inq['property'] as Map)
             : null;
         return Card(
+          color: PropertyColors.card,
           margin: const EdgeInsets.only(bottom: 10),
           child: Padding(
             padding: const EdgeInsets.all(14),
@@ -676,20 +731,40 @@ class _PropertyAgentDashboardScreenState
               children: [
                 Text(
                   prop?['title']?.toString() ?? 'Property Inquiry',
-                  style: const TextStyle(fontWeight: FontWeight.w800),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 15,
+                    color: _ink,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   'From: ${inq['senderDisplayName'] ?? 'Customer'}${(inq['senderContactPhone']?.toString() ?? '').isNotEmpty ? ' • ${inq['senderContactPhone']}' : ''}',
-                  style: const TextStyle(fontSize: 12, color: _muted),
+                  style: const TextStyle(fontSize: 12.5, color: _muted),
                 ),
                 const SizedBox(height: 8),
-                Text(inq['message']?.toString() ?? ''),
+                Text(
+                  inq['message']?.toString() ?? '',
+                  style: const TextStyle(fontSize: 14, color: _ink, height: 1.4),
+                ),
                 if ((inq['agentReply']?.toString() ?? '').isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  Text(
-                    'Your reply: ${inq['agentReply']}',
-                    style: const TextStyle(fontSize: 12, color: _forestMid),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: PropertyColors.successSoft,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: PropertyColors.successBorder),
+                    ),
+                    child: Text(
+                      'Your reply: ${inq['agentReply']}',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: PropertyColors.successText,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ],
                 const SizedBox(height: 8),
@@ -700,26 +775,38 @@ class _PropertyAgentDashboardScreenState
                       final TextEditingController replyCtrl = TextEditingController();
                       final String? text = await showDialog<String>(
                         context: context,
-                        builder: (BuildContext ctx) => AlertDialog(
-                          title: const Text('Reply to Customer'),
-                          content: TextField(
-                            controller: replyCtrl,
-                            maxLines: 3,
-                            decoration: const InputDecoration(
-                              hintText: 'Enter your response...',
-                              border: OutlineInputBorder(),
+                        builder: (BuildContext ctx) => Theme(
+                          data: PropertyTheme.data(ctx),
+                          child: AlertDialog(
+                            title: const Text('Reply to Customer'),
+                            content: SingleChildScrollView(
+                              child: TextField(
+                                controller: replyCtrl,
+                                maxLines: 3,
+                                minLines: 2,
+                                textAlignVertical: TextAlignVertical.top,
+                                scrollPadding: const EdgeInsets.only(bottom: 140),
+                                style: const TextStyle(color: _ink),
+                                decoration: const InputDecoration(
+                                  hintText: 'Enter your response...',
+                                ),
+                              ),
                             ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.of(ctx).pop(),
+                                child: const Text('Cancel'),
+                              ),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: _forestMid,
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: () => Navigator.of(ctx).pop(replyCtrl.text.trim()),
+                                child: const Text('Send Reply'),
+                              ),
+                            ],
                           ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.of(ctx).pop(),
-                              child: const Text('Cancel'),
-                            ),
-                            FilledButton(
-                              onPressed: () => Navigator.of(ctx).pop(replyCtrl.text.trim()),
-                              child: const Text('Send Reply'),
-                            ),
-                          ],
                         ),
                       );
                       replyCtrl.dispose();
@@ -745,9 +832,10 @@ class _PropertyAgentDashboardScreenState
     final num subFee = (_pricing['premiumSubscriptionFee'] as num?) ?? 0;
 
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
       children: [
         Card(
+          color: PropertyColors.card,
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -755,25 +843,47 @@ class _PropertyAgentDashboardScreenState
               children: [
                 const Text(
                   'Listing & Subscription Plans',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                    color: _ink,
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   enabled
                       ? 'Paid boosts and subscriptions are configured by Head Office and authorized securely with your Transaction PIN.'
                       : 'Paid listings are currently disabled by Head Office. Standard property listings are free.',
-                  style: const TextStyle(fontSize: 13, color: _muted),
+                  style: const TextStyle(fontSize: 13.5, color: _muted),
                 ),
                 if (enabled) ...[
                   const SizedBox(height: 12),
-                  Text('Basic Listing: ${formatPropertyNgn((_pricing['basicListingFee'] as num?) ?? 0)}'),
-                  Text('Featured Listing: ${formatPropertyNgn((_pricing['featuredListingFee'] as num?) ?? 0)}'),
-                  Text('Promotional Listing: ${formatPropertyNgn((_pricing['promotionalListingFee'] as num?) ?? 0)}'),
-                  Text('Premium Agent Plan: ${formatPropertyNgn(subFee)}'),
+                  Text(
+                    'Basic Listing: ${formatPropertyNgn((_pricing['basicListingFee'] as num?) ?? 0)}',
+                    style: const TextStyle(color: _ink, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Featured Listing: ${formatPropertyNgn((_pricing['featuredListingFee'] as num?) ?? 0)}',
+                    style: const TextStyle(color: _ink, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Promotional Listing: ${formatPropertyNgn((_pricing['promotionalListingFee'] as num?) ?? 0)}',
+                    style: const TextStyle(color: _ink, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Premium Agent Plan: ${formatPropertyNgn(subFee)}',
+                    style: const TextStyle(color: _ink, fontWeight: FontWeight.w700),
+                  ),
                   if (subFee > 0) ...[
                     const SizedBox(height: 12),
                     FilledButton(
-                      style: FilledButton.styleFrom(backgroundColor: _forestMid),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _forestMid,
+                        foregroundColor: Colors.white,
+                      ),
                       onPressed: () => _payService(
                         paymentType: 'AGENT_SUBSCRIPTION',
                         label: 'Premium Agent Subscription',
@@ -790,22 +900,39 @@ class _PropertyAgentDashboardScreenState
         const SizedBox(height: 14),
         const Text(
           'Payment History',
-          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 15.5,
+            color: _ink,
+          ),
         ),
         const SizedBox(height: 8),
         if (_payments.isEmpty)
-          const Text('No property payments recorded yet.', style: TextStyle(color: _muted))
+          const Text(
+            'No property payments recorded yet.',
+            style: TextStyle(color: _muted, fontSize: 13.5),
+          )
         else
           ..._payments.map(
             (Map<String, dynamic> pay) => Card(
+              color: PropertyColors.card,
+              margin: const EdgeInsets.only(bottom: 8),
               child: ListTile(
-                title: Text(pay['paymentType']?.toString().replaceAll('_', ' ') ?? ''),
+                title: Text(
+                  pay['paymentType']?.toString().replaceAll('_', ' ') ?? '',
+                  style: const TextStyle(color: _ink, fontWeight: FontWeight.w700),
+                ),
                 subtitle: Text(
                   '${pay['reference'] ?? ''} • ${formatPropertyDate(pay['createdAt']?.toString())}',
+                  style: const TextStyle(color: _muted, fontSize: 12.5),
                 ),
                 trailing: Text(
                   formatPropertyNgn((pay['amount'] as num?) ?? 0),
-                  style: const TextStyle(fontWeight: FontWeight.w800, color: _forestMid),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    fontSize: 14.5,
+                    color: _forestMid,
+                  ),
                 ),
               ),
             ),
@@ -821,6 +948,7 @@ class _PropertyAgentDashboardScreenState
     final String rejectionReason = _agent?['rejectionReason']?.toString() ?? '';
 
     return Card(
+      color: PropertyColors.card,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -837,39 +965,48 @@ class _PropertyAgentDashboardScreenState
               ),
             ),
             if (!isRegistration && agentCode.isNotEmpty) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 6,
                 children: [
-                  Chip(
-                    label: Text('${isOwner ? 'Owner ID' : 'Agent ID'}: $agentCode'),
-                    backgroundColor: const Color(0xFFECFDF5),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: PropertyColors.successSoft,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: PropertyColors.successBorder),
+                    ),
+                    child: Text(
+                      '${isOwner ? 'Owner ID' : 'Agent ID'}: $agentCode',
+                      style: const TextStyle(
+                        color: PropertyColors.successText,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                   ),
-                  Chip(
-                    label: Text('Verification: $kycStatus'),
-                    backgroundColor: kycStatus == 'VERIFIED'
-                        ? const Color(0xFFDCFCE7)
-                        : kycStatus == 'REJECTED'
-                            ? const Color(0xFFFEE2E2)
-                            : const Color(0xFFFEF3C7),
-                  ),
+                  PropertyTheme.statusBadge(kycStatus),
                 ],
               ),
             ],
             if (!isRegistration && rejectionReason.isNotEmpty) ...[
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Text(
                 'Rejection reason: $rejectionReason',
-                style: TextStyle(fontSize: 12, color: Colors.red.shade700, fontWeight: FontWeight.w600),
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: PropertyColors.danger,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ],
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
               isOwner
                   ? 'Register as a Property Owner to list and manage your own properties directly on ServicePay Properties.'
                   : 'Register as a Property Agent to list houses, land, commercial spaces, and short-lets. Head Office reviews your KYC before enabling public listings and the Verified Agent badge.',
-              style: const TextStyle(fontSize: 13, color: _muted),
+              style: const TextStyle(fontSize: 13.5, color: _muted),
             ),
             const SizedBox(height: 14),
             SegmentedButton<String>(
@@ -883,62 +1020,69 @@ class _PropertyAgentDashboardScreenState
             const SizedBox(height: 12),
             TextField(
               controller: _fullNameCtrl,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              style: const TextStyle(color: _ink),
               decoration: const InputDecoration(
                 labelText: 'Full Name *',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _businessCtrl,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              style: const TextStyle(color: _ink),
               decoration: InputDecoration(
                 labelText: isOwner
                     ? 'Business / Agency Name (Optional)'
                     : 'Business / Agency Name',
-                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _phoneCtrl,
               keyboardType: TextInputType.phone,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              style: const TextStyle(color: _ink),
               decoration: const InputDecoration(
                 labelText: 'Public Phone Number *',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _whatsappCtrl,
               keyboardType: TextInputType.phone,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              style: const TextStyle(color: _ink),
               decoration: const InputDecoration(
                 labelText: 'WhatsApp Number',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _emailCtrl,
               keyboardType: TextInputType.emailAddress,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              style: const TextStyle(color: _ink),
               decoration: const InputDecoration(
                 labelText: 'Business Email',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: _officeCtrl,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              style: const TextStyle(color: _ink),
               decoration: const InputDecoration(
                 labelText: 'Office Address',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
               value: _kycIdType,
+              dropdownColor: PropertyColors.card,
+              style: const TextStyle(color: _ink, fontSize: 14.5),
               decoration: const InputDecoration(
                 labelText: 'ID Document Type *',
-                border: OutlineInputBorder(),
               ),
               items: _kycIdTypes
                   .map(
@@ -955,9 +1099,10 @@ class _PropertyAgentDashboardScreenState
             const SizedBox(height: 10),
             TextField(
               controller: _kycIdNumberCtrl,
+              scrollPadding: const EdgeInsets.only(bottom: 120),
+              style: const TextStyle(color: _ink),
               decoration: InputDecoration(
                 labelText: '$_kycIdType ID Number *',
-                border: const OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
@@ -1005,6 +1150,7 @@ class _PropertyAgentDashboardScreenState
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: _forestMid,
+                foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 14),
               ),
               onPressed: (_savingProfile || _uploadingProfilePhoto || _uploadingKycDoc)
@@ -1072,6 +1218,9 @@ class _PropertyEditorDialog extends StatefulWidget {
 }
 
 class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
+  static const EdgeInsets _fieldScrollPadding =
+      EdgeInsets.fromLTRB(16, 24, 16, 150);
+
   late final ScrollController _scrollCtrl;
   late final TextEditingController _titleCtrl;
   late final TextEditingController _descCtrl;
@@ -1085,6 +1234,30 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
   late final TextEditingController _bathsCtrl;
   late final TextEditingController _featuresCtrl;
 
+  final FocusNode _titleFocus = FocusNode();
+  final FocusNode _priceFocus = FocusNode();
+  final FocusNode _stateFocus = FocusNode();
+  final FocusNode _cityFocus = FocusNode();
+  final FocusNode _lgaFocus = FocusNode();
+  final FocusNode _hoodFocus = FocusNode();
+  final FocusNode _addrFocus = FocusNode();
+  final FocusNode _bedsFocus = FocusNode();
+  final FocusNode _bathsFocus = FocusNode();
+  final FocusNode _featuresFocus = FocusNode();
+  final FocusNode _descFocus = FocusNode();
+
+  final GlobalKey _titleKey = GlobalKey();
+  final GlobalKey _priceKey = GlobalKey();
+  final GlobalKey _stateKey = GlobalKey();
+  final GlobalKey _cityKey = GlobalKey();
+  final GlobalKey _lgaKey = GlobalKey();
+  final GlobalKey _hoodKey = GlobalKey();
+  final GlobalKey _addrKey = GlobalKey();
+  final GlobalKey _bedsKey = GlobalKey();
+  final GlobalKey _bathsKey = GlobalKey();
+  final GlobalKey _featuresKey = GlobalKey();
+  final GlobalKey _descKey = GlobalKey();
+
   late String _category;
   late String _txType;
   late String _paymentTerms;
@@ -1097,12 +1270,44 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
   bool _uploadingPhoto = false;
   bool _uploadingVideo = false;
   String? _formError;
+  int _lastDescLineCount = 1;
 
   bool get _isEdit => widget.existing != null;
   bool get _canResubmitForApproval {
     final String status =
         widget.existing?['status']?.toString().toUpperCase() ?? '';
     return _isEdit && (status == 'DRAFT' || status == 'REJECTED');
+  }
+
+  void _attachAutoScroll(FocusNode node, GlobalKey key, {double alignment = 0.22}) {
+    node.addListener(() {
+      if (node.hasFocus) {
+        _ensureFieldVisible(key, alignment: alignment);
+      }
+    });
+  }
+
+  void _ensureFieldVisible(GlobalKey key, {double alignment = 0.22}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final BuildContext? targetCtx = key.currentContext;
+      if (targetCtx == null) return;
+      Scrollable.ensureVisible(
+        targetCtx,
+        alignment: alignment,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    });
+  }
+
+  void _handleDescriptionChanged() {
+    if (!_descFocus.hasFocus) return;
+    final int lineCount = '\n'.allMatches(_descCtrl.text).length + 1;
+    if (lineCount != _lastDescLineCount) {
+      _lastDescLineCount = lineCount;
+      _ensureFieldVisible(_descKey, alignment: 0.15);
+    }
   }
 
   @override
@@ -1117,8 +1322,15 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
     _lgaCtrl = TextEditingController(text: e?['lga']?.toString() ?? '');
     _hoodCtrl = TextEditingController(text: e?['neighborhood']?.toString() ?? '');
     _addrCtrl = TextEditingController(text: e?['address']?.toString() ?? '');
+    final num? existingPrice = e?['price'] is num
+        ? e!['price'] as num
+        : double.tryParse(e?['price']?.toString() ?? '');
     _priceCtrl = TextEditingController(
-      text: e?['price'] != null ? e!['price'].toString() : '',
+      text: existingPrice != null && existingPrice > 0
+          ? (existingPrice == existingPrice.roundToDouble()
+              ? existingPrice.round().toString()
+              : existingPrice.toString())
+          : '',
     );
     _bedsCtrl = TextEditingController(text: (e?['bedrooms'] ?? 0).toString());
     _bathsCtrl = TextEditingController(text: (e?['bathrooms'] ?? 0).toString());
@@ -1137,10 +1349,36 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
         : <Map<String, dynamic>>[];
     _videoUrl = e?['videoUrl']?.toString() ?? '';
     _videoPublicId = e?['videoPublicId']?.toString() ?? '';
+    _lastDescLineCount = '\n'.allMatches(_descCtrl.text).length + 1;
+
+    _attachAutoScroll(_titleFocus, _titleKey);
+    _attachAutoScroll(_priceFocus, _priceKey);
+    _attachAutoScroll(_stateFocus, _stateKey);
+    _attachAutoScroll(_cityFocus, _cityKey);
+    _attachAutoScroll(_lgaFocus, _lgaKey);
+    _attachAutoScroll(_hoodFocus, _hoodKey);
+    _attachAutoScroll(_addrFocus, _addrKey);
+    _attachAutoScroll(_bedsFocus, _bedsKey);
+    _attachAutoScroll(_bathsFocus, _bathsKey);
+    _attachAutoScroll(_featuresFocus, _featuresKey);
+    _attachAutoScroll(_descFocus, _descKey, alignment: 0.12);
+    _descCtrl.addListener(_handleDescriptionChanged);
   }
 
   @override
   void dispose() {
+    _descCtrl.removeListener(_handleDescriptionChanged);
+    _titleFocus.dispose();
+    _priceFocus.dispose();
+    _stateFocus.dispose();
+    _cityFocus.dispose();
+    _lgaFocus.dispose();
+    _hoodFocus.dispose();
+    _addrFocus.dispose();
+    _bedsFocus.dispose();
+    _bathsFocus.dispose();
+    _featuresFocus.dispose();
+    _descFocus.dispose();
     _scrollCtrl.dispose();
     _titleCtrl.dispose();
     _descCtrl.dispose();
@@ -1189,36 +1427,42 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
     if (!mounted) return;
     await showDialog<void>(
       context: context,
-      builder: (BuildContext errCtx) => AlertDialog(
-        title: Row(
-          children: [
-            Icon(Icons.error_outline_rounded, color: Colors.red.shade700),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                title,
-                style: TextStyle(
-                  color: Colors.red.shade800,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 16,
+      builder: (BuildContext errCtx) => Theme(
+        data: PropertyTheme.data(errCtx),
+        child: AlertDialog(
+          title: Row(
+            children: [
+              const Icon(Icons.error_outline_rounded, color: PropertyColors.danger),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    color: PropertyColors.danger,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                  ),
                 ),
               ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: SelectableText(
+              message,
+              style: TextStyle(fontSize: 13.5, color: widget.ink, height: 1.4),
+            ),
+          ),
+          actions: [
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: widget.forestMid,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.of(errCtx).pop(),
+              child: const Text('OK'),
             ),
           ],
         ),
-        content: SingleChildScrollView(
-          child: SelectableText(
-            message,
-            style: TextStyle(fontSize: 13.5, color: widget.ink, height: 1.4),
-          ),
-        ),
-        actions: [
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: widget.forestMid),
-            onPressed: () => Navigator.of(errCtx).pop(),
-            child: const Text('OK'),
-          ),
-        ],
       ),
     );
   }
@@ -1483,461 +1727,616 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final bool anyBusy = _busy || _uploadingPhoto || _uploadingVideo;
-    final MediaQueryData mq = MediaQuery.of(context);
-    final double availableHeight =
-        (mq.size.height - mq.padding.vertical - mq.viewInsets.bottom - 24)
-            .clamp(300.0, 860.0);
-    final double modalWidth = (mq.size.width - 24).clamp(280.0, 620.0);
-
-    return SafeArea(
-      child: AnimatedPadding(
-        duration: const Duration(milliseconds: 150),
-        curve: Curves.easeOut,
-        padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
-        child: Dialog(
-          insetPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
+  Widget _buildHeader(bool anyBusy) {
+    return Container(
+      color: widget.forestDark,
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.home_work_outlined,
+            color: Colors.white,
+            size: 20,
           ),
-          clipBehavior: Clip.antiAlias,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: modalWidth,
-              maxHeight: availableHeight,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _isEdit ? 'Edit Property Listing' : 'Add New Property',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16.5,
+                fontWeight: FontWeight.w800,
+              ),
             ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Sticky ServicePay dark-green header
+          ),
+          IconButton(
+            tooltip: 'Close',
+            onPressed: anyBusy ? null : () => Navigator.of(context).pop(),
+            icon: const Icon(Icons.close_rounded, color: Colors.white),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionBar(bool anyBusy) {
+    return Container(
+      decoration: BoxDecoration(
+        color: widget.surface,
+        border: const Border(top: BorderSide(color: PropertyColors.borderSubtle)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: widget.forestDark),
+            onPressed: anyBusy ? null : () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          if (!_isEdit)
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: widget.forestMid,
+                side: BorderSide(color: widget.forestMid),
+              ),
+              onPressed: anyBusy ? null : () => _submit(draft: true),
+              child: const Text('Save Draft'),
+            ),
+          if (_canResubmitForApproval)
+            OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: widget.forestMid,
+                side: BorderSide(color: widget.forestMid),
+              ),
+              onPressed: anyBusy ? null : () => _submit(),
+              child: const Text('Save Changes'),
+            ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: PropertyColors.emeraldBright,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: anyBusy
+                ? null
+                : () => _submit(
+                      draft: false,
+                      resubmitForApproval: _canResubmitForApproval,
+                    ),
+            child: _busy
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.white,
+                    ),
+                  )
+                : Text(
+                    (!_isEdit || _canResubmitForApproval)
+                        ? 'Submit for Approval'
+                        : 'Save Changes',
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFormBody(bool anyBusy, {bool includeActionBar = false}) {
+    const TextStyle inputStyle = TextStyle(
+      color: PropertyColors.ink,
+      fontSize: 15,
+      fontWeight: FontWeight.w500,
+    );
+    const TextStyle dropdownStyle = TextStyle(
+      color: PropertyColors.ink,
+      fontSize: 14.5,
+      fontWeight: FontWeight.w500,
+    );
+
+    return LayoutBuilder(
+      builder: (BuildContext bodyCtx, BoxConstraints box) {
+        final bool wide = box.maxWidth >= 460;
+        return SingleChildScrollView(
+          controller: _scrollCtrl,
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: EdgeInsets.fromLTRB(16, 16, 16, includeActionBar ? 20 : 36),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_formError != null) ...[
                 Container(
-                  color: widget.forestDark,
-                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                  key: const Key('property_form_error_banner'),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: PropertyColors.dangerSoft,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: PropertyColors.dangerBorder,
+                      width: 1.2,
+                    ),
+                  ),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Icon(
-                        Icons.home_work_outlined,
-                        color: Colors.white,
+                        Icons.error_outline_rounded,
+                        color: PropertyColors.danger,
                         size: 20,
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          _isEdit ? 'Edit Property Listing' : 'Add New Property',
+                        child: SelectableText(
+                          _formError!,
                           style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF7F1D1D),
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.35,
                           ),
                         ),
                       ),
                       IconButton(
-                        tooltip: 'Close',
-                        onPressed: anyBusy ? null : () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close_rounded, color: Colors.white),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        icon: const Icon(
+                          Icons.close,
+                          size: 18,
+                          color: PropertyColors.danger,
+                        ),
+                        onPressed: () => setState(() => _formError = null),
                       ),
                     ],
                   ),
                 ),
-                // Vertically scrollable form body
-                Flexible(
-                  child: LayoutBuilder(
-                    builder: (BuildContext bodyCtx, BoxConstraints box) {
-                      final bool wide = box.maxWidth >= 460;
-                      return SingleChildScrollView(
-                        controller: _scrollCtrl,
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (_formError != null) ...[
-                              Container(
-                                key: const Key('property_form_error_banner'),
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFFEF2F2),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(
-                                    color: Colors.red.shade400,
-                                    width: 1.2,
-                                  ),
-                                ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Icon(
-                                      Icons.error_outline_rounded,
-                                      color: Colors.red.shade700,
-                                      size: 20,
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: SelectableText(
-                                        _formError!,
-                                        style: TextStyle(
-                                          color: Colors.red.shade900,
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w600,
-                                          height: 1.35,
-                                        ),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      padding: EdgeInsets.zero,
-                                      constraints: const BoxConstraints(),
-                                      icon: Icon(
-                                        Icons.close,
-                                        size: 18,
-                                        color: Colors.red.shade700,
-                                      ),
-                                      onPressed: () => setState(() => _formError = null),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-                            ],
-                            TextField(
-                              controller: _titleCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'Property Title *',
-                                hintText: 'e.g. 3 Bedroom Flat in Wuse II',
-                                helperText: 'At least 5 characters',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            _responsivePair(
-                              wide,
-                              DropdownButtonFormField<String>(
-                                value: _category,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Category',
-                                  border: OutlineInputBorder(),
-                                ),
-                                items: const [
-                                  DropdownMenuItem(value: 'RENT_HOUSE', child: Text('Rent a House')),
-                                  DropdownMenuItem(value: 'BUY_HOUSE', child: Text('Buy a House')),
-                                  DropdownMenuItem(value: 'BUY_LAND', child: Text('Buy Land')),
-                                  DropdownMenuItem(value: 'COMMERCIAL', child: Text('Commercial')),
-                                  DropdownMenuItem(value: 'SHORT_LET', child: Text('Short-let')),
-                                ],
-                                onChanged: (v) {
-                                  final String next = v ?? 'RENT_HOUSE';
-                                  setState(() {
-                                    _category = next;
-                                    _txType = (next == 'BUY_HOUSE' || next == 'BUY_LAND')
-                                        ? 'SALE'
-                                        : 'RENT';
-                                  });
-                                },
-                              ),
-                              DropdownButtonFormField<String>(
-                                value: _txType,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Rent / Sale',
-                                  border: OutlineInputBorder(),
-                                ),
-                                items: const [
-                                  DropdownMenuItem(value: 'RENT', child: Text('Rent')),
-                                  DropdownMenuItem(value: 'SALE', child: Text('Sale')),
-                                ],
-                                onChanged: (v) => setState(() => _txType = v ?? 'RENT'),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            _responsivePair(
-                              wide,
-                              TextField(
-                                controller: _priceCtrl,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                decoration: const InputDecoration(
-                                  labelText: 'Price (₦) *',
-                                  hintText: 'e.g. 1,500,000',
-                                  border: OutlineInputBorder(),
-                                ),
-                              ),
-                              DropdownButtonFormField<String>(
-                                value: _paymentTerms,
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Payment Terms',
-                                  border: OutlineInputBorder(),
-                                ),
-                                items: const [
-                                  DropdownMenuItem(value: 'ANNUAL', child: Text('Annual')),
-                                  DropdownMenuItem(value: 'MONTHLY', child: Text('Monthly')),
-                                  DropdownMenuItem(value: 'DAILY', child: Text('Daily / Short-let')),
-                                  DropdownMenuItem(value: 'OUTRIGHT', child: Text('Outright Sale')),
-                                  DropdownMenuItem(value: 'INSTALLMENT', child: Text('Installment')),
-                                  DropdownMenuItem(value: 'NEGOTIABLE', child: Text('Negotiable')),
-                                ],
-                                onChanged: (v) => setState(() => _paymentTerms = v ?? 'ANNUAL'),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            _responsivePair(
-                              wide,
-                              TextField(
-                                controller: _stateCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'State *',
-                                  border: OutlineInputBorder(),
-                                ),
-                              ),
-                              TextField(
-                                controller: _cityCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'City *',
-                                  border: OutlineInputBorder(),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            _responsivePair(
-                              wide,
-                              TextField(
-                                controller: _lgaCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'Local Govt Area (LGA)',
-                                  border: OutlineInputBorder(),
-                                ),
-                              ),
-                              TextField(
-                                controller: _hoodCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'Neighborhood',
-                                  border: OutlineInputBorder(),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _addrCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'Street / Estate Address *',
-                                helperText: 'At least 4 characters',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            _responsivePair(
-                              wide,
-                              TextField(
-                                controller: _bedsCtrl,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: 'Bedrooms',
-                                  border: OutlineInputBorder(),
-                                ),
-                              ),
-                              TextField(
-                                controller: _bathsCtrl,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: 'Bathrooms',
-                                  border: OutlineInputBorder(),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            DropdownButtonFormField<String>(
-                              value: _furnishing,
-                              isExpanded: true,
-                              decoration: const InputDecoration(
-                                labelText: 'Furnishing',
-                                border: OutlineInputBorder(),
-                              ),
-                              items: const [
-                                DropdownMenuItem(value: 'UNFURNISHED', child: Text('Unfurnished')),
-                                DropdownMenuItem(value: 'SEMI_FURNISHED', child: Text('Semi-Furnished')),
-                                DropdownMenuItem(value: 'FURNISHED', child: Text('Furnished')),
-                                DropdownMenuItem(value: 'NOT_APPLICABLE', child: Text('N/A')),
-                              ],
-                              onChanged: (v) => setState(() => _furnishing = v ?? 'UNFURNISHED'),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _featuresCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'Features (comma-separated)',
-                                hintText: '24/7 Power, Borehole, Security',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _descCtrl,
-                              maxLines: 4,
-                              decoration: const InputDecoration(
-                                labelText: 'Full Property Description *',
-                                helperText: 'At least 15 characters',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: widget.forestMid,
-                                    side: BorderSide(color: widget.emerald),
-                                  ),
-                                  onPressed: (anyBusy || _images.length >= 10)
-                                      ? null
-                                      : _addImage,
-                                  icon: _uploadingPhoto
-                                      ? const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(strokeWidth: 2),
-                                        )
-                                      : const Icon(Icons.add_photo_alternate_outlined, size: 18),
-                                  label: Text(
-                                    _uploadingPhoto
-                                        ? 'Uploading Photo...'
-                                        : 'Upload Photos (${_images.length}/10)',
-                                  ),
-                                ),
-                                OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: widget.forestMid,
-                                    side: BorderSide(color: widget.emerald),
-                                  ),
-                                  onPressed: anyBusy ? null : _addVideo,
-                                  icon: _uploadingVideo
-                                      ? const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(strokeWidth: 2),
-                                        )
-                                      : const Icon(Icons.videocam_outlined, size: 18),
-                                  label: Text(
-                                    _uploadingVideo
-                                        ? 'Uploading Video...'
-                                        : _videoUrl.isEmpty
-                                            ? 'Upload Video Tour'
-                                            : 'Video Added ✓',
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (_images.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 6,
-                                children: List<Widget>.generate(_images.length, (int idx) {
-                                  return Chip(
-                                    backgroundColor: const Color(0xFFECFDF5),
-                                    label: Text('Photo ${idx + 1}'),
-                                    onDeleted: anyBusy
-                                        ? null
-                                        : () => setState(() => _images.removeAt(idx)),
-                                  );
-                                }),
-                              ),
-                            ],
-                            if (_videoUrl.isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: Chip(
-                                  backgroundColor: const Color(0xFFECFDF5),
-                                  avatar: Icon(
-                                    Icons.videocam_rounded,
-                                    size: 16,
-                                    color: widget.forestMid,
-                                  ),
-                                  label: const Text('Video Tour Attached'),
-                                  onDeleted: anyBusy
-                                      ? null
-                                      : () => setState(() {
-                                            _videoUrl = '';
-                                            _videoPublicId = '';
-                                          }),
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      );
-                    },
+                const SizedBox(height: 12),
+              ],
+              KeyedSubtree(
+                key: _titleKey,
+                child: TextField(
+                  controller: _titleCtrl,
+                  focusNode: _titleFocus,
+                  scrollPadding: _fieldScrollPadding,
+                  textInputAction: TextInputAction.next,
+                  style: inputStyle,
+                  cursorColor: widget.forestDark,
+                  decoration: const InputDecoration(
+                    labelText: 'Property Title *',
+                    hintText: 'e.g. 3 Bedroom Flat in Wuse II',
+                    helperText: 'At least 5 characters',
                   ),
                 ),
-                // Sticky bottom action bar (always accessible, never clipped)
-                Container(
-                  decoration: BoxDecoration(
-                    color: widget.surface,
-                    border: const Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+              ),
+              const SizedBox(height: 10),
+              _responsivePair(
+                wide,
+                DropdownButtonFormField<String>(
+                  value: _category,
+                  isExpanded: true,
+                  dropdownColor: PropertyColors.card,
+                  style: dropdownStyle,
+                  decoration: const InputDecoration(
+                    labelText: 'Category',
                   ),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  child: Wrap(
-                    alignment: WrapAlignment.end,
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      TextButton(
-                        onPressed: anyBusy ? null : () => Navigator.of(context).pop(),
-                        child: const Text('Cancel'),
+                  items: const [
+                    DropdownMenuItem(value: 'RENT_HOUSE', child: Text('Rent a House')),
+                    DropdownMenuItem(value: 'BUY_HOUSE', child: Text('Buy a House')),
+                    DropdownMenuItem(value: 'BUY_LAND', child: Text('Buy Land')),
+                    DropdownMenuItem(value: 'COMMERCIAL', child: Text('Commercial')),
+                    DropdownMenuItem(value: 'SHORT_LET', child: Text('Short-let')),
+                  ],
+                  onChanged: (v) {
+                    final String next = v ?? 'RENT_HOUSE';
+                    setState(() {
+                      _category = next;
+                      _txType = (next == 'BUY_HOUSE' || next == 'BUY_LAND')
+                          ? 'SALE'
+                          : 'RENT';
+                    });
+                  },
+                ),
+                DropdownButtonFormField<String>(
+                  value: _txType,
+                  isExpanded: true,
+                  dropdownColor: PropertyColors.card,
+                  style: dropdownStyle,
+                  decoration: const InputDecoration(
+                    labelText: 'Rent / Sale',
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'RENT', child: Text('Rent')),
+                    DropdownMenuItem(value: 'SALE', child: Text('Sale')),
+                  ],
+                  onChanged: (v) => setState(() => _txType = v ?? 'RENT'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              _responsivePair(
+                wide,
+                KeyedSubtree(
+                  key: _priceKey,
+                  child: TextField(
+                    controller: _priceCtrl,
+                    focusNode: _priceFocus,
+                    scrollPadding: _fieldScrollPadding,
+                    textInputAction: TextInputAction.next,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    style: inputStyle,
+                    cursorColor: widget.forestDark,
+                    decoration: const InputDecoration(
+                      labelText: 'Price (₦) *',
+                      hintText: 'e.g. 1,500,000',
+                    ),
+                  ),
+                ),
+                DropdownButtonFormField<String>(
+                  value: _paymentTerms,
+                  isExpanded: true,
+                  dropdownColor: PropertyColors.card,
+                  style: dropdownStyle,
+                  decoration: const InputDecoration(
+                    labelText: 'Payment Terms',
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'ANNUAL', child: Text('Annual')),
+                    DropdownMenuItem(value: 'MONTHLY', child: Text('Monthly')),
+                    DropdownMenuItem(value: 'DAILY', child: Text('Daily / Short-let')),
+                    DropdownMenuItem(value: 'OUTRIGHT', child: Text('Outright Sale')),
+                    DropdownMenuItem(value: 'INSTALLMENT', child: Text('Installment')),
+                    DropdownMenuItem(value: 'NEGOTIABLE', child: Text('Negotiable')),
+                  ],
+                  onChanged: (v) => setState(() => _paymentTerms = v ?? 'ANNUAL'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              _responsivePair(
+                wide,
+                KeyedSubtree(
+                  key: _stateKey,
+                  child: TextField(
+                    controller: _stateCtrl,
+                    focusNode: _stateFocus,
+                    scrollPadding: _fieldScrollPadding,
+                    textInputAction: TextInputAction.next,
+                    style: inputStyle,
+                    cursorColor: widget.forestDark,
+                    decoration: const InputDecoration(
+                      labelText: 'State *',
+                    ),
+                  ),
+                ),
+                KeyedSubtree(
+                  key: _cityKey,
+                  child: TextField(
+                    controller: _cityCtrl,
+                    focusNode: _cityFocus,
+                    scrollPadding: _fieldScrollPadding,
+                    textInputAction: TextInputAction.next,
+                    style: inputStyle,
+                    cursorColor: widget.forestDark,
+                    decoration: const InputDecoration(
+                      labelText: 'City *',
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              _responsivePair(
+                wide,
+                KeyedSubtree(
+                  key: _lgaKey,
+                  child: TextField(
+                    controller: _lgaCtrl,
+                    focusNode: _lgaFocus,
+                    scrollPadding: _fieldScrollPadding,
+                    textInputAction: TextInputAction.next,
+                    style: inputStyle,
+                    cursorColor: widget.forestDark,
+                    decoration: const InputDecoration(
+                      labelText: 'Local Govt Area (LGA)',
+                    ),
+                  ),
+                ),
+                KeyedSubtree(
+                  key: _hoodKey,
+                  child: TextField(
+                    controller: _hoodCtrl,
+                    focusNode: _hoodFocus,
+                    scrollPadding: _fieldScrollPadding,
+                    textInputAction: TextInputAction.next,
+                    style: inputStyle,
+                    cursorColor: widget.forestDark,
+                    decoration: const InputDecoration(
+                      labelText: 'Neighborhood',
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              KeyedSubtree(
+                key: _addrKey,
+                child: TextField(
+                  controller: _addrCtrl,
+                  focusNode: _addrFocus,
+                  scrollPadding: _fieldScrollPadding,
+                  textInputAction: TextInputAction.next,
+                  style: inputStyle,
+                  cursorColor: widget.forestDark,
+                  decoration: const InputDecoration(
+                    labelText: 'Street / Estate Address *',
+                    helperText: 'At least 4 characters',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              _responsivePair(
+                wide,
+                KeyedSubtree(
+                  key: _bedsKey,
+                  child: TextField(
+                    controller: _bedsCtrl,
+                    focusNode: _bedsFocus,
+                    scrollPadding: _fieldScrollPadding,
+                    textInputAction: TextInputAction.next,
+                    keyboardType: TextInputType.number,
+                    style: inputStyle,
+                    cursorColor: widget.forestDark,
+                    decoration: const InputDecoration(
+                      labelText: 'Bedrooms',
+                    ),
+                  ),
+                ),
+                KeyedSubtree(
+                  key: _bathsKey,
+                  child: TextField(
+                    controller: _bathsCtrl,
+                    focusNode: _bathsFocus,
+                    scrollPadding: _fieldScrollPadding,
+                    textInputAction: TextInputAction.next,
+                    keyboardType: TextInputType.number,
+                    style: inputStyle,
+                    cursorColor: widget.forestDark,
+                    decoration: const InputDecoration(
+                      labelText: 'Bathrooms',
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                value: _furnishing,
+                isExpanded: true,
+                dropdownColor: PropertyColors.card,
+                style: dropdownStyle,
+                decoration: const InputDecoration(
+                  labelText: 'Furnishing',
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'UNFURNISHED', child: Text('Unfurnished')),
+                  DropdownMenuItem(value: 'SEMI_FURNISHED', child: Text('Semi-Furnished')),
+                  DropdownMenuItem(value: 'FURNISHED', child: Text('Furnished')),
+                  DropdownMenuItem(value: 'NOT_APPLICABLE', child: Text('N/A')),
+                ],
+                onChanged: (v) => setState(() => _furnishing = v ?? 'UNFURNISHED'),
+              ),
+              const SizedBox(height: 10),
+              KeyedSubtree(
+                key: _featuresKey,
+                child: TextField(
+                  controller: _featuresCtrl,
+                  focusNode: _featuresFocus,
+                  scrollPadding: _fieldScrollPadding,
+                  textInputAction: TextInputAction.next,
+                  style: inputStyle,
+                  cursorColor: widget.forestDark,
+                  decoration: const InputDecoration(
+                    labelText: 'Features (comma-separated)',
+                    hintText: '24/7 Power, Borehole, Security',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              KeyedSubtree(
+                key: _descKey,
+                child: TextField(
+                  controller: _descCtrl,
+                  focusNode: _descFocus,
+                  scrollPadding: _fieldScrollPadding,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
+                  textAlignVertical: TextAlignVertical.top,
+                  minLines: 4,
+                  maxLines: 7,
+                  style: inputStyle,
+                  cursorColor: widget.forestDark,
+                  onTap: () => _ensureFieldVisible(_descKey, alignment: 0.12),
+                  decoration: const InputDecoration(
+                    labelText: 'Full Property Description *',
+                    alignLabelWithHint: true,
+                    hintText: 'Describe rooms, finishing, access road, power, water, and surroundings...',
+                    helperText: 'At least 15 characters',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: widget.forestMid,
+                      side: BorderSide(color: widget.emerald),
+                    ),
+                    onPressed: (anyBusy || _images.length >= 10)
+                        ? null
+                        : _addImage,
+                    icon: _uploadingPhoto
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.add_photo_alternate_outlined, size: 18),
+                    label: Text(
+                      _uploadingPhoto
+                          ? 'Uploading Photo...'
+                          : 'Upload Photos (${_images.length}/10)',
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: widget.forestMid,
+                      side: BorderSide(color: widget.emerald),
+                    ),
+                    onPressed: anyBusy ? null : _addVideo,
+                    icon: _uploadingVideo
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.videocam_outlined, size: 18),
+                    label: Text(
+                      _uploadingVideo
+                          ? 'Uploading Video...'
+                          : _videoUrl.isEmpty
+                              ? 'Upload Video Tour'
+                              : 'Video Added ✓',
+                    ),
+                  ),
+                ],
+              ),
+              if (_images.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: List<Widget>.generate(_images.length, (int idx) {
+                    return Chip(
+                      backgroundColor: PropertyColors.successSoft,
+                      side: const BorderSide(color: PropertyColors.successBorder),
+                      deleteIconColor: PropertyColors.successText,
+                      label: Text(
+                        'Photo ${idx + 1}',
+                        style: const TextStyle(
+                          color: PropertyColors.successText,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                      if (!_isEdit)
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: widget.forestMid,
-                            side: BorderSide(color: widget.forestMid),
-                          ),
-                          onPressed: anyBusy ? null : () => _submit(draft: true),
-                          child: const Text('Save Draft'),
-                        ),
-                      if (_canResubmitForApproval)
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: widget.forestMid,
-                            side: BorderSide(color: widget.forestMid),
-                          ),
-                          onPressed: anyBusy ? null : () => _submit(),
-                          child: const Text('Save Changes'),
-                        ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: widget.emerald,
-                          foregroundColor: Colors.white,
-                        ),
-                        onPressed: anyBusy
-                            ? null
-                            : () => _submit(
-                                  draft: false,
-                                  resubmitForApproval: _canResubmitForApproval,
-                                ),
-                        child: _busy
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : Text(
-                                (!_isEdit || _canResubmitForApproval)
-                                    ? 'Submit for Approval'
-                                    : 'Save Changes',
-                              ),
+                      onDeleted: anyBusy
+                          ? null
+                          : () => setState(() => _images.removeAt(idx)),
+                    );
+                  }),
+                ),
+              ],
+              if (_videoUrl.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Chip(
+                    backgroundColor: PropertyColors.successSoft,
+                    side: const BorderSide(color: PropertyColors.successBorder),
+                    deleteIconColor: PropertyColors.successText,
+                    avatar: Icon(
+                      Icons.videocam_rounded,
+                      size: 16,
+                      color: widget.forestMid,
+                    ),
+                    label: const Text(
+                      'Video Tour Attached',
+                      style: TextStyle(
+                        color: PropertyColors.successText,
+                        fontWeight: FontWeight.w700,
                       ),
-                    ],
+                    ),
+                    onDeleted: anyBusy
+                        ? null
+                        : () => setState(() {
+                              _videoUrl = '';
+                              _videoPublicId = '';
+                            }),
                   ),
                 ),
               ],
+              if (includeActionBar) ...[
+                const SizedBox(height: 16),
+                _buildActionBar(anyBusy),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool anyBusy = _busy || _uploadingPhoto || _uploadingVideo;
+    final MediaQueryData mq = MediaQuery.of(context);
+    final bool compactPhone = mq.size.width < 600;
+    final bool keyboardOpen = mq.viewInsets.bottom > 0;
+
+    if (compactPhone) {
+      return Theme(
+        data: PropertyTheme.data(context),
+        child: Dialog.fullscreen(
+          backgroundColor: PropertyColors.card,
+          child: Scaffold(
+            backgroundColor: PropertyColors.card,
+            resizeToAvoidBottomInset: true,
+            body: SafeArea(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildHeader(anyBusy),
+                  Expanded(
+                    child: _buildFormBody(
+                      anyBusy,
+                      includeActionBar: keyboardOpen,
+                    ),
+                  ),
+                  if (!keyboardOpen) _buildActionBar(anyBusy),
+                ],
+              ),
             ),
+          ),
+        ),
+      );
+    }
+
+    final double availableHeight =
+        (mq.size.height - mq.padding.vertical - mq.viewInsets.bottom - 48)
+            .clamp(300.0, 860.0);
+    final double modalWidth = (mq.size.width - 32).clamp(320.0, 620.0);
+
+    return Theme(
+      data: PropertyTheme.data(context),
+      child: Dialog(
+        backgroundColor: PropertyColors.card,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: modalWidth,
+            maxHeight: availableHeight,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildHeader(anyBusy),
+              Flexible(child: _buildFormBody(anyBusy)),
+              _buildActionBar(anyBusy),
+            ],
           ),
         ),
       ),
