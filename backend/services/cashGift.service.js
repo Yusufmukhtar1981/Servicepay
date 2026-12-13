@@ -938,12 +938,18 @@ async function listCustomerGifts({ userId, scope = "all", page = 1, limit = 30 }
   if (scope === "sent") {
     filter = { senderId: userId };
   } else if (scope === "received") {
-    filter = { recipientId: userId, status: "SUCCESS" };
+    filter = {
+      $or: [
+        { recipientId: userId, status: "SUCCESS" },
+        { claimedRecipientIds: userId },
+      ],
+    };
   } else {
     filter = {
       $or: [
         { senderId: userId },
         { recipientId: userId, status: "SUCCESS" },
+        { claimedRecipientIds: userId },
       ],
     };
   }
@@ -979,11 +985,14 @@ async function getCustomerGiftByIdOrReference({ userId, idOrReference }) {
   }
 
   const isSender = String(gift.senderId) === String(userId);
-  const isRecipient = String(gift.recipientId) === String(userId);
+  const isClaimedRecipient =
+    Array.isArray(gift.claimedRecipientIds) &&
+    gift.claimedRecipientIds.some((id) => String(id) === String(userId));
+  const isRecipient = String(gift.recipientId) === String(userId) || isClaimedRecipient;
   if (!isSender && !isRecipient) {
     throw new CashGiftError("You are not authorized to view this Cash Gift.", 403, "FORBIDDEN");
   }
-  if (isRecipient && !isSender && gift.status !== "SUCCESS") {
+  if (isRecipient && !isSender && !isClaimedRecipient && gift.status !== "SUCCESS") {
     throw new CashGiftError("Cash Gift not found.", 404, "GIFT_NOT_FOUND");
   }
 

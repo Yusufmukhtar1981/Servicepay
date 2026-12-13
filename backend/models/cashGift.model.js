@@ -26,6 +26,65 @@ const GIFT_LINK_STATUSES = [
   "REFUNDED",
 ];
 
+const CAMPAIGN_STATUSES = [
+  "ACTIVE",
+  "COMPLETED",
+  "EXPIRED",
+  "CANCELLED",
+];
+
+const cashGiftClaimSchema = new mongoose.Schema(
+  {
+    claimReference: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    recipientId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    recipientName: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    recipientPhone: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    amount: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+    claimIdempotencyKey: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    recipientBalanceBefore: { type: Number, default: null },
+    recipientBalanceAfter: { type: Number, default: null },
+    recipientLedgerEntryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "LedgerEntry",
+      default: null,
+    },
+    recipientTransactionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Transaction",
+      default: null,
+    },
+    claimedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: true }
+);
+
 const cashGiftSchema = new mongoose.Schema(
   {
     reference: {
@@ -109,6 +168,68 @@ const cashGiftSchema = new mongoose.Schema(
       type: Number,
       required: true,
       min: 1,
+    },
+    totalBudget: {
+      type: Number,
+      default: null,
+      min: 1,
+    },
+    amountPerPerson: {
+      type: Number,
+      default: null,
+      min: 1,
+    },
+    maxRecipients: {
+      type: Number,
+      default: 1,
+      min: 1,
+      max: 500,
+    },
+    amountClaimed: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    remainingBudget: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    successfulClaimsCount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    remainingRecipients: {
+      type: Number,
+      default: null,
+      min: 0,
+    },
+    refundedAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    campaignStatus: {
+      type: String,
+      enum: CAMPAIGN_STATUSES,
+      default: undefined,
+      index: true,
+    },
+    description: {
+      type: String,
+      trim: true,
+      maxlength: 300,
+      default: "",
+    },
+    claimedRecipientIds: {
+      type: [mongoose.Schema.Types.ObjectId],
+      ref: "User",
+      default: [],
+    },
+    claims: {
+      type: [cashGiftClaimSchema],
+      default: [],
     },
     currency: {
       type: String,
@@ -207,6 +328,8 @@ cashGiftSchema.index({ senderId: 1, idempotencyKey: 1 }, { unique: true });
 cashGiftSchema.index({ giftTokenHash: 1 }, { unique: true, sparse: true });
 cashGiftSchema.index({ createdAt: -1, status: 1 });
 cashGiftSchema.index({ deliveryMode: 1, giftStatus: 1, createdAt: -1 });
+cashGiftSchema.index({ deliveryMode: 1, campaignStatus: 1, expiresAt: 1 });
+cashGiftSchema.index({ claimedRecipientIds: 1, createdAt: -1 });
 cashGiftSchema.index({ recipientId: 1, createdAt: -1 });
 cashGiftSchema.index({ senderId: 1, createdAt: -1 });
 
@@ -314,6 +437,7 @@ module.exports = {
   CASH_GIFT_STATUSES,
   GIFT_LINK_DELIVERY_MODES,
   GIFT_LINK_STATUSES,
+  CAMPAIGN_STATUSES,
   CashGift,
   CashGiftConfig,
   CashGiftAuditLog,

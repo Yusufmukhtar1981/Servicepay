@@ -222,11 +222,17 @@ exports.createGiftLink = async (req, res) => {
   try {
     const {
       amount,
+      totalBudget,
+      amountPerPerson,
+      maxRecipients,
       occasion,
+      description,
       message,
       intendedRecipientPhone,
       intendedRecipientName,
       expiryDays,
+      expiresAt,
+      noExpiry,
       pin,
       biometricApproval,
       idempotencyKey,
@@ -240,11 +246,17 @@ exports.createGiftLink = async (req, res) => {
     const result = await giftLinkService.createGiftLink({
       senderId: getUserId(req),
       amount,
+      totalBudget,
+      amountPerPerson,
+      maxRecipients,
       occasion,
+      description,
       message,
       intendedRecipientPhone,
       intendedRecipientName,
       expiryDays,
+      expiresAt,
+      noExpiry,
       pin,
       biometricApproval,
       idempotencyKey: resolvedIdempotencyKey,
@@ -291,7 +303,7 @@ exports.requestGiftLinkClaimOtp = async (req, res) => {
 
 exports.claimGiftLink = async (req, res) => {
   try {
-    const { otpCode, code, claimIdempotencyKey, idempotencyKey } = req.body || {};
+    const { claimIdempotencyKey, idempotencyKey } = req.body || {};
     const resolvedClaimKey =
       claimIdempotencyKey ||
       idempotencyKey ||
@@ -301,7 +313,6 @@ exports.claimGiftLink = async (req, res) => {
     const result = await giftLinkService.claimGiftLink({
       token: req.params.token,
       recipientId: getUserId(req),
-      otpCode: otpCode ?? code,
       claimIdempotencyKey: resolvedClaimKey,
     });
 
