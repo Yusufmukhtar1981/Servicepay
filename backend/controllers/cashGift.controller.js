@@ -1,4 +1,5 @@
 const cashGiftService = require("../services/cashGift.service");
+const giftLinkService = require("../services/giftLink.service");
 
 function handleError(res, error, fallbackMessage) {
   const status = error?.statusCode || 500;
@@ -160,6 +161,8 @@ exports.adminListGifts = async (req, res) => {
     const data = await cashGiftService.listAdminGifts({
       search: req.query.search,
       status: req.query.status,
+      giftStatus: req.query.giftStatus,
+      deliveryMode: req.query.deliveryMode,
       occasion: req.query.occasion,
       startDate: req.query.startDate,
       endDate: req.query.endDate,
@@ -174,11 +177,20 @@ exports.adminListGifts = async (req, res) => {
 
 exports.adminUpdateConfig = async (req, res) => {
   try {
-    const { enabled, minAmount, maxAmount, disabledMessage } = req.body || {};
+    const {
+      enabled,
+      giftLinkEnabled,
+      defaultLinkExpiryDays,
+      minAmount,
+      maxAmount,
+      disabledMessage,
+    } = req.body || {};
     const config = await cashGiftService.updateAdminConfig({
       actorId: getUserId(req),
       actorRole: req.user?.role || "ADMIN",
       enabled,
+      giftLinkEnabled,
+      defaultLinkExpiryDays,
       minAmount,
       maxAmount,
       disabledMessage,
@@ -201,5 +213,142 @@ exports.adminAuditLogs = async (req, res) => {
     return res.status(200).json({ success: true, data: { logs } });
   } catch (error) {
     return handleError(res, error, "Unable to load Cash Gift audit logs.");
+  }
+};
+
+// ================= GIFT LINKS =================
+
+exports.createGiftLink = async (req, res) => {
+  try {
+    const {
+      amount,
+      occasion,
+      message,
+      intendedRecipientPhone,
+      intendedRecipientName,
+      expiryDays,
+      pin,
+      biometricApproval,
+      idempotencyKey,
+    } = req.body || {};
+
+    const resolvedIdempotencyKey =
+      idempotencyKey ||
+      req.headers["idempotency-key"] ||
+      req.headers["x-idempotency-key"];
+
+    const result = await giftLinkService.createGiftLink({
+      senderId: getUserId(req),
+      amount,
+      occasion,
+      message,
+      intendedRecipientPhone,
+      intendedRecipientName,
+      expiryDays,
+      pin,
+      biometricApproval,
+      idempotencyKey: resolvedIdempotencyKey,
+    });
+
+    return res.status(200).json({
+      success: true,
+      duplicate: result.duplicate,
+      message: result.duplicate
+        ? "This Gift Link was already created."
+        : "Your ServicePay Gift Link is ready to share!",
+      data: result,
+    });
+  } catch (error) {
+    return handleError(res, error, "Unable to create Gift Link.");
+  }
+};
+
+exports.getPublicGiftLinkPreview = async (req, res) => {
+  try {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+    const preview = await giftLinkService.getPublicGiftLinkPreview(req.params.token);
+    return res.status(200).json({ success: true, data: { gift: preview } });
+  } catch (error) {
+    return handleError(res, error, "Unable to load Gift Link.");
+  }
+};
+
+exports.requestGiftLinkClaimOtp = async (req, res) => {
+  try {
+    const result = await giftLinkService.requestClaimOtp({
+      token: req.params.token,
+      recipientId: getUserId(req),
+    });
+    return res.status(200).json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    return handleError(res, error, "Unable to send phone verification code.");
+  }
+};
+
+exports.claimGiftLink = async (req, res) => {
+  try {
+    const { otpCode, code, claimIdempotencyKey, idempotencyKey } = req.body || {};
+    const resolvedClaimKey =
+      claimIdempotencyKey ||
+      idempotencyKey ||
+      req.headers["idempotency-key"] ||
+      req.headers["x-idempotency-key"];
+
+    const result = await giftLinkService.claimGiftLink({
+      token: req.params.token,
+      recipientId: getUserId(req),
+      otpCode: otpCode ?? code,
+      claimIdempotencyKey: resolvedClaimKey,
+    });
+
+    return res.status(200).json({
+      success: true,
+      duplicate: result.duplicate,
+      message: result.duplicate
+        ? "This Gift Link has already been claimed into your wallet."
+        : "Cash Gift claimed! Your ServicePay wallet has been credited.",
+      data: result,
+    });
+  } catch (error) {
+    return handleError(res, error, "Unable to claim Gift Link.");
+  }
+};
+
+exports.cancelGiftLink = async (req, res) => {
+  try {
+    const result = await giftLinkService.cancelGiftLink({
+      senderId: getUserId(req),
+      giftIdOrReference: req.params.idOrReference,
+      reason: req.body?.reason,
+    });
+    return res.status(200).json({
+      success: true,
+      duplicate: result.duplicate,
+      message: result.duplicate
+        ? "This Gift Link was already cancelled and refunded."
+        : "Gift Link cancelled and refunded to your ServicePay wallet.",
+      data: result,
+    });
+  } catch (error) {
+    return handleError(res, error, "Unable to cancel Gift Link.");
+  }
+};
+
+exports.adminSweepExpiredLinks = async (req, res) => {
+  try {
+    const result = await giftLinkService.sweepExpiredGiftLinks({
+      limit: req.body?.limit || req.query?.limit,
+    });
+    return res.status(200).json({
+      success: true,
+      message: `Processed ${result.refundedCount} expired Gift Link(s).`,
+      data: result,
+    });
+  } catch (error) {
+    return handleError(res, error, "Unable to process expired Gift Links.");
   }
 };

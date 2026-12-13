@@ -16,6 +16,16 @@ const CASH_GIFT_STATUSES = [
   "REVERSED",
 ];
 
+const GIFT_LINK_DELIVERY_MODES = ["DIRECT", "LINK"];
+
+const GIFT_LINK_STATUSES = [
+  "PENDING",
+  "CLAIMED",
+  "EXPIRED",
+  "CANCELLED",
+  "REFUNDED",
+];
+
 const cashGiftSchema = new mongoose.Schema(
   {
     reference: {
@@ -25,10 +35,30 @@ const cashGiftSchema = new mongoose.Schema(
       trim: true,
       index: true,
     },
+    deliveryMode: {
+      type: String,
+      enum: GIFT_LINK_DELIVERY_MODES,
+      default: "DIRECT",
+      index: true,
+    },
+    giftTokenHash: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
+    giftTokenEncrypted: {
+      type: String,
+      default: "",
+    },
     idempotencyKey: {
       type: String,
       required: true,
       trim: true,
+    },
+    claimIdempotencyKey: {
+      type: String,
+      trim: true,
+      default: "",
     },
     senderId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -50,19 +80,30 @@ const cashGiftSchema = new mongoose.Schema(
     recipientId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true,
+      default: null,
       index: true,
     },
     recipientName: {
       type: String,
-      required: true,
       trim: true,
+      default: "",
     },
     recipientPhone: {
       type: String,
-      required: true,
       trim: true,
+      default: "",
       index: true,
+    },
+    intendedRecipientPhone: {
+      type: String,
+      trim: true,
+      default: "",
+      index: true,
+    },
+    intendedRecipientName: {
+      type: String,
+      trim: true,
+      default: "",
     },
     amount: {
       type: Number,
@@ -92,7 +133,18 @@ const cashGiftSchema = new mongoose.Schema(
       default: "PENDING",
       index: true,
     },
+    giftStatus: {
+      type: String,
+      enum: GIFT_LINK_STATUSES,
+      default: "PENDING",
+      index: true,
+    },
     failureReason: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+    refundReason: {
       type: String,
       trim: true,
       default: "",
@@ -136,6 +188,15 @@ const cashGiftSchema = new mongoose.Schema(
       ref: "Notification",
       default: null,
     },
+    claimOtpChallenge: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
+    expiresAt: { type: Date, default: null, index: true },
+    claimedAt: { type: Date, default: null },
+    cancelledAt: { type: Date, default: null },
+    expiredAt: { type: Date, default: null },
+    refundedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
     reversedAt: { type: Date, default: null },
   },
@@ -143,7 +204,9 @@ const cashGiftSchema = new mongoose.Schema(
 );
 
 cashGiftSchema.index({ senderId: 1, idempotencyKey: 1 }, { unique: true });
+cashGiftSchema.index({ giftTokenHash: 1 }, { unique: true, sparse: true });
 cashGiftSchema.index({ createdAt: -1, status: 1 });
+cashGiftSchema.index({ deliveryMode: 1, giftStatus: 1, createdAt: -1 });
 cashGiftSchema.index({ recipientId: 1, createdAt: -1 });
 cashGiftSchema.index({ senderId: 1, createdAt: -1 });
 
@@ -157,6 +220,16 @@ const cashGiftConfigSchema = new mongoose.Schema(
     enabled: {
       type: Boolean,
       default: true,
+    },
+    giftLinkEnabled: {
+      type: Boolean,
+      default: true,
+    },
+    defaultLinkExpiryDays: {
+      type: Number,
+      default: 7,
+      min: 1,
+      max: 30,
     },
     minAmount: {
       type: Number,
@@ -239,6 +312,8 @@ const CashGiftAuditLog =
 module.exports = {
   CASH_GIFT_OCCASIONS,
   CASH_GIFT_STATUSES,
+  GIFT_LINK_DELIVERY_MODES,
+  GIFT_LINK_STATUSES,
   CashGift,
   CashGiftConfig,
   CashGiftAuditLog,

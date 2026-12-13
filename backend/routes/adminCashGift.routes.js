@@ -30,6 +30,7 @@ router.use(protect, loadStaffRole, headOfficeOnly, noStore);
 router.get("/overview", requirePermission(P.DASHBOARD_VIEW), controller.adminOverview);
 router.get("/audit", requirePermission(P.DASHBOARD_VIEW), controller.adminAuditLogs);
 router.patch("/config", requirePermission(P.DASHBOARD_VIEW), controller.adminUpdateConfig);
+router.post("/sweep-expired", requirePermission(P.DASHBOARD_VIEW), controller.adminSweepExpiredLinks);
 router.get("/", requirePermission(P.DASHBOARD_VIEW), controller.adminListGifts);
 
 module.exports = router;

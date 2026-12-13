@@ -17,6 +17,24 @@ router.post(
   requireSpendableBalance,
   controller.sendGift
 );
+
+// ServicePay Gift Link endpoints (public preview + authenticated create/claim/cancel)
+router.get("/links/public/:token", controller.getPublicGiftLinkPreview);
+router.post(
+  "/links",
+  protect,
+  requireNoRestriction("BLOCK_OUTGOING_TRANSFERS", "BLOCK_WALLET_DEBIT"),
+  requireSpendableBalance,
+  controller.createGiftLink
+);
+router.post(
+  "/links/:token/claim/request-otp",
+  protect,
+  controller.requestGiftLinkClaimOtp
+);
+router.post("/links/:token/claim", protect, controller.claimGiftLink);
+router.post("/links/:idOrReference/cancel", protect, controller.cancelGiftLink);
+
 router.get("/received", protect, controller.getReceivedGifts);
 router.get("/sent", protect, controller.getSentGifts);
 router.get("/history", protect, controller.getGiftHistory);

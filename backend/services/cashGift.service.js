@@ -5,6 +5,8 @@ const Transaction = require("../models/transaction.model");
 const {
   CASH_GIFT_OCCASIONS,
   CASH_GIFT_STATUSES,
+  GIFT_LINK_DELIVERY_MODES,
+  GIFT_LINK_STATUSES,
   CashGift,
   CashGiftConfig,
   CashGiftAuditLog,
@@ -63,29 +65,36 @@ function recipientTxReference(reference) {
 function formatGiftDto(gift, viewerId = null) {
   if (!gift) return null;
   const obj = typeof gift.toObject === "function" ? gift.toObject() : { ...gift };
+  if (obj.deliveryMode === "LINK") {
+    const { formatGiftLinkDto } = require("./giftLink.service");
+    return formatGiftLinkDto(obj, viewerId);
+  }
   const viewerStr = viewerId ? String(viewerId) : null;
   let direction = null;
   if (viewerStr) {
     if (String(obj.senderId) === viewerStr) direction = "SENT";
-    else if (String(obj.recipientId) === viewerStr) direction = "RECEIVED";
+    else if (obj.recipientId && String(obj.recipientId) === viewerStr) direction = "RECEIVED";
   }
   return {
     id: String(obj._id),
     _id: String(obj._id),
     reference: obj.reference,
+    deliveryMode: "DIRECT",
     senderId: String(obj.senderId),
     senderName: obj.senderName,
     senderPhone: obj.senderPhone,
-    recipientId: String(obj.recipientId),
-    recipientName: obj.recipientName,
-    recipientPhone: obj.recipientPhone,
+    recipientId: obj.recipientId ? String(obj.recipientId) : null,
+    recipientName: obj.recipientName || "",
+    recipientPhone: obj.recipientPhone || "",
     amount: obj.amount,
     currency: obj.currency || "NGN",
     occasion: obj.occasion,
     message: obj.message || "",
     status: obj.status,
+    giftStatus: obj.status === "SUCCESS" ? "CLAIMED" : obj.status === "REVERSED" ? "REFUNDED" : obj.status,
     failureReason: obj.failureReason || "",
     direction,
+    canCancel: false,
     senderTransactionId: obj.senderTransactionId ? String(obj.senderTransactionId) : null,
     recipientTransactionId: obj.recipientTransactionId ? String(obj.recipientTransactionId) : null,
     completedAt: obj.completedAt || null,
@@ -104,6 +113,8 @@ async function getCashGiftConfig() {
   }
   return {
     enabled: config ? config.enabled !== false : true,
+    giftLinkEnabled: config ? config.giftLinkEnabled !== false : true,
+    defaultLinkExpiryDays: Number(config?.defaultLinkExpiryDays || 7),
     minAmount: Number(config?.minAmount || 100),
     maxAmount: Number(config?.maxAmount || 500000),
     disabledMessage:
@@ -983,10 +994,28 @@ async function getCustomerGiftByIdOrReference({ userId, idOrReference }) {
 // ADMIN MANAGEMENT & REPORTING (NO WALLET BALANCE MUTATIONS ALLOWED)
 // =====================================================================
 
-function buildAdminFilter({ search, status, occasion, startDate, endDate }) {
+function buildAdminFilter({
+  search,
+  status,
+  giftStatus,
+  deliveryMode,
+  occasion,
+  startDate,
+  endDate,
+}) {
   const filter = {};
-  if (status && CASH_GIFT_STATUSES.includes(String(status).toUpperCase())) {
-    filter.status = String(status).toUpperCase();
+  const normalizedMode = String(deliveryMode || "").trim().toUpperCase();
+  if (normalizedMode && GIFT_LINK_DELIVERY_MODES.includes(normalizedMode)) {
+    filter.deliveryMode = normalizedMode;
+  }
+  const normalizedGiftStatus = String(giftStatus || "").trim().toUpperCase();
+  const normalizedStatus = String(status || "").trim().toUpperCase();
+  if (normalizedGiftStatus && GIFT_LINK_STATUSES.includes(normalizedGiftStatus)) {
+    filter.giftStatus = normalizedGiftStatus;
+  } else if (normalizedStatus && CASH_GIFT_STATUSES.includes(normalizedStatus)) {
+    filter.status = normalizedStatus;
+  } else if (normalizedStatus && GIFT_LINK_STATUSES.includes(normalizedStatus)) {
+    filter.giftStatus = normalizedStatus;
   }
   if (occasion && CASH_GIFT_OCCASIONS.includes(String(occasion).trim())) {
     filter.occasion = String(occasion).trim();
@@ -1014,8 +1043,10 @@ function buildAdminFilter({ search, status, occasion, startDate, endDate }) {
       { reference: regex },
       { senderPhone: regex },
       { recipientPhone: regex },
+      { intendedRecipientPhone: regex },
       { senderName: regex },
       { recipientName: regex },
+      { intendedRecipientName: regex },
     ];
   }
   return filter;
@@ -1023,13 +1054,23 @@ function buildAdminFilter({ search, status, occasion, startDate, endDate }) {
 
 async function getAdminOverview({ startDate, endDate } = {}) {
   const dateFilter = buildAdminFilter({ startDate, endDate });
-  const [config, statusAgg, occasionAgg, dailyAgg] = await Promise.all([
+  const [config, statusAgg, linkStatusAgg, occasionAgg, dailyAgg] = await Promise.all([
     getCashGiftConfig(),
     CashGift.aggregate([
       { $match: dateFilter },
       {
         $group: {
           _id: "$status",
+          count: { $sum: 1 },
+          volume: { $sum: "$amount" },
+        },
+      },
+    ]),
+    CashGift.aggregate([
+      { $match: { ...dateFilter, deliveryMode: "LINK" } },
+      {
+        $group: {
+          _id: "$giftStatus",
           count: { $sum: 1 },
           volume: { $sum: "$amount" },
         },
@@ -1085,6 +1126,19 @@ async function getAdminOverview({ startDate, endDate } = {}) {
     }
   }
 
+  const byLinkStatus = {
+    PENDING: { count: 0, volume: 0 },
+    CLAIMED: { count: 0, volume: 0 },
+    EXPIRED: { count: 0, volume: 0 },
+    CANCELLED: { count: 0, volume: 0 },
+    REFUNDED: { count: 0, volume: 0 },
+  };
+  for (const row of linkStatusAgg) {
+    if (byLinkStatus[row._id]) {
+      byLinkStatus[row._id] = { count: row.count, volume: roundMoney(row.volume) };
+    }
+  }
+
   return {
     config,
     summary: {
@@ -1101,6 +1155,25 @@ async function getAdminOverview({ startDate, endDate } = {}) {
       reversedCount: byStatus.REVERSED.count,
       reversedVolume: byStatus.REVERSED.volume,
       pendingCount: byStatus.PENDING.count,
+      pendingVolume: byStatus.PENDING.volume,
+    },
+    giftLinks: {
+      totalLinks:
+        byLinkStatus.PENDING.count +
+        byLinkStatus.CLAIMED.count +
+        byLinkStatus.EXPIRED.count +
+        byLinkStatus.CANCELLED.count +
+        byLinkStatus.REFUNDED.count,
+      pendingCount: byLinkStatus.PENDING.count,
+      pendingReservedVolume: byLinkStatus.PENDING.volume,
+      claimedCount: byLinkStatus.CLAIMED.count,
+      claimedVolume: byLinkStatus.CLAIMED.volume,
+      expiredCount: byLinkStatus.EXPIRED.count,
+      cancelledCount: byLinkStatus.CANCELLED.count,
+      refundedCount: byLinkStatus.REFUNDED.count,
+      refundedVolume: roundMoney(
+        byLinkStatus.CANCELLED.volume + byLinkStatus.REFUNDED.volume
+      ),
     },
     analytics: {
       byOccasion: occasionAgg.map((r) => ({
@@ -1123,6 +1196,8 @@ async function getAdminOverview({ startDate, endDate } = {}) {
 async function listAdminGifts({
   search = "",
   status = "",
+  giftStatus = "",
+  deliveryMode = "",
   occasion = "",
   startDate = "",
   endDate = "",
@@ -1132,7 +1207,15 @@ async function listAdminGifts({
   const safePage = Math.max(1, Number(page) || 1);
   const safeLimit = Math.min(100, Math.max(1, Number(limit) || 40));
   const skip = (safePage - 1) * safeLimit;
-  const filter = buildAdminFilter({ search, status, occasion, startDate, endDate });
+  const filter = buildAdminFilter({
+    search,
+    status,
+    giftStatus,
+    deliveryMode,
+    occasion,
+    startDate,
+    endDate,
+  });
 
   const [rows, total] = await Promise.all([
     CashGift.find(filter).sort({ createdAt: -1 }).skip(skip).limit(safeLimit).lean(),
@@ -1150,10 +1233,27 @@ async function listAdminGifts({
   };
 }
 
-async function updateAdminConfig({ actorId, actorRole, enabled, minAmount, maxAmount, disabledMessage }) {
+async function updateAdminConfig({
+  actorId,
+  actorRole,
+  enabled,
+  giftLinkEnabled,
+  defaultLinkExpiryDays,
+  minAmount,
+  maxAmount,
+  disabledMessage,
+}) {
   const current = await getCashGiftConfig();
   const next = {
     enabled: typeof enabled === "boolean" ? enabled : current.enabled,
+    giftLinkEnabled:
+      typeof giftLinkEnabled === "boolean"
+        ? giftLinkEnabled
+        : current.giftLinkEnabled,
+    defaultLinkExpiryDays:
+      defaultLinkExpiryDays !== undefined
+        ? Math.min(30, Math.max(1, Math.round(Number(defaultLinkExpiryDays) || 7)))
+        : current.defaultLinkExpiryDays,
     minAmount: minAmount !== undefined ? roundMoney(minAmount) : current.minAmount,
     maxAmount: maxAmount !== undefined ? roundMoney(maxAmount) : current.maxAmount,
     disabledMessage:
