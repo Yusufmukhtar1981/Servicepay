@@ -288,7 +288,7 @@ void main() {
   });
 
   testWidgets(
-      'Customer claims a ServicePay Gift Link in-app with OTP verification',
+      'Customer claims a ServicePay Gift Link in-app directly WITHOUT 6-digit OTP',
       (tester) async {
     bool otpRequested = false;
     bool claimed = false;
@@ -316,43 +316,47 @@ void main() {
               'gift': <String, dynamic>{
                 'reference': 'SPGL-CLAIM-1',
                 'senderName': 'Amina Yusuf',
-                'amount': 4000,
+                'amount': 1000,
+                'amountPerPerson': 1000,
+                'isCampaign': true,
+                'maxRecipients': 10,
+                'remainingRecipients': 8,
                 'occasion': 'Thank You',
                 'message': 'Appreciation!',
                 'giftStatus': 'PENDING',
+                'campaignStatus': 'ACTIVE',
                 'claimable': true,
+                'otpRequired': false,
               },
             },
           }),
           200,
         );
       }
-      if (path.endsWith('/cash-gifts/links/tokenabc1234567890/claim/request-otp')) {
+      if (path.contains('request-otp')) {
         otpRequested = true;
-        return http.Response(
-          jsonEncode(<String, dynamic>{
-            'success': true,
-            'message': 'Verification code sent.',
-          }),
-          200,
-        );
+        return http.Response('{"success":false}', 500);
       }
       if (path.endsWith('/cash-gifts/links/tokenabc1234567890/claim')) {
         claimed = true;
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        expect(body.containsKey('otpCode'), isFalse);
         return http.Response(
           jsonEncode(<String, dynamic>{
             'success': true,
             'data': <String, dynamic>{
+              'claimedAmount': 1000,
               'gift': <String, dynamic>{
                 'id': 'gl-claim-1',
                 'reference': 'SPGL-CLAIM-1',
                 'deliveryMode': 'LINK',
                 'senderName': 'Amina Yusuf',
                 'recipientName': 'Ibrahim Musa',
-                'amount': 4000,
+                'amount': 1000,
                 'occasion': 'Thank You',
                 'status': 'SUCCESS',
                 'giftStatus': 'CLAIMED',
+                'campaignStatus': 'COMPLETED',
               },
             },
           }),
@@ -387,19 +391,153 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('From: Amina Yusuf'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('claim_gift_link_send_otp_btn')));
-    await tester.pumpAndSettle();
-    expect(otpRequested, isTrue);
+    expect(find.text('Available: 8 of 10 gifts left'), findsOneWidget);
+    // No 6-digit OTP input or Send OTP button exists
+    expect(find.byKey(const Key('claim_gift_link_otp_input')), findsNothing);
+    expect(find.byKey(const Key('claim_gift_link_send_otp_btn')), findsNothing);
 
-    await tester.enterText(
-      find.byKey(const Key('claim_gift_link_otp_input')),
-      '654321',
-    );
     await tester.tap(find.byKey(const Key('claim_gift_link_submit_btn')));
     await tester.pumpAndSettle();
 
+    expect(otpRequested, isFalse);
     expect(claimed, isTrue);
     expect(find.text('SPGL-CLAIM-1'), findsOneWidget);
-    expect(find.text('CLAIMED'), findsWidgets);
+  });
+
+  testWidgets(
+      'Customer creates a ₦10,000 Bulk Cash Gift campaign (₦1,000 × 10) and views Campaign Dashboard & Claimed Recipients',
+      (tester) async {
+    Map<String, dynamic>? capturedBody;
+
+    final mockClient = MockClient((req) async {
+      final path = req.url.path;
+      if (path.endsWith('/cash-gifts/config')) {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'success': true,
+            'data': <String, dynamic>{
+              'enabled': true,
+              'giftLinkEnabled': true,
+              'minAmount': 100,
+              'maxAmount': 500000,
+              'walletBalance': 50000,
+              'senderName': 'Amina Yusuf',
+              'occasions': CashGiftApi.defaultOccasions,
+            },
+          }),
+          200,
+        );
+      }
+      if (path.endsWith('/cash-gifts/links') && req.method == 'POST') {
+        capturedBody = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'success': true,
+            'data': <String, dynamic>{
+              'giftUrl': 'https://api.servicepay.ng/gift/bulkcampaign123456789',
+              'shareText': 'Amina Yusuf is sharing ₦1,000 each!',
+              'gift': <String, dynamic>{
+                'id': 'bulk-1',
+                'reference': 'SPGL-BULK-001',
+                'deliveryMode': 'LINK',
+                'isCampaign': true,
+                'senderName': 'Amina Yusuf',
+                'amount': 10000,
+                'totalBudget': 10000,
+                'amountPerPerson': 1000,
+                'maxRecipients': 10,
+                'amountClaimed': 2000,
+                'remainingBudget': 8000,
+                'successfulClaimsCount': 2,
+                'remainingRecipients': 8,
+                'campaignStatus': 'ACTIVE',
+                'giftStatus': 'PENDING',
+                'occasion': 'Eid Mubarak',
+                'description': 'Eid Mubarak to everyone!',
+                'giftUrl': 'https://api.servicepay.ng/gift/bulkcampaign123456789',
+                'shareText': 'Amina Yusuf is sharing ₦1,000 each!',
+                'canCancel': true,
+                'createdAt': '2026-12-13T10:00:00.000Z',
+                'expiresAt': '2026-12-20T10:00:00.000Z',
+                'claims': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'recipientName': 'Musa Bello',
+                    'amount': 1000,
+                    'claimedAt': '2026-12-13T10:05:00.000Z',
+                  },
+                  <String, dynamic>{
+                    'recipientName': 'Zainab Umar',
+                    'amount': 1000,
+                    'claimedAt': '2026-12-13T10:09:00.000Z',
+                  },
+                ],
+              },
+            },
+          }),
+          200,
+          headers: const <String, String>{
+            'content-type': 'application/json; charset=utf-8',
+          },
+        );
+      }
+      return http.Response(
+        jsonEncode(<String, dynamic>{
+          'success': true,
+          'data': <String, dynamic>{'gifts': <dynamic>[]},
+        }),
+        200,
+      );
+    });
+
+    final api = CashGiftApi(
+      client: mockClient,
+      baseUrl: 'https://api.test/api',
+      tokenLoader: () async => 'test-token',
+    );
+    await tester.pumpWidget(MaterialApp(home: ServicePayCashGiftScreen(api: api)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('cash_gift_mode_bulk')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('bulk_gift_total_budget_field')),
+      '10000',
+    );
+    await tester.enterText(
+      find.byKey(const Key('bulk_gift_per_person_field')),
+      '1000',
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Maximum Recipients: 10 people'),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(find.byKey(const Key('cash_gift_preview_btn')));
+    await tester.tap(find.byKey(const Key('cash_gift_preview_btn')));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.byKey(const Key('cash_gift_confirm_send_btn')));
+    await tester.tap(find.byKey(const Key('cash_gift_confirm_send_btn')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('cash_gift_pin_field')), '1234');
+    await tester.tap(find.byKey(const Key('cash_gift_confirm_pin_btn')));
+    await tester.pumpAndSettle();
+
+    expect(capturedBody?['totalBudget'], 10000);
+    expect(capturedBody?['amountPerPerson'], 1000);
+    expect(capturedBody?['maxRecipients'], 10);
+
+    expect(find.text('Campaign Dashboard & Receipt'), findsOneWidget);
+    expect(find.text('Total Gift Budget'), findsOneWidget);
+    expect(find.text('Remaining Balance'), findsOneWidget);
+    expect(find.text('Claimed Recipients (2)'), findsOneWidget);
+    expect(find.text('Musa Bello'), findsOneWidget);
+    expect(find.text('Zainab Umar'), findsOneWidget);
+    expect(find.byKey(const Key('gift_link_share_whatsapp_btn')), findsOneWidget);
+    expect(find.byKey(const Key('gift_link_share_sms_btn')), findsOneWidget);
   });
 }

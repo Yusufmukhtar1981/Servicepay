@@ -179,13 +179,13 @@ class _CashGiftDetailsScreenState extends State<CashGiftDetailsScreen> {
     }
   }
 
-  Future<void> _confirmCancelGiftLink(String reference) async {
+  Future<void> _confirmCancelGiftLink(String reference, num remainingBudget) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Cancel Gift Link?'),
-        content: const Text(
-          'This unclaimed Gift Link will be cancelled and the full amount will be refunded immediately to your ServicePay wallet.',
+        title: const Text('Cancel Cash Gift Link?'),
+        content: Text(
+          'This Gift Link will be cancelled and the remaining unused balance of ${_formatNgn(remainingBudget)} will be refunded immediately to your ServicePay wallet. Already claimed gifts will not be affected.',
         ),
         actions: [
           TextButton(
@@ -236,25 +236,53 @@ class _CashGiftDetailsScreenState extends State<CashGiftDetailsScreen> {
     }
   }
 
+  num _numVal(dynamic raw, [num fallback = 0]) {
+    if (raw is num) return raw;
+    return num.tryParse(raw?.toString() ?? '') ?? fallback;
+  }
+
   Widget _buildDetails(Map<String, dynamic> gift) {
-    final amount = (gift['amount'] is num)
-        ? gift['amount'] as num
-        : num.tryParse(gift['amount']?.toString() ?? '0') ?? 0;
+    final amount = _numVal(gift['amount']);
+    final maxRecipients = _numVal(gift['maxRecipients'], 1).toInt();
+    final isCampaign = gift['isCampaign'] == true || maxRecipients > 1;
+    final totalBudget = _numVal(gift['totalBudget'], amount);
+    final amountPerPerson = _numVal(gift['amountPerPerson'], amount);
+    final amountClaimed = _numVal(gift['amountClaimed']);
+    final remainingBudget = _numVal(gift['remainingBudget']);
+    final successfulClaimsCount =
+        _numVal(gift['successfulClaimsCount']).toInt();
+    final remainingRecipients = _numVal(gift['remainingRecipients']).toInt();
+    final refundedAmount = _numVal(gift['refundedAmount']);
+    final rawClaims = gift['claims'];
+    final claims = rawClaims is List
+        ? rawClaims
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
+        : <Map<String, dynamic>>[];
+
     final occasion = gift['occasion']?.toString() ?? 'Just Because';
     final isLink =
         (gift['deliveryMode']?.toString() ?? 'DIRECT').toUpperCase() == 'LINK';
+    final campaignStatus = (gift['campaignStatus']?.toString() ?? '').toUpperCase();
     final status = isLink
-        ? (gift['giftStatus']?.toString() ??
-                gift['status']?.toString() ??
-                'PENDING')
-            .toUpperCase()
+        ? (campaignStatus.isNotEmpty
+                ? campaignStatus
+                : (gift['giftStatus']?.toString() ??
+                        gift['status']?.toString() ??
+                        'ACTIVE')
+                    .toUpperCase())
         : (gift['status']?.toString() ?? 'SUCCESS').toUpperCase();
     final senderName = gift['senderName']?.toString() ?? '—';
     final recipientName =
         (gift['recipientName']?.toString().trim().isNotEmpty == true)
             ? gift['recipientName'].toString()
-            : (isLink ? 'Awaiting recipient claim' : '—');
-    final message = gift['message']?.toString().trim() ?? '';
+            : (isCampaign
+                ? '$successfulClaimsCount of $maxRecipients claimed'
+                : (isLink ? 'Awaiting recipient claim' : '—'));
+    final message = (gift['description']?.toString().trim().isNotEmpty == true)
+        ? gift['description'].toString().trim()
+        : (gift['message']?.toString().trim() ?? '');
     final reference = gift['reference']?.toString() ?? '—';
     final giftUrl = gift['giftUrl']?.toString().trim() ?? '';
     final shareText = (gift['shareText']?.toString().trim().isNotEmpty == true)
@@ -265,11 +293,13 @@ class _CashGiftDetailsScreenState extends State<CashGiftDetailsScreen> {
     final expiresAt = gift['expiresAt']?.toString();
     final claimedAt = gift['claimedAt']?.toString();
     final refundedAt = gift['refundedAt']?.toString();
+    final isActiveLink =
+        isLink && (status == 'ACTIVE' || status == 'PENDING');
 
     final Color statusColor = switch (status) {
-      'SUCCESS' || 'CLAIMED' => _emerald,
-      'REVERSED' || 'REFUNDED' => const Color(0xFFD97706),
-      'EXPIRED' => const Color(0xFFD97706),
+      'SUCCESS' || 'CLAIMED' || 'COMPLETED' => _emerald,
+      'ACTIVE' || 'PENDING' => const Color(0xFF2563EB),
+      'REVERSED' || 'REFUNDED' || 'EXPIRED' => const Color(0xFFD97706),
       'FAILED' || 'CANCELLED' => const Color(0xFFDC2626),
       _ => const Color(0xFF2563EB),
     };
@@ -389,9 +419,9 @@ class _CashGiftDetailsScreenState extends State<CashGiftDetailsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Transaction Receipt',
-                      style: TextStyle(
+                    Text(
+                      isCampaign ? 'Campaign Dashboard & Receipt' : 'Transaction Receipt',
+                      style: const TextStyle(
                         color: _ink,
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
@@ -399,20 +429,45 @@ class _CashGiftDetailsScreenState extends State<CashGiftDetailsScreen> {
                     ),
                     const Divider(height: 24),
                     _row('Sender Name', senderName),
-                    _row('Recipient Name', recipientName),
-                    _row('Amount', _formatNgn(amount)),
+                    if (isCampaign) ...[
+                      _row('Total Gift Budget', _formatNgn(totalBudget)),
+                      _row('Amount Per Person', _formatNgn(amountPerPerson)),
+                      _row('Total Amount Claimed', _formatNgn(amountClaimed),
+                          valueColor: _emerald),
+                      _row('Remaining Balance', _formatNgn(remainingBudget),
+                          valueColor: _forest),
+                      _row('Successful Claims',
+                          '$successfulClaimsCount / $maxRecipients'),
+                      _row('Remaining Recipients', '$remainingRecipients'),
+                      if (refundedAmount > 0)
+                        _row('Refunded Unused Balance',
+                            _formatNgn(refundedAmount),
+                            valueColor: const Color(0xFFD97706)),
+                    ] else ...[
+                      _row('Recipient Name', recipientName),
+                      _row('Amount', _formatNgn(amount)),
+                    ],
                     _row('Gift Occasion', occasion),
-                    _row('Personal Message',
+                    _row('Description / Message',
                         message.isEmpty ? 'No message attached' : message),
-                    _row('Date & Time', createdAt),
-                    if (isLink && expiresAt != null && expiresAt.isNotEmpty)
-                      _row('Link Expires', _formatDate(expiresAt)),
-                    if (isLink && claimedAt != null && claimedAt.isNotEmpty)
+                    _row('Created Date', createdAt),
+                    if (isLink)
+                      _row(
+                        'Expiry Date',
+                        (expiresAt != null && expiresAt.isNotEmpty)
+                            ? _formatDate(expiresAt)
+                            : 'No Expiry',
+                      ),
+                    if (!isCampaign && claimedAt != null && claimedAt.isNotEmpty)
                       _row('Claimed At', _formatDate(claimedAt)),
                     if (isLink && refundedAt != null && refundedAt.isNotEmpty)
                       _row('Refunded At', _formatDate(refundedAt)),
-                    _row('Transaction Status', status, valueColor: statusColor),
-                    if (isLink && giftUrl.isNotEmpty && status == 'PENDING') ...[
+                    _row(
+                      isCampaign ? 'Campaign Status' : 'Transaction Status',
+                      status,
+                      valueColor: statusColor,
+                    ),
+                    if (isActiveLink && giftUrl.isNotEmpty) ...[
                       const SizedBox(height: 12),
                       Container(
                         key: const Key('gift_link_share_card'),
@@ -507,16 +562,90 @@ class _CashGiftDetailsScreenState extends State<CashGiftDetailsScreen> {
                           ),
                           onPressed: _cancelling
                               ? null
-                              : () => _confirmCancelGiftLink(reference),
+                              : () => _confirmCancelGiftLink(
+                                    reference,
+                                    remainingBudget > 0 ? remainingBudget : amount,
+                                  ),
                           icon: const Icon(Icons.cancel_outlined, size: 18),
                           label: Text(
                             _cancelling
                                 ? 'Cancelling & Refunding...'
-                                : 'Cancel Gift Link & Refund to Wallet',
+                                : (isCampaign
+                                    ? 'Cancel Campaign & Refund ${_formatNgn(remainingBudget)}'
+                                    : 'Cancel Gift Link & Refund to Wallet'),
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                         ),
                       ),
+                    ],
+                    if (isLink && claims.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      const Divider(height: 1),
+                      const SizedBox(height: 14),
+                      Text(
+                        'Claimed Recipients (${claims.length})',
+                        key: const Key('claimed_recipients_section_title'),
+                        style: const TextStyle(
+                          color: _ink,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ...claims.map((claim) {
+                        final recName =
+                            claim['recipientName']?.toString().trim().isNotEmpty == true
+                                ? claim['recipientName'].toString()
+                                : 'ServicePay User';
+                        final recAmt = _numVal(claim['amount'], amountPerPerson);
+                        final recDate = _formatDate(claim['claimedAt']?.toString());
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FBF9),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFFD1E7DD)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.check_circle_rounded,
+                                  color: _emerald, size: 20),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      recName,
+                                      style: const TextStyle(
+                                        color: _ink,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    Text(
+                                      recDate,
+                                      style: const TextStyle(
+                                        color: _muted,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                _formatNgn(recAmt),
+                                style: const TextStyle(
+                                  color: _emerald,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }),
                     ],
                     const SizedBox(height: 8),
                     Container(

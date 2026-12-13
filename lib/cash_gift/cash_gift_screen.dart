@@ -2,14 +2,23 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'cash_gift_api.dart';
 import 'cash_gift_details_screen.dart';
 
+enum _CashGiftMode { direct, link, bulk }
+
 class ServicePayCashGiftScreen extends StatefulWidget {
-  const ServicePayCashGiftScreen({super.key, this.api});
+  const ServicePayCashGiftScreen({
+    super.key,
+    this.api,
+    this.initialClaimToken,
+  });
 
   final CashGiftApi? api;
+  final String? initialClaimToken;
 
   @override
   State<ServicePayCashGiftScreen> createState() =>
@@ -29,12 +38,17 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
 
   final TextEditingController _phoneCtrl = TextEditingController();
   final TextEditingController _amountCtrl = TextEditingController();
+  final TextEditingController _bulkBudgetCtrl = TextEditingController();
+  final TextEditingController _bulkPerPersonCtrl = TextEditingController();
   final TextEditingController _messageCtrl = TextEditingController();
   final TextEditingController _linkRecipientNameCtrl = TextEditingController();
   final TextEditingController _linkRecipientPhoneCtrl = TextEditingController();
 
-  bool _isGiftLinkMode = false;
-  int _linkExpiryDays = 7;
+  _CashGiftMode _mode = _CashGiftMode.direct;
+  int? _linkExpiryDays = 7; // null = No Expiry
+
+  bool get _isGiftLinkMode => _mode == _CashGiftMode.link;
+  bool get _isBulkMode => _mode == _CashGiftMode.bulk;
 
   bool _loadingConfig = true;
   bool _enabled = true;
@@ -61,6 +75,14 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
   void initState() {
     super.initState();
     _loadAll();
+    if (widget.initialClaimToken != null &&
+        widget.initialClaimToken!.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _openClaimDialog(initialToken: widget.initialClaimToken!.trim());
+        }
+      });
+    }
   }
 
   @override
@@ -68,6 +90,8 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
     _tabs.dispose();
     _phoneCtrl.dispose();
     _amountCtrl.dispose();
+    _bulkBudgetCtrl.dispose();
+    _bulkPerPersonCtrl.dispose();
     _messageCtrl.dispose();
     _linkRecipientNameCtrl.dispose();
     _linkRecipientPhoneCtrl.dispose();
@@ -155,9 +179,68 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
     }
   }
 
-  double? _parseAmount() {
-    final raw = _amountCtrl.text.replaceAll(',', '').trim();
+  double? _parseNumber(String text) {
+    final raw = text.replaceAll(',', '').trim();
     return double.tryParse(raw);
+  }
+
+  double? _parseAmount() => _parseNumber(_amountCtrl.text);
+
+  ({double? budget, double? perPerson, int? maxRecipients, String? error})
+      _evaluateBulkInputs() {
+    final budget = _parseNumber(_bulkBudgetCtrl.text);
+    final perPerson = _parseNumber(_bulkPerPersonCtrl.text);
+    if (budget == null || budget <= 0) {
+      return (
+        budget: budget,
+        perPerson: perPerson,
+        maxRecipients: null,
+        error: 'Enter a valid Total Gift Budget.',
+      );
+    }
+    if (perPerson == null || perPerson <= 0) {
+      return (
+        budget: budget,
+        perPerson: perPerson,
+        maxRecipients: null,
+        error: 'Enter a valid Gift Amount Per Person.',
+      );
+    }
+    if (perPerson > budget) {
+      return (
+        budget: budget,
+        perPerson: perPerson,
+        maxRecipients: null,
+        error: 'Gift Amount Per Person cannot exceed Total Gift Budget.',
+      );
+    }
+    final rawCount = budget / perPerson;
+    final rounded = rawCount.round();
+    final product = ((rounded * perPerson) * 100).round() / 100;
+    final normalizedBudget = (budget * 100).round() / 100;
+    if (rounded < 1 || product != normalizedBudget) {
+      return (
+        budget: budget,
+        perPerson: perPerson,
+        maxRecipients: null,
+        error:
+            'Total Gift Budget must equal Gift Amount Per Person × a whole number of recipients.',
+      );
+    }
+    if (rounded > 500) {
+      return (
+        budget: budget,
+        perPerson: perPerson,
+        maxRecipients: rounded,
+        error: 'Maximum number of recipients cannot exceed 500.',
+      );
+    }
+    return (
+      budget: budget,
+      perPerson: perPerson,
+      maxRecipients: rounded,
+      error: null,
+    );
   }
 
   String _formatNgn(num amount) {
@@ -169,6 +252,37 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
     return parts[1] == '00' ? '₦$whole' : '₦$whole.${parts[1]}';
   }
 
+  String _formatDateShort(String? raw) {
+    if (raw == null || raw.isEmpty) return 'No Expiry';
+    final dt = DateTime.tryParse(raw)?.toLocal();
+    if (dt == null) return raw;
+    final y = dt.year.toString();
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  Future<void> _shareExternal(String url, String shareText, String channel) async {
+    try {
+      if (channel == 'whatsapp') {
+        final uri = Uri.parse(
+            'https://wa.me/?text=${Uri.encodeComponent(shareText)}');
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else if (channel == 'sms') {
+        final uri = Uri.parse('sms:?body=${Uri.encodeComponent(shareText)}');
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else {
+        await SharePlus.instance.share(ShareParams(text: shareText));
+      }
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Gift Link copied to clipboard.')),
+      );
+    }
+  }
+
   Future<void> _openPreview() async {
     setState(() => _formError = null);
 
@@ -176,35 +290,84 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
       setState(() => _formError = _disabledMessage);
       return;
     }
-    if (!_isGiftLinkMode && _verifiedRecipient == null) {
-      await _verifyRecipient();
-      if (_verifiedRecipient == null) return;
-    }
-    final intendedPhone = _linkRecipientPhoneCtrl.text.trim();
-    if (_isGiftLinkMode && intendedPhone.isNotEmpty && intendedPhone.length != 11) {
-      setState(() => _formError =
-          'Optional recipient phone must be 11 digits or left blank.');
-      return;
-    }
-    final amount = _parseAmount();
-    if (amount == null || amount <= 0) {
-      setState(() => _formError = 'Enter a valid gift amount in NGN.');
-      return;
-    }
-    if (amount < _minAmount) {
-      setState(() => _formError =
-          'Minimum Cash Gift amount is ${_formatNgn(_minAmount)}.');
-      return;
-    }
-    if (amount > _maxAmount) {
-      setState(() => _formError =
-          'Maximum Cash Gift amount is ${_formatNgn(_maxAmount)}.');
-      return;
-    }
-    if (amount > _walletBalance) {
-      setState(() => _formError =
-          'Insufficient wallet balance. Available balance is ${_formatNgn(_walletBalance)}.');
-      return;
+
+    double totalAmount = 0;
+    double? amountPerPerson;
+    int? maxRecipients;
+    String recipientName = '';
+    String recipientPhone = '';
+
+    if (_isBulkMode) {
+      final eval = _evaluateBulkInputs();
+      if (eval.error != null ||
+          eval.budget == null ||
+          eval.perPerson == null ||
+          eval.maxRecipients == null) {
+        setState(() => _formError = eval.error ?? 'Check your campaign budget.');
+        return;
+      }
+      if (eval.perPerson! < _minAmount) {
+        setState(() => _formError =
+            'Minimum Cash Gift amount per person is ${_formatNgn(_minAmount)}.');
+        return;
+      }
+      if (eval.perPerson! > _maxAmount) {
+        setState(() => _formError =
+            'Maximum Cash Gift amount per person is ${_formatNgn(_maxAmount)}.');
+        return;
+      }
+      if (eval.budget! > _walletBalance) {
+        setState(() => _formError =
+            'Insufficient wallet balance. Available balance is ${_formatNgn(_walletBalance)}.');
+        return;
+      }
+      totalAmount = eval.budget!;
+      amountPerPerson = eval.perPerson!;
+      maxRecipients = eval.maxRecipients!;
+      recipientName =
+          'Up to $maxRecipients recipients (${_formatNgn(amountPerPerson)} each)';
+    } else {
+      if (!_isGiftLinkMode && _verifiedRecipient == null) {
+        await _verifyRecipient();
+        if (_verifiedRecipient == null) return;
+      }
+      final intendedPhone = _linkRecipientPhoneCtrl.text.trim();
+      if (_isGiftLinkMode &&
+          intendedPhone.isNotEmpty &&
+          intendedPhone.length != 11) {
+        setState(() => _formError =
+            'Optional recipient phone must be 11 digits or left blank.');
+        return;
+      }
+      final amount = _parseAmount();
+      if (amount == null || amount <= 0) {
+        setState(() => _formError = 'Enter a valid gift amount in NGN.');
+        return;
+      }
+      if (amount < _minAmount) {
+        setState(() => _formError =
+            'Minimum Cash Gift amount is ${_formatNgn(_minAmount)}.');
+        return;
+      }
+      if (amount > _maxAmount) {
+        setState(() => _formError =
+            'Maximum Cash Gift amount is ${_formatNgn(_maxAmount)}.');
+        return;
+      }
+      if (amount > _walletBalance) {
+        setState(() => _formError =
+            'Insufficient wallet balance. Available balance is ${_formatNgn(_walletBalance)}.');
+        return;
+      }
+      totalAmount = amount;
+      recipientName = _isGiftLinkMode
+          ? (_linkRecipientNameCtrl.text.trim().isNotEmpty
+              ? _linkRecipientNameCtrl.text.trim()
+              : 'Anyone with your Gift Link')
+          : (_verifiedRecipient!['fullName']?.toString() ?? '');
+      recipientPhone = _isGiftLinkMode
+          ? intendedPhone
+          : (_verifiedRecipient!['phone']?.toString() ?? '');
     }
 
     if (!mounted) return;
@@ -213,18 +376,15 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
       MaterialPageRoute<Map<String, dynamic>>(
         builder: (_) => _CashGiftPreviewScreen(
           api: _api,
-          isGiftLink: _isGiftLinkMode,
+          isGiftLink: _isGiftLinkMode || _isBulkMode,
+          isBulkCampaign: _isBulkMode,
+          amountPerPerson: amountPerPerson,
+          maxRecipients: maxRecipients,
           expiryDays: _linkExpiryDays,
-          recipientName: _isGiftLinkMode
-              ? (_linkRecipientNameCtrl.text.trim().isNotEmpty
-                  ? _linkRecipientNameCtrl.text.trim()
-                  : 'Anyone with your Gift Link')
-              : (_verifiedRecipient!['fullName']?.toString() ?? ''),
-          recipientPhone: _isGiftLinkMode
-              ? intendedPhone
-              : (_verifiedRecipient!['phone']?.toString() ?? ''),
+          recipientName: recipientName,
+          recipientPhone: recipientPhone,
           senderName: _senderName,
-          amount: amount,
+          amount: totalAmount,
           walletBalance: _walletBalance,
           occasion: _selectedOccasion,
           message: _messageCtrl.text.trim(),
@@ -236,6 +396,8 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
     if (sentGift != null && mounted) {
       _phoneCtrl.clear();
       _amountCtrl.clear();
+      _bulkBudgetCtrl.clear();
+      _bulkPerPersonCtrl.clear();
       _messageCtrl.clear();
       _linkRecipientNameCtrl.clear();
       _linkRecipientPhoneCtrl.clear();
@@ -253,10 +415,13 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
     }
   }
 
-  Future<void> _openClaimDialog() async {
+  Future<void> _openClaimDialog({String? initialToken}) async {
     final claimedGift = await showDialog<Map<String, dynamic>>(
       context: context,
-      builder: (_) => _ClaimGiftLinkDialog(api: _api),
+      builder: (_) => _ClaimGiftLinkDialog(
+        api: _api,
+        initialToken: initialToken,
+      ),
     );
     if (claimedGift != null && mounted) {
       await _loadAll();
@@ -465,14 +630,16 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
                         ChoiceChip(
                           key: const Key('cash_gift_mode_direct'),
                           label: const Text('Send Direct'),
-                          selected: !_isGiftLinkMode,
+                          selected: _mode == _CashGiftMode.direct,
                           selectedColor: _forest,
                           labelStyle: TextStyle(
-                            color: !_isGiftLinkMode ? Colors.white : _ink,
+                            color: _mode == _CashGiftMode.direct
+                                ? Colors.white
+                                : _ink,
                             fontWeight: FontWeight.w700,
                           ),
                           onSelected: (_) => setState(() {
-                            _isGiftLinkMode = false;
+                            _mode = _CashGiftMode.direct;
                             _formError = null;
                           }),
                         ),
@@ -481,24 +648,254 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
                           avatar: Icon(
                             Icons.link_rounded,
                             size: 16,
-                            color: _isGiftLinkMode ? Colors.white : _forest,
+                            color: _mode == _CashGiftMode.link
+                                ? Colors.white
+                                : _forest,
                           ),
                           label: const Text('Create Gift Link'),
-                          selected: _isGiftLinkMode,
+                          selected: _mode == _CashGiftMode.link,
                           selectedColor: _emerald,
                           labelStyle: TextStyle(
-                            color: _isGiftLinkMode ? Colors.white : _ink,
+                            color: _mode == _CashGiftMode.link
+                                ? Colors.white
+                                : _ink,
                             fontWeight: FontWeight.w700,
                           ),
                           onSelected: (_) => setState(() {
-                            _isGiftLinkMode = true;
+                            _mode = _CashGiftMode.link;
+                            _formError = null;
+                          }),
+                        ),
+                        ChoiceChip(
+                          key: const Key('cash_gift_mode_bulk'),
+                          avatar: Icon(
+                            Icons.groups_rounded,
+                            size: 16,
+                            color: _mode == _CashGiftMode.bulk
+                                ? Colors.white
+                                : _forest,
+                          ),
+                          label: const Text('Bulk Campaign'),
+                          selected: _mode == _CashGiftMode.bulk,
+                          selectedColor: _emerald,
+                          labelStyle: TextStyle(
+                            color: _mode == _CashGiftMode.bulk
+                                ? Colors.white
+                                : _ink,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          onSelected: (_) => setState(() {
+                            _mode = _CashGiftMode.bulk;
                             _formError = null;
                           }),
                         ),
                       ],
                     ),
                     const SizedBox(height: 16),
-                    if (_isGiftLinkMode) ...[
+                    if (_isBulkMode) ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: _mintSoft,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFBBF7D0)),
+                        ),
+                        child: const Text(
+                          'Create one secure Cash Gift Link for multiple recipients. Share it via WhatsApp or SMS — each person claims once directly into their ServicePay wallet. Unused funds are refunded if you cancel or when it expires.',
+                          style: TextStyle(
+                            color: _forest,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        key: const Key('bulk_gift_total_budget_field'),
+                        controller: _bulkBudgetCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        cursorColor: _forest,
+                        onChanged: (_) => setState(() {}),
+                        style: const TextStyle(
+                          color: _ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: 'Total Gift Budget (NGN)',
+                          labelStyle: const TextStyle(
+                            color: _forest,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          prefixText: '₦ ',
+                          prefixStyle: const TextStyle(
+                            color: _forest,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          ),
+                          hintText: '10,000',
+                          hintStyle: const TextStyle(color: Color(0xFF475569)),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FBF9),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                                const BorderSide(color: Color(0xFF94A3B8)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                                const BorderSide(color: Color(0xFF94A3B8)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                                const BorderSide(color: _forest, width: 1.8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        key: const Key('bulk_gift_per_person_field'),
+                        controller: _bulkPerPersonCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        cursorColor: _forest,
+                        onChanged: (_) => setState(() {}),
+                        style: const TextStyle(
+                          color: _ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: 'Gift Amount Per Person (NGN)',
+                          labelStyle: const TextStyle(
+                            color: _forest,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          prefixText: '₦ ',
+                          prefixStyle: const TextStyle(
+                            color: _forest,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 16,
+                          ),
+                          hintText: '1,000',
+                          hintStyle: const TextStyle(color: Color(0xFF475569)),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FBF9),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                                const BorderSide(color: Color(0xFF94A3B8)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                                const BorderSide(color: Color(0xFF94A3B8)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide:
+                                const BorderSide(color: _forest, width: 1.8),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Builder(
+                        builder: (_) {
+                          final eval = _evaluateBulkInputs();
+                          final valid = eval.error == null &&
+                              eval.maxRecipients != null &&
+                              eval.budget != null &&
+                              eval.perPerson != null;
+                          final hasAnyInput =
+                              _bulkBudgetCtrl.text.trim().isNotEmpty ||
+                                  _bulkPerPersonCtrl.text.trim().isNotEmpty;
+                          return Container(
+                            key: const Key('bulk_gift_recipient_summary'),
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(
+                              color: valid
+                                  ? _mintSoft
+                                  : (hasAnyInput
+                                      ? const Color(0xFFFEF2F2)
+                                      : const Color(0xFFF8FBF9)),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: valid
+                                    ? const Color(0xFF86EFAC)
+                                    : (hasAnyInput
+                                        ? const Color(0xFFFECACA)
+                                        : const Color(0xFFD1E7DD)),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  valid
+                                      ? Icons.groups_rounded
+                                      : Icons.calculate_outlined,
+                                  color: valid
+                                      ? _emerald
+                                      : (hasAnyInput
+                                          ? const Color(0xFFDC2626)
+                                          : _forest),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    valid
+                                        ? 'Maximum Recipients: ${eval.maxRecipients} people (${_formatNgn(eval.perPerson!)} × ${eval.maxRecipients} = ${_formatNgn(eval.budget!)})'
+                                        : (hasAnyInput
+                                            ? (eval.error ??
+                                                'Enter Total Budget and Amount Per Person.')
+                                            : 'Maximum Number of Recipients will be calculated automatically.'),
+                                    style: TextStyle(
+                                      color: valid
+                                          ? _forest
+                                          : (hasAnyInput
+                                              ? const Color(0xFF991B1B)
+                                              : _muted),
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Optional Expiry Date',
+                        style: TextStyle(
+                          color: _ink,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: <int?>[null, 3, 7, 14, 30].map((d) {
+                          final sel = _linkExpiryDays == d;
+                          return ChoiceChip(
+                            label: Text(d == null ? 'No Expiry' : '$d Days'),
+                            selected: sel,
+                            selectedColor: _emerald,
+                            labelStyle: TextStyle(
+                              color: sel ? Colors.white : _ink,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            onSelected: (_) =>
+                                setState(() => _linkExpiryDays = d),
+                          );
+                        }).toList(),
+                      ),
+                    ] else if (_isGiftLinkMode) ...[
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
@@ -748,6 +1145,7 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
                       ),
                     ],
                     ],
+                    if (!_isBulkMode) ...[
                     const SizedBox(height: 18),
                     const Text(
                       'Gift Amount (NGN)',
@@ -806,6 +1204,7 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
                           )
                           .toList(),
                     ),
+                    ],
                     const SizedBox(height: 18),
                     const Text(
                       'Select Gift Occasion',
@@ -902,6 +1301,11 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
     );
   }
 
+  num _numVal(dynamic raw, [num fallback = 0]) {
+    if (raw is num) return raw;
+    return num.tryParse(raw?.toString() ?? '') ?? fallback;
+  }
+
   Widget _buildGiftList(
     List<Map<String, dynamic>> gifts, {
     required String emptyLabel,
@@ -939,42 +1343,71 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
       child: ListView.separated(
         padding: const EdgeInsets.all(16),
         itemCount: gifts.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        separatorBuilder: (_, __) => const SizedBox(height: 12),
         itemBuilder: (context, index) {
           final gift = gifts[index];
           final direction = gift['direction']?.toString() ?? 'SENT';
           final isReceived = direction == 'RECEIVED';
-          final amount = (gift['amount'] is num)
-              ? gift['amount'] as num
-              : num.tryParse(gift['amount']?.toString() ?? '0') ?? 0;
+          final amount = _numVal(gift['amount']);
           final occasion = gift['occasion']?.toString() ?? 'Just Because';
           final isLink =
               (gift['deliveryMode']?.toString() ?? 'DIRECT').toUpperCase() ==
                   'LINK';
+          final maxRecipients = _numVal(gift['maxRecipients'], 1).toInt();
+          final isCampaign = gift['isCampaign'] == true || maxRecipients > 1;
+          final totalBudget = _numVal(gift['totalBudget'], amount);
+          final amountPerPerson = _numVal(gift['amountPerPerson'], amount);
+          final amountClaimed = _numVal(gift['amountClaimed']);
+          final remainingBudget = _numVal(gift['remainingBudget']);
+          final successfulClaims =
+              _numVal(gift['successfulClaimsCount']).toInt();
+          final remainingRecipients =
+              _numVal(gift['remainingRecipients']).toInt();
+          final campaignStatus =
+              (gift['campaignStatus']?.toString() ?? '').toUpperCase();
+          final status = isLink
+              ? (campaignStatus.isNotEmpty
+                      ? campaignStatus
+                      : (gift['giftStatus']?.toString() ??
+                              gift['status']?.toString() ??
+                              'ACTIVE')
+                          .toUpperCase())
+              : (gift['status']?.toString() ?? 'SUCCESS').toUpperCase();
           final rawRecipient = gift['recipientName']?.toString().trim() ?? '';
           final counterparty = isReceived
               ? (gift['senderName']?.toString() ?? 'Sender')
-              : (rawRecipient.isNotEmpty
-                  ? rawRecipient
-                  : (isLink ? 'Gift Link (Unclaimed)' : 'Recipient'));
-          final status = isLink
-              ? (gift['giftStatus']?.toString() ??
-                      gift['status']?.toString() ??
-                      'PENDING')
-                  .toUpperCase()
-              : (gift['status']?.toString() ?? 'SUCCESS').toUpperCase();
+              : (isCampaign
+                  ? 'Bulk Campaign ($maxRecipients × ${_formatNgn(amountPerPerson)})'
+                  : (rawRecipient.isNotEmpty
+                      ? rawRecipient
+                      : (isLink ? 'Gift Link (Unclaimed)' : 'Recipient')));
+          final giftUrl = gift['giftUrl']?.toString().trim() ?? '';
+          final shareText =
+              (gift['shareText']?.toString().trim().isNotEmpty == true)
+                  ? gift['shareText'].toString()
+                  : 'Claim your ServicePay Cash Gift: $giftUrl';
+          final isActiveLink =
+              isLink && !isReceived && (status == 'ACTIVE' || status == 'PENDING');
+          final Color statusColor = switch (status) {
+            'SUCCESS' || 'CLAIMED' || 'COMPLETED' => _emerald,
+            'ACTIVE' || 'PENDING' => const Color(0xFF2563EB),
+            'EXPIRED' || 'REFUNDED' || 'REVERSED' => const Color(0xFFD97706),
+            _ => const Color(0xFFDC2626),
+          };
 
           return Material(
             color: Colors.white,
             borderRadius: BorderRadius.circular(16),
             child: InkWell(
               borderRadius: BorderRadius.circular(16),
-              onTap: () {
-                Navigator.of(context).push<void>(
+              onTap: () async {
+                await Navigator.of(context).push<void>(
                   MaterialPageRoute<void>(
-                    builder: (_) => CashGiftDetailsScreen(gift: gift, api: _api),
+                    builder: (_) =>
+                        CashGiftDetailsScreen(gift: gift, api: _api),
                   ),
                 );
+                if (mounted) _loadAll();
               },
               child: Container(
                 padding: const EdgeInsets.all(16),
@@ -982,53 +1415,181 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
                   borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: const Color(0xFFD1E7DD)),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        color: _mintSoft,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        _occasionIcon(occasion),
-                        color: _forest,
-                      ),
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: _mintSoft,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Icon(
+                            isCampaign
+                                ? Icons.groups_rounded
+                                : _occasionIcon(occasion),
+                            color: _forest,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${isReceived ? "From" : (isCampaign ? "" : "To ")}$counterparty',
+                                style: const TextStyle(
+                                  color: _ink,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: statusColor.withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      status,
+                                      style: TextStyle(
+                                        color: statusColor,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: Text(
+                                      '$occasion • ${_formatDateShort(gift['createdAt']?.toString())}',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: _muted,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          '${isReceived ? "+" : "-"}${_formatNgn(amount)}',
+                          style: TextStyle(
+                            color: isReceived ? _emerald : _forest,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    if (isCampaign && !isReceived) ...[
+                      const SizedBox(height: 12),
+                      LinearProgressIndicator(
+                        value: maxRecipients > 0
+                            ? (successfulClaims / maxRecipients).clamp(0.0, 1.0)
+                            : 0,
+                        backgroundColor: const Color(0xFFE2E8F0),
+                        color: _emerald,
+                        minHeight: 6,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 4,
                         children: [
                           Text(
-                            '${isReceived ? "From" : "To"} $counterparty',
+                            'Budget: ${_formatNgn(totalBudget)}',
                             style: const TextStyle(
-                              color: _ink,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 15,
-                            ),
+                                color: _ink,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700),
                           ),
-                          const SizedBox(height: 4),
                           Text(
-                            '${isLink ? "Gift Link • " : ""}$occasion • $status',
+                            'Claimed: ${_formatNgn(amountClaimed)} ($successfulClaims/$maxRecipients)',
                             style: const TextStyle(
-                              color: _muted,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
+                                color: _emerald,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            'Remaining: ${_formatNgn(remainingBudget)} ($remainingRecipients left)',
+                            style: const TextStyle(
+                                color: _muted,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            'Expires: ${_formatDateShort(gift['expiresAt']?.toString())}',
+                            style: const TextStyle(
+                                color: _muted,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600),
                           ),
                         ],
                       ),
-                    ),
-                    Text(
-                      '${isReceived ? "+" : "-"}${_formatNgn(amount)}',
-                      style: TextStyle(
-                        color: isReceived ? _emerald : _forest,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
+                    ],
+                    if (isActiveLink && giftUrl.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          ActionChip(
+                            backgroundColor: _mintSoft,
+                            avatar: const Icon(Icons.chat_rounded,
+                                size: 15, color: _emerald),
+                            label: const Text('WhatsApp',
+                                style: TextStyle(
+                                    color: _forest,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700)),
+                            onPressed: () => _shareExternal(
+                                giftUrl, shareText, 'whatsapp'),
+                          ),
+                          ActionChip(
+                            backgroundColor: _mintSoft,
+                            avatar: const Icon(Icons.sms_outlined,
+                                size: 15, color: _forest),
+                            label: const Text('SMS',
+                                style: TextStyle(
+                                    color: _forest,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700)),
+                            onPressed: () =>
+                                _shareExternal(giftUrl, shareText, 'sms'),
+                          ),
+                          ActionChip(
+                            backgroundColor: _mintSoft,
+                            avatar: const Icon(Icons.copy_rounded,
+                                size: 15, color: _forest),
+                            label: const Text('Copy',
+                                style: TextStyle(
+                                    color: _forest,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700)),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: giftUrl));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: Text('Gift Link copied.')),
+                              );
+                            },
+                          ),
+                        ],
                       ),
-                    ),
+                    ],
                   ],
                 ),
               ),
@@ -1044,6 +1605,9 @@ class _CashGiftPreviewScreen extends StatefulWidget {
   const _CashGiftPreviewScreen({
     required this.api,
     this.isGiftLink = false,
+    this.isBulkCampaign = false,
+    this.amountPerPerson,
+    this.maxRecipients,
     this.expiryDays = 7,
     required this.recipientName,
     required this.recipientPhone,
@@ -1057,7 +1621,10 @@ class _CashGiftPreviewScreen extends StatefulWidget {
 
   final CashGiftApi api;
   final bool isGiftLink;
-  final int expiryDays;
+  final bool isBulkCampaign;
+  final double? amountPerPerson;
+  final int? maxRecipients;
+  final int? expiryDays;
   final String recipientName;
   final String recipientPhone;
   final String senderName;
@@ -1108,16 +1675,25 @@ class _CashGiftPreviewScreenState extends State<_CashGiftPreviewScreen> {
     try {
       final res = widget.isGiftLink
           ? await widget.api.createGiftLink(
-              amount: widget.amount,
+              amount: widget.isBulkCampaign ? null : widget.amount,
+              totalBudget: widget.isBulkCampaign ? widget.amount : null,
+              amountPerPerson: widget.isBulkCampaign
+                  ? widget.amountPerPerson
+                  : null,
+              maxRecipients:
+                  widget.isBulkCampaign ? widget.maxRecipients : null,
               occasion: widget.occasion,
               message: widget.message,
               pin: pin,
               idempotencyKey: widget.idempotencyKey,
-              intendedRecipientPhone: widget.recipientPhone,
-              intendedRecipientName: widget.recipientName == 'Anyone with your Gift Link'
+              intendedRecipientPhone:
+                  widget.isBulkCampaign ? '' : widget.recipientPhone,
+              intendedRecipientName: widget.isBulkCampaign ||
+                      widget.recipientName == 'Anyone with your Gift Link'
                   ? ''
                   : widget.recipientName,
               expiryDays: widget.expiryDays,
+              noExpiry: widget.expiryDays == null,
             )
           : await widget.api.sendGift(
               recipientPhone: widget.recipientPhone,
@@ -1319,13 +1895,19 @@ class _CashGiftPreviewScreenState extends State<_CashGiftPreviewScreen> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label,
               style: const TextStyle(color: Color(0xFF4B6359), fontSize: 13)),
-          Text(value,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
               style: const TextStyle(
-                  color: _ink, fontWeight: FontWeight.w700, fontSize: 14)),
+                  color: _ink, fontWeight: FontWeight.w700, fontSize: 14),
+            ),
+          ),
         ],
       ),
     );
@@ -1409,9 +1991,13 @@ class _CashGiftPinDialogState extends State<_CashGiftPinDialog> {
 }
 
 class _ClaimGiftLinkDialog extends StatefulWidget {
-  const _ClaimGiftLinkDialog({required this.api});
+  const _ClaimGiftLinkDialog({
+    required this.api,
+    this.initialToken,
+  });
 
   final CashGiftApi api;
+  final String? initialToken;
 
   @override
   State<_ClaimGiftLinkDialog> createState() => _ClaimGiftLinkDialogState();
@@ -1419,19 +2005,27 @@ class _ClaimGiftLinkDialog extends StatefulWidget {
 
 class _ClaimGiftLinkDialogState extends State<_ClaimGiftLinkDialog> {
   final TextEditingController _linkCtrl = TextEditingController();
-  final TextEditingController _otpCtrl = TextEditingController();
   final String _claimKey = CashGiftApi.generateIdempotencyKey();
 
   Map<String, dynamic>? _preview;
-  bool _otpSent = false;
   bool _busy = false;
   String? _statusMessage;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.initialToken != null && widget.initialToken!.trim().isNotEmpty) {
+      _linkCtrl.text = widget.initialToken!.trim();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadPreview();
+      });
+    }
+  }
+
+  @override
   void dispose() {
     _linkCtrl.dispose();
-    _otpCtrl.dispose();
     super.dispose();
   }
 
@@ -1462,43 +2056,15 @@ class _ClaimGiftLinkDialogState extends State<_ClaimGiftLinkDialog> {
     }
   }
 
-  Future<void> _requestOtp() async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final res = await widget.api.requestGiftLinkClaimOtp(_linkCtrl.text.trim());
-      if (!mounted) return;
-      setState(() {
-        _otpSent = true;
-        _statusMessage =
-            res['message']?.toString() ?? 'Verification code sent.';
-        _busy = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _busy = false;
-      });
-    }
-  }
-
   Future<void> _claim() async {
-    final code = _otpCtrl.text.trim();
-    if (code.length != 6) {
-      setState(() => _error = 'Enter the 6-digit verification code.');
-      return;
-    }
     setState(() {
       _busy = true;
       _error = null;
+      _statusMessage = 'Crediting your ServicePay wallet...';
     });
     try {
       final res = await widget.api.claimGiftLink(
         tokenOrUrl: _linkCtrl.text.trim(),
-        otpCode: code,
         claimIdempotencyKey: _claimKey,
       );
       if (!mounted) return;
@@ -1513,6 +2079,7 @@ class _ClaimGiftLinkDialogState extends State<_ClaimGiftLinkDialog> {
       if (!mounted) return;
       setState(() {
         _error = e.toString();
+        _statusMessage = null;
         _busy = false;
       });
     }
@@ -1521,6 +2088,8 @@ class _ClaimGiftLinkDialogState extends State<_ClaimGiftLinkDialog> {
   @override
   Widget build(BuildContext context) {
     final claimable = _preview?['claimable'] == true;
+    final isCampaign = _preview?['isCampaign'] == true;
+    final amountDisplay = _preview?['amountPerPerson'] ?? _preview?['amount'];
     return AlertDialog(
       title: const Text('Claim ServicePay Gift Link'),
       content: SingleChildScrollView(
@@ -1553,24 +2122,21 @@ class _ClaimGiftLinkDialogState extends State<_ClaimGiftLinkDialog> {
                       'From: ${_preview!['senderName']}',
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
-                    Text('Amount: ₦${_preview!['amount']} • ${_preview!['occasion']}'),
-                    Text('Status: ${_preview!['giftStatus']}'),
+                    Text('Amount: ₦$amountDisplay • ${_preview!['occasion']}'),
+                    if (isCampaign)
+                      Text(
+                        'Available: ${_preview!['remainingRecipients']} of ${_preview!['maxRecipients']} gifts left',
+                        style: const TextStyle(
+                          color: Color(0xFF0F3D2E),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    Text(
+                      'Status: ${_preview!['campaignStatus'] ?? _preview!['giftStatus']}',
+                    ),
                     if ((_preview!['message']?.toString() ?? '').isNotEmpty)
                       Text('"${_preview!['message']}"'),
                   ],
-                ),
-              ),
-            ],
-            if (_otpSent) ...[
-              const SizedBox(height: 12),
-              TextField(
-                key: const Key('claim_gift_link_otp_input'),
-                controller: _otpCtrl,
-                keyboardType: TextInputType.number,
-                maxLength: 6,
-                decoration: const InputDecoration(
-                  labelText: '6-Digit Verification Code',
-                  border: OutlineInputBorder(),
                 ),
               ),
             ],
@@ -1602,13 +2168,7 @@ class _ClaimGiftLinkDialogState extends State<_ClaimGiftLinkDialog> {
             onPressed: _busy ? null : _loadPreview,
             child: const Text('Check Gift Link'),
           )
-        else if (claimable && !_otpSent)
-          ElevatedButton(
-            key: const Key('claim_gift_link_send_otp_btn'),
-            onPressed: _busy ? null : _requestOtp,
-            child: const Text('Verify Phone & Claim'),
-          )
-        else if (claimable && _otpSent)
+        else if (claimable)
           ElevatedButton(
             key: const Key('claim_gift_link_submit_btn'),
             style: ElevatedButton.styleFrom(

@@ -55,7 +55,7 @@ class CashGiftApi {
 
   Future<Map<String, String>> _headers() async {
     final token = _tokenLoader != null
-        ? await _tokenLoader!()
+        ? await _tokenLoader()
         : await SessionStore.readToken();
     return <String, String>{
       'Content-Type': 'application/json',
@@ -199,33 +199,47 @@ class CashGiftApi {
   }
 
   Future<Map<String, dynamic>> createGiftLink({
-    required double amount,
+    double? amount,
+    double? totalBudget,
+    double? amountPerPerson,
+    int? maxRecipients,
     required String occasion,
     required String message,
     required String pin,
     required String idempotencyKey,
     String intendedRecipientPhone = '',
     String intendedRecipientName = '',
-    int expiryDays = 7,
+    int? expiryDays = 7,
+    DateTime? expiresAt,
+    bool noExpiry = false,
   }) async {
     final headers = await _headers();
     headers['Idempotency-Key'] = idempotencyKey;
+    final payload = <String, dynamic>{
+      'occasion': occasion,
+      'message': message.trim(),
+      'description': message.trim(),
+      'pin': pin.trim(),
+      'idempotencyKey': idempotencyKey,
+      if (amount != null) 'amount': amount,
+      if (totalBudget != null) 'totalBudget': totalBudget,
+      if (amountPerPerson != null) 'amountPerPerson': amountPerPerson,
+      if (maxRecipients != null) 'maxRecipients': maxRecipients,
+      if (noExpiry) 'noExpiry': true,
+      if (!noExpiry && expiresAt != null)
+        'expiresAt': expiresAt.toUtc().toIso8601String(),
+      if (!noExpiry && expiresAt == null && expiryDays != null)
+        'expiryDays': expiryDays,
+      if (intendedRecipientPhone.trim().isNotEmpty)
+        'intendedRecipientPhone': intendedRecipientPhone.trim(),
+      if (intendedRecipientName.trim().isNotEmpty)
+        'intendedRecipientName': intendedRecipientName.trim(),
+    };
     final res = await _client
         .post(
           Uri.parse('$_baseUrl/cash-gifts/links'),
           headers: headers,
-          body: jsonEncode(<String, dynamic>{
-            'amount': amount,
-            'occasion': occasion,
-            'message': message.trim(),
-            'pin': pin.trim(),
-            'idempotencyKey': idempotencyKey,
-            'expiryDays': expiryDays,
-            if (intendedRecipientPhone.trim().isNotEmpty)
-              'intendedRecipientPhone': intendedRecipientPhone.trim(),
-            if (intendedRecipientName.trim().isNotEmpty)
-              'intendedRecipientName': intendedRecipientName.trim(),
-          }),
+          body: jsonEncode(payload),
         )
         .timeout(const Duration(seconds: 35));
     return _decode(res);
@@ -248,22 +262,8 @@ class CashGiftApi {
         : <String, dynamic>{};
   }
 
-  Future<Map<String, dynamic>> requestGiftLinkClaimOtp(String tokenOrUrl) async {
-    final token = extractTokenFromInput(tokenOrUrl);
-    final res = await _client
-        .post(
-          Uri.parse(
-            '$_baseUrl/cash-gifts/links/${Uri.encodeComponent(token)}/claim/request-otp',
-          ),
-          headers: await _headers(),
-        )
-        .timeout(const Duration(seconds: 25));
-    return _decode(res);
-  }
-
   Future<Map<String, dynamic>> claimGiftLink({
     required String tokenOrUrl,
-    required String otpCode,
     required String claimIdempotencyKey,
   }) async {
     final token = extractTokenFromInput(tokenOrUrl);
@@ -274,7 +274,6 @@ class CashGiftApi {
           Uri.parse('$_baseUrl/cash-gifts/links/${Uri.encodeComponent(token)}/claim'),
           headers: headers,
           body: jsonEncode(<String, dynamic>{
-            'otpCode': otpCode.trim(),
             'claimIdempotencyKey': claimIdempotencyKey,
           }),
         )
