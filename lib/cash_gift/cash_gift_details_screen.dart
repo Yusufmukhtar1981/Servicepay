@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'cash_gift_api.dart';
 
@@ -31,6 +33,7 @@ class _CashGiftDetailsScreenState extends State<CashGiftDetailsScreen> {
   late final CashGiftApi _api = widget.api ?? CashGiftApi();
   Map<String, dynamic>? _gift;
   bool _loading = false;
+  bool _cancelling = false;
   String? _error;
 
   @override
@@ -155,22 +158,119 @@ class _CashGiftDetailsScreenState extends State<CashGiftDetailsScreen> {
     );
   }
 
+  Future<void> _shareExternal(String url, String shareText, String channel) async {
+    try {
+      if (channel == 'whatsapp') {
+        final uri = Uri.parse(
+            'https://wa.me/?text=${Uri.encodeComponent(shareText)}');
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else if (channel == 'sms') {
+        final uri = Uri.parse('sms:?body=${Uri.encodeComponent(shareText)}');
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else {
+        await SharePlus.instance.share(ShareParams(text: shareText));
+      }
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: url));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Gift Link copied to clipboard.')),
+      );
+    }
+  }
+
+  Future<void> _confirmCancelGiftLink(String reference) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Cancel Gift Link?'),
+        content: const Text(
+          'This unclaimed Gift Link will be cancelled and the full amount will be refunded immediately to your ServicePay wallet.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep Active'),
+          ),
+          ElevatedButton(
+            key: const Key('confirm_cancel_gift_link_btn'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Cancel & Refund'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _cancelling = true);
+    try {
+      final res = await _api.cancelGiftLink(reference);
+      if (!mounted) return;
+      final data = res['data'] is Map
+          ? Map<String, dynamic>.from(res['data'] as Map)
+          : <String, dynamic>{};
+      final updated = data['gift'] is Map
+          ? Map<String, dynamic>.from(data['gift'] as Map)
+          : _gift;
+      setState(() {
+        _gift = updated;
+        _cancelling = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res['message']?.toString() ??
+                'Gift Link cancelled and refunded to your wallet.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _cancelling = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    }
+  }
+
   Widget _buildDetails(Map<String, dynamic> gift) {
     final amount = (gift['amount'] is num)
         ? gift['amount'] as num
         : num.tryParse(gift['amount']?.toString() ?? '0') ?? 0;
     final occasion = gift['occasion']?.toString() ?? 'Just Because';
-    final status = (gift['status']?.toString() ?? 'SUCCESS').toUpperCase();
+    final isLink =
+        (gift['deliveryMode']?.toString() ?? 'DIRECT').toUpperCase() == 'LINK';
+    final status = isLink
+        ? (gift['giftStatus']?.toString() ??
+                gift['status']?.toString() ??
+                'PENDING')
+            .toUpperCase()
+        : (gift['status']?.toString() ?? 'SUCCESS').toUpperCase();
     final senderName = gift['senderName']?.toString() ?? '—';
-    final recipientName = gift['recipientName']?.toString() ?? '—';
+    final recipientName =
+        (gift['recipientName']?.toString().trim().isNotEmpty == true)
+            ? gift['recipientName'].toString()
+            : (isLink ? 'Awaiting recipient claim' : '—');
     final message = gift['message']?.toString().trim() ?? '';
     final reference = gift['reference']?.toString() ?? '—';
+    final giftUrl = gift['giftUrl']?.toString().trim() ?? '';
+    final shareText = (gift['shareText']?.toString().trim().isNotEmpty == true)
+        ? gift['shareText'].toString()
+        : 'Claim your ServicePay Cash Gift: $giftUrl';
+    final canCancel = gift['canCancel'] == true;
     final createdAt = _formatDate(gift['createdAt']?.toString());
+    final expiresAt = gift['expiresAt']?.toString();
+    final claimedAt = gift['claimedAt']?.toString();
+    final refundedAt = gift['refundedAt']?.toString();
 
     final Color statusColor = switch (status) {
-      'SUCCESS' => _emerald,
-      'REVERSED' => const Color(0xFFD97706),
-      'FAILED' => const Color(0xFFDC2626),
+      'SUCCESS' || 'CLAIMED' => _emerald,
+      'REVERSED' || 'REFUNDED' => const Color(0xFFD97706),
+      'EXPIRED' => const Color(0xFFD97706),
+      'FAILED' || 'CANCELLED' => const Color(0xFFDC2626),
       _ => const Color(0xFF2563EB),
     };
 
@@ -305,7 +405,119 @@ class _CashGiftDetailsScreenState extends State<CashGiftDetailsScreen> {
                     _row('Personal Message',
                         message.isEmpty ? 'No message attached' : message),
                     _row('Date & Time', createdAt),
+                    if (isLink && expiresAt != null && expiresAt.isNotEmpty)
+                      _row('Link Expires', _formatDate(expiresAt)),
+                    if (isLink && claimedAt != null && claimedAt.isNotEmpty)
+                      _row('Claimed At', _formatDate(claimedAt)),
+                    if (isLink && refundedAt != null && refundedAt.isNotEmpty)
+                      _row('Refunded At', _formatDate(refundedAt)),
                     _row('Transaction Status', status, valueColor: statusColor),
+                    if (isLink && giftUrl.isNotEmpty && status == 'PENDING') ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        key: const Key('gift_link_share_card'),
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: _mintSoft,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFF86EFAC)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Shareable ServicePay Gift Link',
+                              style: TextStyle(
+                                color: _forest,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            SelectableText(
+                              giftUrl,
+                              style: const TextStyle(
+                                color: _ink,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                ElevatedButton.icon(
+                                  key: const Key('gift_link_share_whatsapp_btn'),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: _emerald,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  onPressed: () => _shareExternal(
+                                      giftUrl, shareText, 'whatsapp'),
+                                  icon: const Icon(Icons.chat_rounded, size: 16),
+                                  label: const Text('WhatsApp'),
+                                ),
+                                OutlinedButton.icon(
+                                  key: const Key('gift_link_share_sms_btn'),
+                                  onPressed: () =>
+                                      _shareExternal(giftUrl, shareText, 'sms'),
+                                  icon: const Icon(Icons.sms_outlined, size: 16),
+                                  label: const Text('SMS'),
+                                ),
+                                OutlinedButton.icon(
+                                  key: const Key('gift_link_share_more_btn'),
+                                  onPressed: () => _shareExternal(
+                                      giftUrl, shareText, 'more'),
+                                  icon:
+                                      const Icon(Icons.share_rounded, size: 16),
+                                  label: const Text('Share'),
+                                ),
+                                OutlinedButton.icon(
+                                  key: const Key('gift_link_copy_btn'),
+                                  onPressed: () {
+                                    Clipboard.setData(
+                                        ClipboardData(text: giftUrl));
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text('Gift Link copied.'),
+                                      ),
+                                    );
+                                  },
+                                  icon:
+                                      const Icon(Icons.copy_rounded, size: 16),
+                                  label: const Text('Copy Link'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (canCancel) ...[
+                      const SizedBox(height: 12),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          key: const Key('cancel_gift_link_btn'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFDC2626),
+                            side: const BorderSide(color: Color(0xFFFCA5A5)),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          onPressed: _cancelling
+                              ? null
+                              : () => _confirmCancelGiftLink(reference),
+                          icon: const Icon(Icons.cancel_outlined, size: 18),
+                          label: Text(
+                            _cancelling
+                                ? 'Cancelling & Refunding...'
+                                : 'Cancel Gift Link & Refund to Wallet',
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.all(12),

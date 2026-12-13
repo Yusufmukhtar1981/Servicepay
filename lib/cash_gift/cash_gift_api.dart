@@ -184,4 +184,114 @@ class CashGiftApi {
         ? Map<String, dynamic>.from(data['gift'] as Map)
         : <String, dynamic>{};
   }
+
+  static String extractTokenFromInput(String raw) {
+    final clean = raw.trim();
+    if (clean.isEmpty) return '';
+    final idx = clean.lastIndexOf('/gift/');
+    if (idx != -1) {
+      final tail = clean.substring(idx + '/gift/'.length);
+      final q = tail.indexOf('?');
+      final cleanTail = q == -1 ? tail : tail.substring(0, q);
+      return Uri.decodeComponent(cleanTail.replaceAll('/', '').trim());
+    }
+    return clean;
+  }
+
+  Future<Map<String, dynamic>> createGiftLink({
+    required double amount,
+    required String occasion,
+    required String message,
+    required String pin,
+    required String idempotencyKey,
+    String intendedRecipientPhone = '',
+    String intendedRecipientName = '',
+    int expiryDays = 7,
+  }) async {
+    final headers = await _headers();
+    headers['Idempotency-Key'] = idempotencyKey;
+    final res = await _client
+        .post(
+          Uri.parse('$_baseUrl/cash-gifts/links'),
+          headers: headers,
+          body: jsonEncode(<String, dynamic>{
+            'amount': amount,
+            'occasion': occasion,
+            'message': message.trim(),
+            'pin': pin.trim(),
+            'idempotencyKey': idempotencyKey,
+            'expiryDays': expiryDays,
+            if (intendedRecipientPhone.trim().isNotEmpty)
+              'intendedRecipientPhone': intendedRecipientPhone.trim(),
+            if (intendedRecipientName.trim().isNotEmpty)
+              'intendedRecipientName': intendedRecipientName.trim(),
+          }),
+        )
+        .timeout(const Duration(seconds: 35));
+    return _decode(res);
+  }
+
+  Future<Map<String, dynamic>> getPublicGiftLink(String tokenOrUrl) async {
+    final token = extractTokenFromInput(tokenOrUrl);
+    final res = await _client
+        .get(
+          Uri.parse('$_baseUrl/cash-gifts/links/public/${Uri.encodeComponent(token)}'),
+          headers: const <String, String>{'Accept': 'application/json'},
+        )
+        .timeout(const Duration(seconds: 25));
+    final body = _decode(res);
+    final data = body['data'] is Map
+        ? Map<String, dynamic>.from(body['data'] as Map)
+        : <String, dynamic>{};
+    return data['gift'] is Map
+        ? Map<String, dynamic>.from(data['gift'] as Map)
+        : <String, dynamic>{};
+  }
+
+  Future<Map<String, dynamic>> requestGiftLinkClaimOtp(String tokenOrUrl) async {
+    final token = extractTokenFromInput(tokenOrUrl);
+    final res = await _client
+        .post(
+          Uri.parse(
+            '$_baseUrl/cash-gifts/links/${Uri.encodeComponent(token)}/claim/request-otp',
+          ),
+          headers: await _headers(),
+        )
+        .timeout(const Duration(seconds: 25));
+    return _decode(res);
+  }
+
+  Future<Map<String, dynamic>> claimGiftLink({
+    required String tokenOrUrl,
+    required String otpCode,
+    required String claimIdempotencyKey,
+  }) async {
+    final token = extractTokenFromInput(tokenOrUrl);
+    final headers = await _headers();
+    headers['Idempotency-Key'] = claimIdempotencyKey;
+    final res = await _client
+        .post(
+          Uri.parse('$_baseUrl/cash-gifts/links/${Uri.encodeComponent(token)}/claim'),
+          headers: headers,
+          body: jsonEncode(<String, dynamic>{
+            'otpCode': otpCode.trim(),
+            'claimIdempotencyKey': claimIdempotencyKey,
+          }),
+        )
+        .timeout(const Duration(seconds: 35));
+    return _decode(res);
+  }
+
+  Future<Map<String, dynamic>> cancelGiftLink(String idOrReference) async {
+    final res = await _client
+        .post(
+          Uri.parse(
+            '$_baseUrl/cash-gifts/links/${Uri.encodeComponent(idOrReference)}/cancel',
+          ),
+          headers: await _headers(),
+          body: jsonEncode(<String, dynamic>{'reason': 'CANCELLED_BY_SENDER'}),
+        )
+        .timeout(const Duration(seconds: 30));
+    return _decode(res);
+  }
 }

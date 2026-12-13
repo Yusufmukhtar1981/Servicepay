@@ -30,6 +30,11 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
   final TextEditingController _phoneCtrl = TextEditingController();
   final TextEditingController _amountCtrl = TextEditingController();
   final TextEditingController _messageCtrl = TextEditingController();
+  final TextEditingController _linkRecipientNameCtrl = TextEditingController();
+  final TextEditingController _linkRecipientPhoneCtrl = TextEditingController();
+
+  bool _isGiftLinkMode = false;
+  int _linkExpiryDays = 7;
 
   bool _loadingConfig = true;
   bool _enabled = true;
@@ -64,6 +69,8 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
     _phoneCtrl.dispose();
     _amountCtrl.dispose();
     _messageCtrl.dispose();
+    _linkRecipientNameCtrl.dispose();
+    _linkRecipientPhoneCtrl.dispose();
     super.dispose();
   }
 
@@ -169,9 +176,15 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
       setState(() => _formError = _disabledMessage);
       return;
     }
-    if (_verifiedRecipient == null) {
+    if (!_isGiftLinkMode && _verifiedRecipient == null) {
       await _verifyRecipient();
       if (_verifiedRecipient == null) return;
+    }
+    final intendedPhone = _linkRecipientPhoneCtrl.text.trim();
+    if (_isGiftLinkMode && intendedPhone.isNotEmpty && intendedPhone.length != 11) {
+      setState(() => _formError =
+          'Optional recipient phone must be 11 digits or left blank.');
+      return;
     }
     final amount = _parseAmount();
     if (amount == null || amount <= 0) {
@@ -200,8 +213,16 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
       MaterialPageRoute<Map<String, dynamic>>(
         builder: (_) => _CashGiftPreviewScreen(
           api: _api,
-          recipientName: _verifiedRecipient!['fullName']?.toString() ?? '',
-          recipientPhone: _verifiedRecipient!['phone']?.toString() ?? '',
+          isGiftLink: _isGiftLinkMode,
+          expiryDays: _linkExpiryDays,
+          recipientName: _isGiftLinkMode
+              ? (_linkRecipientNameCtrl.text.trim().isNotEmpty
+                  ? _linkRecipientNameCtrl.text.trim()
+                  : 'Anyone with your Gift Link')
+              : (_verifiedRecipient!['fullName']?.toString() ?? ''),
+          recipientPhone: _isGiftLinkMode
+              ? intendedPhone
+              : (_verifiedRecipient!['phone']?.toString() ?? ''),
           senderName: _senderName,
           amount: amount,
           walletBalance: _walletBalance,
@@ -216,6 +237,8 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
       _phoneCtrl.clear();
       _amountCtrl.clear();
       _messageCtrl.clear();
+      _linkRecipientNameCtrl.clear();
+      _linkRecipientPhoneCtrl.clear();
       setState(() {
         _verifiedRecipient = null;
         _recipientError = null;
@@ -225,6 +248,22 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
       await Navigator.of(context).push<void>(
         MaterialPageRoute<void>(
           builder: (_) => CashGiftDetailsScreen(gift: sentGift, api: _api),
+        ),
+      );
+    }
+  }
+
+  Future<void> _openClaimDialog() async {
+    final claimedGift = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _ClaimGiftLinkDialog(api: _api),
+    );
+    if (claimedGift != null && mounted) {
+      await _loadAll();
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => CashGiftDetailsScreen(gift: claimedGift, api: _api),
         ),
       );
     }
@@ -259,6 +298,16 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
         actions: [
+          TextButton.icon(
+            key: const Key('cash_gift_open_claim_btn'),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFFA7F3D0)),
+            onPressed: _openClaimDialog,
+            icon: const Icon(Icons.link_rounded, size: 18),
+            label: const Text(
+              'Claim Link',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
           IconButton(
             tooltip: 'Refresh',
             onPressed: _loadAll,
@@ -409,6 +458,190 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ChoiceChip(
+                          key: const Key('cash_gift_mode_direct'),
+                          label: const Text('Send Direct'),
+                          selected: !_isGiftLinkMode,
+                          selectedColor: _forest,
+                          labelStyle: TextStyle(
+                            color: !_isGiftLinkMode ? Colors.white : _ink,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          onSelected: (_) => setState(() {
+                            _isGiftLinkMode = false;
+                            _formError = null;
+                          }),
+                        ),
+                        ChoiceChip(
+                          key: const Key('cash_gift_mode_link'),
+                          avatar: Icon(
+                            Icons.link_rounded,
+                            size: 16,
+                            color: _isGiftLinkMode ? Colors.white : _forest,
+                          ),
+                          label: const Text('Create Gift Link'),
+                          selected: _isGiftLinkMode,
+                          selectedColor: _emerald,
+                          labelStyle: TextStyle(
+                            color: _isGiftLinkMode ? Colors.white : _ink,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          onSelected: (_) => setState(() {
+                            _isGiftLinkMode = true;
+                            _formError = null;
+                          }),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    if (_isGiftLinkMode) ...[
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: _mintSoft,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFBBF7D0)),
+                        ),
+                        child: const Text(
+                          'Generate a secure ServicePay Gift Link you can share via WhatsApp, SMS, or any app. Unclaimed funds stay safely reserved and can be cancelled or auto-refunded on expiry.',
+                          style: TextStyle(
+                            color: _forest,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        key: const Key('gift_link_recipient_name_field'),
+                        controller: _linkRecipientNameCtrl,
+                        cursorColor: _forest,
+                        style: const TextStyle(
+                          color: _ink,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: 'Recipient Name (Optional)',
+                          labelStyle: const TextStyle(
+                            color: _forest,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          floatingLabelStyle: const TextStyle(
+                            color: _forest,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          hintText: 'e.g. Zainab',
+                          hintStyle: const TextStyle(
+                            color: Color(0xFF475569),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FBF9),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFF94A3B8)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFF94A3B8)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(
+                              color: _forest,
+                              width: 1.8,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        key: const Key('gift_link_recipient_phone_field'),
+                        controller: _linkRecipientPhoneCtrl,
+                        keyboardType: TextInputType.phone,
+                        cursorColor: _forest,
+                        inputFormatters: <TextInputFormatter>[
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(11),
+                        ],
+                        style: const TextStyle(
+                          color: _ink,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        decoration: InputDecoration(
+                          labelText: 'Lock to Phone Number (Optional)',
+                          labelStyle: const TextStyle(
+                            color: _forest,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          floatingLabelStyle: const TextStyle(
+                            color: _forest,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w800,
+                          ),
+                          hintText: '08012345678 (leave blank for anyone)',
+                          hintStyle: const TextStyle(
+                            color: Color(0xFF475569),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          filled: true,
+                          fillColor: const Color(0xFFF8FBF9),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFF94A3B8)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(color: Color(0xFF94A3B8)),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: const BorderSide(
+                              color: _forest,
+                              width: 1.8,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Link Expiry',
+                        style: TextStyle(
+                          color: _ink,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        children: <int>[3, 7, 14, 30].map((d) {
+                          final sel = _linkExpiryDays == d;
+                          return ChoiceChip(
+                            label: Text('$d Days'),
+                            selected: sel,
+                            selectedColor: _emerald,
+                            labelStyle: TextStyle(
+                              color: sel ? Colors.white : _ink,
+                              fontWeight: FontWeight.w700,
+                            ),
+                            onSelected: (_) =>
+                                setState(() => _linkExpiryDays = d),
+                          );
+                        }).toList(),
+                      ),
+                    ] else ...[
                     const Text(
                       'Recipient Phone Number',
                       style: TextStyle(
@@ -513,6 +746,7 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
                           fontWeight: FontWeight.w600,
                         ),
                       ),
+                    ],
                     ],
                     const SizedBox(height: 18),
                     const Text(
@@ -714,10 +948,21 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
               ? gift['amount'] as num
               : num.tryParse(gift['amount']?.toString() ?? '0') ?? 0;
           final occasion = gift['occasion']?.toString() ?? 'Just Because';
+          final isLink =
+              (gift['deliveryMode']?.toString() ?? 'DIRECT').toUpperCase() ==
+                  'LINK';
+          final rawRecipient = gift['recipientName']?.toString().trim() ?? '';
           final counterparty = isReceived
               ? (gift['senderName']?.toString() ?? 'Sender')
-              : (gift['recipientName']?.toString() ?? 'Recipient');
-          final status = (gift['status']?.toString() ?? 'SUCCESS').toUpperCase();
+              : (rawRecipient.isNotEmpty
+                  ? rawRecipient
+                  : (isLink ? 'Gift Link (Unclaimed)' : 'Recipient'));
+          final status = isLink
+              ? (gift['giftStatus']?.toString() ??
+                      gift['status']?.toString() ??
+                      'PENDING')
+                  .toUpperCase()
+              : (gift['status']?.toString() ?? 'SUCCESS').toUpperCase();
 
           return Material(
             color: Colors.white,
@@ -766,7 +1011,7 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '$occasion • $status',
+                            '${isLink ? "Gift Link • " : ""}$occasion • $status',
                             style: const TextStyle(
                               color: _muted,
                               fontSize: 12,
@@ -798,6 +1043,8 @@ class _ServicePayCashGiftScreenState extends State<ServicePayCashGiftScreen>
 class _CashGiftPreviewScreen extends StatefulWidget {
   const _CashGiftPreviewScreen({
     required this.api,
+    this.isGiftLink = false,
+    this.expiryDays = 7,
     required this.recipientName,
     required this.recipientPhone,
     required this.senderName,
@@ -809,6 +1056,8 @@ class _CashGiftPreviewScreen extends StatefulWidget {
   });
 
   final CashGiftApi api;
+  final bool isGiftLink;
+  final int expiryDays;
   final String recipientName;
   final String recipientPhone;
   final String senderName;
@@ -857,14 +1106,27 @@ class _CashGiftPreviewScreenState extends State<_CashGiftPreviewScreen> {
     });
 
     try {
-      final res = await widget.api.sendGift(
-        recipientPhone: widget.recipientPhone,
-        amount: widget.amount,
-        occasion: widget.occasion,
-        message: widget.message,
-        pin: pin,
-        idempotencyKey: widget.idempotencyKey,
-      );
+      final res = widget.isGiftLink
+          ? await widget.api.createGiftLink(
+              amount: widget.amount,
+              occasion: widget.occasion,
+              message: widget.message,
+              pin: pin,
+              idempotencyKey: widget.idempotencyKey,
+              intendedRecipientPhone: widget.recipientPhone,
+              intendedRecipientName: widget.recipientName == 'Anyone with your Gift Link'
+                  ? ''
+                  : widget.recipientName,
+              expiryDays: widget.expiryDays,
+            )
+          : await widget.api.sendGift(
+              recipientPhone: widget.recipientPhone,
+              amount: widget.amount,
+              occasion: widget.occasion,
+              message: widget.message,
+              pin: pin,
+              idempotencyKey: widget.idempotencyKey,
+            );
       if (!mounted) return;
       final data = res['data'] is Map
           ? Map<String, dynamic>.from(res['data'] as Map)
@@ -872,6 +1134,12 @@ class _CashGiftPreviewScreenState extends State<_CashGiftPreviewScreen> {
       final gift = data['gift'] is Map
           ? Map<String, dynamic>.from(data['gift'] as Map)
           : <String, dynamic>{};
+      if (widget.isGiftLink && data['giftUrl'] != null && gift['giftUrl'] == null) {
+        gift['giftUrl'] = data['giftUrl'];
+      }
+      if (widget.isGiftLink && data['shareText'] != null && gift['shareText'] == null) {
+        gift['shareText'] = data['shareText'];
+      }
       Navigator.of(context).pop(gift);
     } catch (e) {
       if (!mounted) return;
@@ -1135,6 +1403,221 @@ class _CashGiftPinDialogState extends State<_CashGiftPinDialog> {
           },
           child: const Text('Send Gift'),
         ),
+      ],
+    );
+  }
+}
+
+class _ClaimGiftLinkDialog extends StatefulWidget {
+  const _ClaimGiftLinkDialog({required this.api});
+
+  final CashGiftApi api;
+
+  @override
+  State<_ClaimGiftLinkDialog> createState() => _ClaimGiftLinkDialogState();
+}
+
+class _ClaimGiftLinkDialogState extends State<_ClaimGiftLinkDialog> {
+  final TextEditingController _linkCtrl = TextEditingController();
+  final TextEditingController _otpCtrl = TextEditingController();
+  final String _claimKey = CashGiftApi.generateIdempotencyKey();
+
+  Map<String, dynamic>? _preview;
+  bool _otpSent = false;
+  bool _busy = false;
+  String? _statusMessage;
+  String? _error;
+
+  @override
+  void dispose() {
+    _linkCtrl.dispose();
+    _otpCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadPreview() async {
+    final raw = _linkCtrl.text.trim();
+    if (raw.isEmpty) {
+      setState(() => _error = 'Paste a ServicePay Gift Link or code.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _statusMessage = null;
+    });
+    try {
+      final gift = await widget.api.getPublicGiftLink(raw);
+      if (!mounted) return;
+      setState(() {
+        _preview = gift;
+        _busy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _requestOtp() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.api.requestGiftLinkClaimOtp(_linkCtrl.text.trim());
+      if (!mounted) return;
+      setState(() {
+        _otpSent = true;
+        _statusMessage =
+            res['message']?.toString() ?? 'Verification code sent.';
+        _busy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _busy = false;
+      });
+    }
+  }
+
+  Future<void> _claim() async {
+    final code = _otpCtrl.text.trim();
+    if (code.length != 6) {
+      setState(() => _error = 'Enter the 6-digit verification code.');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final res = await widget.api.claimGiftLink(
+        tokenOrUrl: _linkCtrl.text.trim(),
+        otpCode: code,
+        claimIdempotencyKey: _claimKey,
+      );
+      if (!mounted) return;
+      final data = res['data'] is Map
+          ? Map<String, dynamic>.from(res['data'] as Map)
+          : <String, dynamic>{};
+      final gift = data['gift'] is Map
+          ? Map<String, dynamic>.from(data['gift'] as Map)
+          : <String, dynamic>{};
+      Navigator.of(context).pop(gift);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _busy = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final claimable = _preview?['claimable'] == true;
+    return AlertDialog(
+      title: const Text('Claim ServicePay Gift Link'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const Key('claim_gift_link_input'),
+              controller: _linkCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Gift Link URL or Code',
+                hintText: 'https://api.servicepay.ng/gift/...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_preview != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFECFDF5),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFBBF7D0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'From: ${_preview!['senderName']}',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    Text('Amount: ₦${_preview!['amount']} • ${_preview!['occasion']}'),
+                    Text('Status: ${_preview!['giftStatus']}'),
+                    if ((_preview!['message']?.toString() ?? '').isNotEmpty)
+                      Text('"${_preview!['message']}"'),
+                  ],
+                ),
+              ),
+            ],
+            if (_otpSent) ...[
+              const SizedBox(height: 12),
+              TextField(
+                key: const Key('claim_gift_link_otp_input'),
+                controller: _otpCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(
+                  labelText: '6-Digit Verification Code',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+            if (_statusMessage != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _statusMessage!,
+                style: const TextStyle(color: Color(0xFF16A34A), fontSize: 12),
+              ),
+            ],
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: const Text('Close'),
+        ),
+        if (_preview == null)
+          ElevatedButton(
+            key: const Key('claim_gift_link_preview_btn'),
+            onPressed: _busy ? null : _loadPreview,
+            child: const Text('Check Gift Link'),
+          )
+        else if (claimable && !_otpSent)
+          ElevatedButton(
+            key: const Key('claim_gift_link_send_otp_btn'),
+            onPressed: _busy ? null : _requestOtp,
+            child: const Text('Verify Phone & Claim'),
+          )
+        else if (claimable && _otpSent)
+          ElevatedButton(
+            key: const Key('claim_gift_link_submit_btn'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF16A34A),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: _busy ? null : _claim,
+            child: const Text('Claim to Wallet'),
+          ),
       ],
     );
   }
