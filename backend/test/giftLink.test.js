@@ -127,15 +127,25 @@ describe("ServicePay Gift Link — Comprehensive Security, Claim, Expiry & Recon
     assert.equal(preview.claimable, true);
     assert.equal(preview.senderPhone, undefined);
 
-    // Branded HTML preview page renders safely and escapes XSS
+    // Branded HTML preview page renders safely, displays Recipient Name, escapes XSS, and is 100% CSP-compliant
+    const { CLAIM_CLIENT_JS } = require("../routes/giftLinkPublic.routes");
+    assert.doesNotThrow(() => new Function(CLAIM_CLIENT_JS), "External /gift/claim.js must be valid JavaScript");
     const html = renderGiftHtml({
-      gift: { ...preview, message: '<script>alert("xss")</script>' },
+      gift: {
+        ...preview,
+        intendedRecipientName: "Zainab NewUser",
+        message: '<script>alert("xss")</script>',
+      },
       token: rawToken,
     });
     assert.ok(html.includes("SERVICEPAY GIFT LINK"));
+    assert.ok(html.includes("For Zainab NewUser"));
     assert.ok(html.includes("₦7,500"));
     assert.ok(html.includes("New to ServicePay"));
+    assert.ok(html.includes('<script src="/gift/claim.js" defer></script>'));
     assert.ok(!html.includes('<script>alert("xss")</script>'));
+    assert.ok(!/\sonclick=|\sonsubmit=/i.test(html), "Must not use inline onclick/onsubmit blocked by Helmet CSP");
+    assert.ok(!/<script(?![^>]*\bsrc=)/i.test(html), "Must not use inline <script> blocked by Helmet CSP");
 
     // New user registers (starting balance 0)
     const newRecipient = await createCustomer({

@@ -32,6 +32,401 @@ function statusBadgeConfig(giftStatus) {
   }
 }
 
+const CLAIM_CLIENT_JS = `(function () {
+  'use strict';
+
+  var root = document.getElementById('giftClaimApp');
+  if (!root) return;
+
+  var GIFT_TOKEN = root.getAttribute('data-gift-token') || '';
+  var GIFT_REF = root.getAttribute('data-gift-reference') || '';
+  var GIFT_AMOUNT = root.getAttribute('data-gift-amount') || '';
+  var STORAGE_KEY = 'servicepay_pending_gift_claim_v1';
+
+  var authToken = '';
+  var currentUser = null;
+  var otpProvider = '';
+  var claimKey = 'web-claim-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+
+  // Preserve gift reference, token, and amount across reloads / auth steps
+  try {
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify({
+      token: GIFT_TOKEN,
+      reference: GIFT_REF,
+      amount: GIFT_AMOUNT,
+      savedAt: Date.now()
+    }));
+  } catch (_) {}
+
+  function byId(id) {
+    return document.getElementById(id);
+  }
+
+  function showAlert(msg, ok) {
+    var el = byId('alertBox');
+    if (!el) return;
+    el.textContent = msg;
+    el.className = 'alert ' + (ok ? 'ok' : 'err');
+  }
+
+  function clearAlert() {
+    var el = byId('alertBox');
+    if (!el) return;
+    el.textContent = '';
+    el.className = 'alert';
+  }
+
+  function switchMode(mode) {
+    var loginForm = byId('loginForm');
+    var registerForm = byId('registerForm');
+    var tabLogin = byId('tabLogin');
+    var tabRegister = byId('tabRegister');
+    if (!loginForm || !registerForm || !tabLogin || !tabRegister) return;
+    var isLogin = mode === 'login';
+    loginForm.classList.toggle('hidden', !isLogin);
+    registerForm.classList.toggle('hidden', isLogin);
+    tabLogin.classList.toggle('active', isLogin);
+    tabRegister.classList.toggle('active', !isLogin);
+    tabLogin.setAttribute('aria-selected', isLogin ? 'true' : 'false');
+    tabRegister.setAttribute('aria-selected', isLogin ? 'false' : 'true');
+    clearAlert();
+  }
+
+  function normalizePhone(raw) {
+    var digits = String(raw || '').replace(/\\D+/g, '');
+    if (digits.length === 13 && digits.indexOf('234') === 0) {
+      return '0' + digits.slice(3);
+    }
+    return digits;
+  }
+
+  function formatMoney(n) {
+    var num = Number(n || 0);
+    return '₦' + num.toLocaleString('en-NG', { maximumFractionDigits: 2 });
+  }
+
+  async function fetchInAppOtpHint() {
+    if (!authToken) return;
+    var box = byId('inAppCodeBox');
+    var btn = byId('showNotifCodeBtn');
+    if (btn) btn.disabled = true;
+    try {
+      var res = await fetch('/api/notifications', {
+        method: 'GET',
+        headers: {
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ' + authToken
+        }
+      });
+      var json = await res.json().catch(function () { return {}; });
+      var list = (json && json.data && json.data.notifications) ||
+        (json && json.notifications) ||
+        (json && Array.isArray(json.data) ? json.data : []);
+      var found = null;
+      for (var i = 0; i < list.length; i++) {
+        var n = list[i] || {};
+        var txt = String(n.title || '') + ' ' + String(n.message || '');
+        if (/verification code/i.test(txt)) {
+          var m = String(n.message || '').match(/\\b(\\d{6})\\b/);
+          if (m) {
+            found = m[1];
+            break;
+          }
+        }
+      }
+      if (box) {
+        if (found) {
+          box.textContent = 'Your ServicePay notification verification code is: ' + found;
+          box.classList.remove('hidden');
+          var otpInput = byId('otpCode');
+          if (otpInput && !otpInput.value.trim()) {
+            otpInput.value = found;
+          }
+        } else {
+          box.textContent = 'Check your ServicePay app Notifications tab for your 6-digit code, or tap Resend Code.';
+          box.classList.remove('hidden');
+        }
+      }
+    } catch (_) {
+      if (box) {
+        box.textContent = 'Could not load notifications right now. Check your ServicePay app or tap Resend Code.';
+        box.classList.remove('hidden');
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function requestOtp() {
+    var resendBtn = byId('resendOtpBtn');
+    if (resendBtn) resendBtn.disabled = true;
+    try {
+      var res = await fetch('/api/cash-gifts/links/' + encodeURIComponent(GIFT_TOKEN) + '/claim/request-otp', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ' + authToken
+        }
+      });
+      var json = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showAlert(json.message || 'Unable to send verification code. Please check that your phone number matches this gift.', false);
+        return false;
+      }
+      otpProvider = (json && json.data && json.data.provider) || '';
+      var authSection = byId('authSection');
+      var otpSection = byId('otpSection');
+      if (authSection) authSection.classList.add('hidden');
+      if (otpSection) otpSection.classList.remove('hidden');
+      var hint = byId('otpHint');
+      if (hint) {
+        hint.textContent = json.message || 'Enter the 6-digit verification code sent to your account.';
+      }
+      var notifHelper = byId('inAppNotifHelper');
+      if (notifHelper) {
+        notifHelper.classList.toggle('hidden', otpProvider !== 'APP_OTP');
+      }
+      showAlert(json.message || 'Verification code sent.', true);
+      if (otpProvider === 'APP_OTP') {
+        await fetchInAppOtpHint();
+      }
+      return true;
+    } catch (_) {
+      showAlert('Network error while requesting verification code. Please try again.', false);
+      return false;
+    } finally {
+      if (resendBtn) resendBtn.disabled = false;
+    }
+  }
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    var idInput = byId('loginIdentifier');
+    var pwInput = byId('loginPassword');
+    var btn = byId('loginBtn');
+    var rawId = (idInput ? idInput.value : '').trim();
+    var password = pwInput ? pwInput.value : '';
+
+    if (!rawId || !password) {
+      showAlert('Please enter your registered phone number or email and your password/passcode.', false);
+      return;
+    }
+
+    var isEmail = rawId.indexOf('@') !== -1;
+    var body;
+    if (isEmail) {
+      body = { email: rawId.toLowerCase(), identifier: rawId.toLowerCase(), password: password };
+    } else {
+      var cleanPhone = normalizePhone(rawId);
+      if (!/^\\d{11}$/.test(cleanPhone)) {
+        showAlert('Please enter a valid 11-digit Nigerian phone number (e.g. 08012345678) or email address.', false);
+        return;
+      }
+      body = { phone: cleanPhone, identifier: cleanPhone, password: password };
+    }
+
+    if (btn) btn.disabled = true;
+    showAlert('Signing you in to claim Gift ' + GIFT_REF + '...', true);
+    try {
+      var res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      var json = await res.json().catch(function () { return {}; });
+      var tok = json.token || (json.data && json.data.token) || '';
+      if (!res.ok || !tok) {
+        showAlert(json.message || 'Sign in failed. Please check your phone/email and password.', false);
+        return;
+      }
+      authToken = tok;
+      currentUser = json.user || (json.data && json.data.user) || null;
+      await requestOtp();
+    } catch (_) {
+      showAlert('Network error while signing in. Please try again.', false);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function handleRegister(e) {
+    e.preventDefault();
+    var btn = byId('regBtn');
+    var fullName = (byId('regName').value || '').trim();
+    var cleanPhone = normalizePhone(byId('regPhone').value);
+    var email = (byId('regEmail').value || '').trim().toLowerCase();
+    var password = byId('regPassword').value || '';
+    var confirmPassword = byId('regConfirmPassword').value || '';
+    var state = (byId('regState').value || '').trim();
+    var localGovernment = (byId('regLga').value || '').trim();
+    var acceptTerms = byId('regTerms').checked;
+
+    if (fullName.length < 2) {
+      showAlert('Please enter your full name.', false);
+      return;
+    }
+    if (!/^\\d{11}$/.test(cleanPhone)) {
+      showAlert('Please enter a valid 11-digit Nigerian phone number (e.g. 08012345678).', false);
+      return;
+    }
+    if (!email || email.indexOf('@') === -1) {
+      showAlert('Please enter a valid email address.', false);
+      return;
+    }
+    if (!/^\\d{6}$/.test(password)) {
+      showAlert('Please create a 6-digit numeric account passcode.', false);
+      return;
+    }
+    if (password !== confirmPassword) {
+      showAlert('Your 6-digit passcodes do not match.', false);
+      return;
+    }
+    if (!state || !localGovernment) {
+      showAlert('Please enter your State and Local Government Area.', false);
+      return;
+    }
+    if (!acceptTerms) {
+      showAlert('Please accept the ServicePay Terms and Privacy Policy to continue.', false);
+      return;
+    }
+
+    if (btn) btn.disabled = true;
+    showAlert('Creating your ServicePay account for Gift ' + GIFT_REF + '...', true);
+    try {
+      var payload = {
+        fullName: fullName,
+        phone: cleanPhone,
+        email: email,
+        password: password,
+        confirmPassword: confirmPassword,
+        passcode: password,
+        registrationMode: 'PASSCODE_V1',
+        state: state,
+        localGovernment: localGovernment,
+        acceptTerms: true
+      };
+      var res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      var json = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showAlert(json.message || 'Registration failed. Please check your details and try again.', false);
+        return;
+      }
+
+      authToken = json.token || (json.data && json.data.token) || '';
+      currentUser = json.user || (json.data && json.data.user) || null;
+
+      if (!authToken) {
+        var loginRes = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          body: JSON.stringify({ email: email, identifier: email, password: password })
+        });
+        var loginJson = await loginRes.json().catch(function () { return {}; });
+        authToken = loginJson.token || (loginJson.data && loginJson.data.token) || '';
+        currentUser = loginJson.user || (loginJson.data && loginJson.data.user) || currentUser;
+      }
+
+      if (!authToken) {
+        showAlert('Account created! Please sign in below to finish claiming Gift ' + GIFT_REF + '.', true);
+        switchMode('login');
+        if (byId('loginIdentifier')) byId('loginIdentifier').value = cleanPhone;
+        return;
+      }
+
+      await requestOtp();
+    } catch (_) {
+      showAlert('Network error during registration. Please try again.', false);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function handleClaim() {
+    var otpInput = byId('otpCode');
+    var otpCode = (otpInput ? otpInput.value : '').trim();
+    if (!/^\\d{6}$/.test(otpCode)) {
+      showAlert('Please enter the 6-digit verification code.', false);
+      return;
+    }
+    var btn = byId('claimBtn');
+    if (btn) btn.disabled = true;
+    showAlert('Verifying and crediting your ServicePay wallet...', true);
+    try {
+      var res = await fetch('/api/cash-gifts/links/' + encodeURIComponent(GIFT_TOKEN) + '/claim', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'Authorization': 'Bearer ' + authToken,
+          'Idempotency-Key': claimKey
+        },
+        body: JSON.stringify({ otpCode: otpCode, claimIdempotencyKey: claimKey })
+      });
+      var json = await res.json().catch(function () { return {}; });
+      if (!res.ok) {
+        showAlert(json.message || 'Unable to claim Gift Link.', false);
+        return;
+      }
+      var otpSection = byId('otpSection');
+      var claimedSection = byId('claimedSection');
+      if (otpSection) otpSection.classList.add('hidden');
+      if (claimedSection) claimedSection.classList.remove('hidden');
+      var bal = json && json.data && typeof json.data.recipientWalletBalance === 'number'
+        ? ' Your new ServicePay wallet balance is ' + formatMoney(json.data.recipientWalletBalance) + '.'
+        : '';
+      var summary = byId('claimedSummary');
+      if (summary) {
+        summary.textContent = (json.message || 'Your ServicePay wallet has been credited!') + bal + ' Reference: ' + GIFT_REF + '.';
+      }
+      var badgeEl = byId('giftStatusBadge');
+      if (badgeEl) {
+        badgeEl.textContent = 'Claimed';
+        badgeEl.style.background = '#DCFCE7';
+        badgeEl.style.color = '#166534';
+      }
+      try { sessionStorage.removeItem(STORAGE_KEY); } catch (_) {}
+      showAlert('Cash Gift claimed successfully!', true);
+    } catch (_) {
+      showAlert('Network error while claiming gift. Your previous request key is preserved — please retry safely.', false);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // Bind all event listeners (100% CSP-compliant, no inline handlers)
+  var tabLogin = byId('tabLogin');
+  var tabRegister = byId('tabRegister');
+  var loginForm = byId('loginForm');
+  var registerForm = byId('registerForm');
+  var claimBtn = byId('claimBtn');
+  var resendOtpBtn = byId('resendOtpBtn');
+  var showNotifCodeBtn = byId('showNotifCodeBtn');
+  var backToAuthBtn = byId('backToAuthBtn');
+
+  if (tabLogin) tabLogin.addEventListener('click', function () { switchMode('login'); });
+  if (tabRegister) tabRegister.addEventListener('click', function () { switchMode('register'); });
+  if (loginForm) loginForm.addEventListener('submit', handleLogin);
+  if (registerForm) registerForm.addEventListener('submit', handleRegister);
+  if (claimBtn) claimBtn.addEventListener('click', handleClaim);
+  if (resendOtpBtn) resendOtpBtn.addEventListener('click', requestOtp);
+  if (showNotifCodeBtn) showNotifCodeBtn.addEventListener('click', fetchInAppOtpHint);
+  if (backToAuthBtn) {
+    backToAuthBtn.addEventListener('click', function () {
+      var otpSection = byId('otpSection');
+      var authSection = byId('authSection');
+      if (otpSection) otpSection.classList.add('hidden');
+      if (authSection) authSection.classList.remove('hidden');
+      clearAlert();
+    });
+  }
+})();
+`;
+
 function renderGiftHtml({ gift, token, notFoundMessage }) {
   const safeToken = escapeHtml(token || "");
   if (!gift) {
@@ -67,6 +462,7 @@ function renderGiftHtml({ gift, token, notFoundMessage }) {
   const badge = statusBadgeConfig(gift.giftStatus);
   const amountText = formatNaira(gift.amount);
   const senderName = escapeHtml(gift.senderName);
+  const recipientName = escapeHtml(gift.intendedRecipientName || "");
   const occasion = escapeHtml(gift.occasion);
   const message = escapeHtml(gift.message || "");
   const reference = escapeHtml(gift.reference);
@@ -82,8 +478,8 @@ function renderGiftHtml({ gift, token, notFoundMessage }) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>${senderName} sent you a ${escapeHtml(amountText)} ServicePay Cash Gift</title>
-  <meta property="og:title" content="${senderName} sent you a ${escapeHtml(amountText)} ServicePay Cash Gift!" />
+  <title>${senderName} sent ${recipientName ? recipientName : "you"} a ${escapeHtml(amountText)} ServicePay Cash Gift</title>
+  <meta property="og:title" content="${senderName} sent ${recipientName ? recipientName : "you"} a ${escapeHtml(amountText)} ServicePay Cash Gift!" />
   <meta property="og:description" content="${occasion}${message ? ` — ${message}` : " — Claim your gift directly to your ServicePay wallet."}" />
   <meta property="og:type" content="website" />
   <style>
@@ -95,47 +491,57 @@ function renderGiftHtml({ gift, token, notFoundMessage }) {
     .card{background:#fff;border-radius:24px;overflow:hidden;border:1px solid #D1E7DD;box-shadow:0 20px 50px rgba(15,61,46,.14)}
     .hero{background:linear-gradient(135deg,#0F3D2E 0%,#16A34A 100%);color:#fff;padding:28px 24px;text-align:center}
     .occ{display:inline-block;background:rgba(255,255,255,.18);padding:5px 12px;border-radius:999px;font-size:12px;font-weight:700;margin-bottom:10px}
+    .for-name{font-size:15px;font-weight:700;color:#DCFCE7;margin-bottom:4px}
     .amount{font-size:40px;font-weight:900;letter-spacing:-.02em;margin:4px 0}
-    .from{font-size:14px;opacity:.92}
+    .from{font-size:14px;opacity:.94}
     .body{padding:24px}
     .status-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;gap:8px;flex-wrap:wrap}
     .badge{display:inline-block;padding:5px 12px;border-radius:999px;font-size:12px;font-weight:800;background:${badge.bg};color:${badge.fg}}
-    .ref{font-size:12px;color:#4B6359;font-family:monospace}
+    .ref{font-size:12px;color:#334155;font-family:monospace;font-weight:600}
     .msg-box{background:#ECFDF5;border:1px solid #BBF7D0;border-radius:14px;padding:14px 16px;margin-bottom:18px;font-size:14px;line-height:1.5;color:#0F3D2E}
-    .meta{font-size:12px;color:#4B6359;margin-bottom:18px}
+    .meta{font-size:13px;color:#334155;margin-bottom:18px;line-height:1.6}
     .tabs{display:flex;gap:8px;margin-bottom:14px}
-    .tab{flex:1;padding:10px;border-radius:10px;border:1px solid #D1E7DD;background:#F3F8F5;color:#0F3D2E;font-weight:700;cursor:pointer;font-size:13px}
+    .tab{flex:1;padding:11px 10px;border-radius:10px;border:1.5px solid #CBD5E1;background:#F3F8F5;color:#0F3D2E;font-weight:800;cursor:pointer;font-size:13px;transition:all .15s}
     .tab.active{background:#0F3D2E;color:#fff;border-color:#0F3D2E}
     label{display:block;font-size:12px;font-weight:700;color:#0F3D2E;margin:10px 0 4px}
-    input{width:100%;padding:11px 12px;border:1px solid #CBD5E1;border-radius:10px;font-size:14px}
+    input{width:100%;padding:11px 12px;border:1.5px solid #94A3B8;border-radius:10px;font-size:14px;color:#102A22;background:#F8FBF9}
+    input::placeholder{color:#475569;opacity:1}
+    input:focus{outline:none;border-color:#0F3D2E;background:#fff}
+    .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .terms-row{display:flex;align-items:flex-start;gap:8px;margin-top:12px;font-size:12px;color:#334155;line-height:1.4}
+    .terms-row input{width:auto;margin-top:2px}
     .btn{width:100%;margin-top:14px;padding:13px 16px;border:none;border-radius:12px;background:#16A34A;color:#fff;font-size:15px;font-weight:800;cursor:pointer}
     .btn.secondary{background:#0F3D2E}
+    .btn.outline{background:#F3F8F5;color:#0F3D2E;border:1.5px solid #0F3D2E}
     .btn:disabled{opacity:.6;cursor:not-allowed}
-    .alert{margin-top:12px;padding:12px;border-radius:10px;font-size:13px;display:none}
+    .alert{margin-top:12px;padding:12px;border-radius:10px;font-size:13px;display:none;line-height:1.45}
     .alert.err{background:#FEF2F2;color:#991B1B;border:1px solid #FECACA;display:block}
     .alert.ok{background:#ECFDF5;color:#166534;border:1px solid #BBF7D0;display:block}
+    .code-box{margin:10px 0;padding:12px;border-radius:10px;background:#ECFDF5;border:1px solid #86EFAC;color:#0F3D2E;font-size:13px;font-weight:700}
     .hidden{display:none}
     .foot{text-align:center;font-size:12px;color:#4B6359;margin-top:16px}
   </style>
 </head>
 <body>
-  <div class="wrap">
+  <div class="wrap" id="giftClaimApp" data-gift-token="${safeToken}" data-gift-reference="${reference}" data-gift-amount="${escapeHtml(String(gift.amount || 0))}">
     <div class="top">
       <div class="logo">SERVICEPAY GIFT LINK</div>
     </div>
     <div class="card">
       <div class="hero">
         <div class="occ">${occasion}</div>
+        ${recipientName ? `<div class="for-name">For ${recipientName}</div>` : ""}
         <div class="amount">${escapeHtml(amountText)}</div>
         <div class="from">Sent with care by <strong>${senderName}</strong></div>
       </div>
       <div class="body">
         <div class="status-row">
-          <span class="badge">${escapeHtml(badge.label)}</span>
+          <span class="badge" id="giftStatusBadge">${escapeHtml(badge.label)}</span>
           <span class="ref">Ref: ${reference}</span>
         </div>
         ${message ? `<div class="msg-box">&ldquo;${message}&rdquo;</div>` : ""}
         <div class="meta">
+          ${recipientName ? `<div>Recipient: <strong>${recipientName}</strong></div>` : ""}
           ${expiresText ? `<div>Expires: <strong>${expiresText}</strong></div>` : ""}
           ${phoneHint ? `<div>Reserved for phone: <strong>${phoneHint}</strong></div>` : ""}
         </div>
@@ -144,49 +550,70 @@ function renderGiftHtml({ gift, token, notFoundMessage }) {
           gift.claimable
             ? `
         <div id="authSection">
-          <div class="tabs">
-            <button type="button" class="tab active" id="tabLogin" onclick="switchMode('login')">Sign In &amp; Claim</button>
-            <button type="button" class="tab" id="tabRegister" onclick="switchMode('register')">New to ServicePay</button>
+          <div class="tabs" role="tablist">
+            <button type="button" role="tab" aria-selected="true" class="tab active" id="tabLogin">Sign In &amp; Claim</button>
+            <button type="button" role="tab" aria-selected="false" class="tab" id="tabRegister">New to ServicePay</button>
           </div>
-          <form id="loginForm" onsubmit="handleLogin(event)">
-            <label>Phone Number or Email</label>
-            <input id="loginIdentifier" required placeholder="08012345678 or email@example.com" />
-            <label>Password / Passcode</label>
-            <input id="loginPassword" type="password" required placeholder="Enter your password" />
-            <button type="submit" class="btn" id="loginBtn">Continue to Claim ${escapeHtml(amountText)}</button>
+          <form id="loginForm" novalidate>
+            <label for="loginIdentifier">Phone Number or Email</label>
+            <input id="loginIdentifier" autocomplete="username" required placeholder="08012345678 or email@example.com" />
+            <label for="loginPassword">Password / 6-Digit Passcode</label>
+            <input id="loginPassword" type="password" autocomplete="current-password" required placeholder="Enter your password or passcode" />
+            <button type="submit" class="btn" id="loginBtn">Sign In &amp; Claim ${escapeHtml(amountText)}</button>
           </form>
-          <form id="registerForm" class="hidden" onsubmit="handleRegister(event)">
-            <label>Full Name</label>
-            <input id="regName" required placeholder="Your full name" />
-            <label>Phone Number (11 digits)</label>
-            <input id="regPhone" required placeholder="08012345678" />
-            <label>Email Address</label>
-            <input id="regEmail" type="email" required placeholder="you@example.com" />
-            <label>Create 6-Digit Passcode</label>
-            <input id="regPassword" type="password" required minlength="6" placeholder="6-digit passcode" />
+          <form id="registerForm" class="hidden" novalidate>
+            <label for="regName">Full Name</label>
+            <input id="regName" autocomplete="name" required placeholder="Your full name" value="${recipientName}" />
+            <label for="regPhone">Phone Number (11 digits)</label>
+            <input id="regPhone" type="tel" autocomplete="tel" required maxlength="14" placeholder="08012345678" />
+            <label for="regEmail">Email Address</label>
+            <input id="regEmail" type="email" autocomplete="email" required placeholder="you@example.com" />
+            <div class="row2">
+              <div>
+                <label for="regState">State</label>
+                <input id="regState" required placeholder="e.g. Kano" />
+              </div>
+              <div>
+                <label for="regLga">Local Government</label>
+                <input id="regLga" required placeholder="e.g. Nassarawa" />
+              </div>
+            </div>
+            <label for="regPassword">Create 6-Digit Account Passcode</label>
+            <input id="regPassword" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" required placeholder="6-digit numeric passcode" />
+            <label for="regConfirmPassword">Confirm 6-Digit Passcode</label>
+            <input id="regConfirmPassword" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" required placeholder="Re-enter 6-digit passcode" />
+            <label class="terms-row">
+              <input id="regTerms" type="checkbox" checked />
+              <span>I accept the ServicePay Terms of Service and Privacy Policy and want to claim Gift ${reference}.</span>
+            </label>
             <button type="submit" class="btn" id="regBtn">Create Account &amp; Claim ${escapeHtml(amountText)}</button>
           </form>
         </div>
 
         <div id="otpSection" class="hidden">
-          <p style="font-size:14px;color:#0F3D2E;margin:0 0 10px"><strong>Step 2: Verify Phone Ownership</strong></p>
-          <p id="otpHint" style="font-size:13px;color:#4B6359;margin:0 0 12px"></p>
-          <label>6-Digit Verification Code</label>
-          <input id="otpCode" maxlength="6" placeholder="Enter 6-digit code" />
-          <button type="button" class="btn" id="claimBtn" onclick="handleClaim()">Claim ${escapeHtml(amountText)} to My Wallet</button>
-          <button type="button" class="btn secondary" style="margin-top:8px" onclick="requestOtp()">Resend Code</button>
+          <p style="font-size:14px;color:#0F3D2E;margin:0 0 8px"><strong>Step 2: Verify Phone Ownership</strong></p>
+          <p id="otpHint" style="font-size:13px;color:#334155;margin:0 0 10px"></p>
+          <div id="inAppNotifHelper" class="hidden">
+            <div id="inAppCodeBox" class="code-box hidden"></div>
+            <button type="button" class="btn outline" id="showNotifCodeBtn" style="margin-top:4px;margin-bottom:8px;padding:10px 14px;font-size:13px">View Verification Code from My ServicePay Notifications</button>
+          </div>
+          <label for="otpCode">6-Digit Verification Code</label>
+          <input id="otpCode" inputmode="numeric" maxlength="6" placeholder="Enter 6-digit code" />
+          <button type="button" class="btn" id="claimBtn">Claim ${escapeHtml(amountText)} to My Wallet</button>
+          <button type="button" class="btn secondary" id="resendOtpBtn" style="margin-top:8px">Resend Code</button>
+          <button type="button" class="btn outline" id="backToAuthBtn" style="margin-top:8px">Use a Different Account</button>
         </div>
 
         <div id="claimedSection" class="hidden" style="text-align:center;padding:12px 0">
           <h2 style="color:#16A34A;margin:0 0 8px">Gift Claimed!</h2>
-          <p id="claimedSummary" style="font-size:14px;color:#4B6359;margin:0 0 16px"></p>
+          <p id="claimedSummary" style="font-size:14px;color:#334155;margin:0 0 16px;line-height:1.5"></p>
           <a href="https://servicepay.ng" style="display:inline-block;background:#0F3D2E;color:#fff;text-decoration:none;padding:12px 22px;border-radius:12px;font-weight:700">Open ServicePay Wallet</a>
         </div>
-        <div id="alertBox" class="alert"></div>
+        <div id="alertBox" class="alert" role="alert"></div>
         `
             : `
         <div style="text-align:center;padding:12px 0">
-          <p style="font-size:14px;color:#4B6359;margin:0 0 16px">
+          <p style="font-size:14px;color:#334155;margin:0 0 16px">
             ${
               gift.giftStatus === "CLAIMED"
                 ? "This ServicePay Cash Gift has already been claimed."
@@ -203,127 +630,17 @@ function renderGiftHtml({ gift, token, notFoundMessage }) {
     </div>
     <div class="foot">Protected by ServicePay Atomic Wallet Ledger &amp; Phone Verification</div>
   </div>
-  <script>
-    const GIFT_TOKEN = ${JSON.stringify(safeToken)};
-    let authToken = '';
-    const claimKey = 'web-claim-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
-
-    function showAlert(msg, ok) {
-      const el = document.getElementById('alertBox');
-      if (!el) return;
-      el.textContent = msg;
-      el.className = 'alert ' + (ok ? 'ok' : 'err');
-    }
-
-    function switchMode(mode) {
-      document.getElementById('loginForm').classList.toggle('hidden', mode !== 'login');
-      document.getElementById('registerForm').classList.toggle('hidden', mode !== 'register');
-      document.getElementById('tabLogin').classList.toggle('active', mode === 'login');
-      document.getElementById('tabRegister').classList.toggle('active', mode === 'register');
-    }
-
-    async function handleLogin(e) {
-      e.preventDefault();
-      showAlert('Signing in...', true);
-      const id = document.getElementById('loginIdentifier').value.trim();
-      const password = document.getElementById('loginPassword').value;
-      const body = id.includes('@') ? { email: id, password } : { phone: id, password };
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !(json.token || (json.data && json.data.token))) {
-        showAlert(json.message || 'Sign in failed. Please check your credentials.', false);
-        return;
-      }
-      authToken = json.token || json.data.token;
-      await requestOtp();
-    }
-
-    async function handleRegister(e) {
-      e.preventDefault();
-      showAlert('Creating your ServicePay account...', true);
-      const payload = {
-        fullName: document.getElementById('regName').value.trim(),
-        phone: document.getElementById('regPhone').value.trim(),
-        email: document.getElementById('regEmail').value.trim(),
-        password: document.getElementById('regPassword').value,
-        acceptTerms: true
-      };
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showAlert(json.message || 'Registration failed.', false);
-        return;
-      }
-      authToken = json.token || (json.data && json.data.token) || '';
-      if (!authToken) {
-        const loginRes = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: payload.email, password: payload.password })
-        });
-        const loginJson = await loginRes.json().catch(() => ({}));
-        authToken = loginJson.token || (loginJson.data && loginJson.data.token) || '';
-      }
-      if (!authToken) {
-        showAlert('Account created! Please sign in to finish claiming your gift.', true);
-        switchMode('login');
-        return;
-      }
-      await requestOtp();
-    }
-
-    async function requestOtp() {
-      const res = await fetch('/api/cash-gifts/links/' + encodeURIComponent(GIFT_TOKEN) + '/claim/request-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authToken }
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showAlert(json.message || 'Unable to send verification code.', false);
-        return;
-      }
-      document.getElementById('authSection').classList.add('hidden');
-      document.getElementById('otpSection').classList.remove('hidden');
-      document.getElementById('otpHint').textContent = json.message || 'Enter the 6-digit verification code sent to your account.';
-      showAlert(json.message || 'Verification code sent.', true);
-    }
-
-    async function handleClaim() {
-      const otpCode = document.getElementById('otpCode').value.trim();
-      const btn = document.getElementById('claimBtn');
-      btn.disabled = true;
-      const res = await fetch('/api/cash-gifts/links/' + encodeURIComponent(GIFT_TOKEN) + '/claim', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + authToken,
-          'Idempotency-Key': claimKey
-        },
-        body: JSON.stringify({ otpCode, claimIdempotencyKey: claimKey })
-      });
-      const json = await res.json().catch(() => ({}));
-      btn.disabled = false;
-      if (!res.ok) {
-        showAlert(json.message || 'Unable to claim Gift Link.', false);
-        return;
-      }
-      document.getElementById('otpSection').classList.add('hidden');
-      document.getElementById('claimedSection').classList.remove('hidden');
-      document.getElementById('claimedSummary').textContent = json.message || 'Your ServicePay wallet has been credited!';
-      showAlert('Cash Gift claimed successfully!', true);
-    }
-  </script>
+  <script src="/gift/claim.js" defer></script>
 </body>
 </html>`;
 }
+
+// Serve external same-origin JS so strict Helmet CSP (script-src 'self'; script-src-attr 'none') allows all interactions
+router.get("/claim.js", (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.setHeader("Content-Type", "application/javascript; charset=utf-8");
+  return res.status(200).send(CLAIM_CLIENT_JS);
+});
 
 router.get("/:token", async (req, res) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
@@ -341,3 +658,4 @@ router.get("/:token", async (req, res) => {
 
 module.exports = router;
 module.exports.renderGiftHtml = renderGiftHtml;
+module.exports.CLAIM_CLIENT_JS = CLAIM_CLIENT_JS;
