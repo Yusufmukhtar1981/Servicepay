@@ -249,7 +249,8 @@ function renderGiftHtml({ gift, token, notFoundMessage }) {
         fullName: document.getElementById('regName').value.trim(),
         phone: document.getElementById('regPhone').value.trim(),
         email: document.getElementById('regEmail').value.trim(),
-        password: document.getElementById('regPassword').value
+        password: document.getElementById('regPassword').value,
+        acceptTerms: true
       };
       const res = await fetch('/api/auth/register', {
         method: 'POST',

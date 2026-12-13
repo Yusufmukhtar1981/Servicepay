@@ -1030,37 +1030,38 @@ async function requestClaimOtp({
     twilioVerifyService.enabled(recipientPhone);
 
   if (useTwilio) {
-    const startRes = await twilioVerifyService.start(recipientPhone);
-    if (!startRes?.success) {
-      throw new CashGiftError(
-        "Unable to send phone verification OTP right now. Please try again shortly.",
-        503,
-        "OTP_DELIVERY_UNAVAILABLE"
-      );
+    let startRes = null;
+    try {
+      startRes = await twilioVerifyService.start(recipientPhone);
+    } catch (_) {
+      startRes = null;
     }
-    await CashGift.updateOne(
-      { _id: gift._id },
-      {
-        $set: {
-          claimOtpChallenge: {
-            provider: "TWILIO_VERIFY",
-            userId: String(recipient._id),
-            phone: recipientPhone,
-            verificationSid: startRes.verificationSid,
-            serviceFingerprint: startRes.serviceFingerprint,
-            expiresAt,
-            attempts: 0,
-            verifiedAt: null,
+    if (startRes?.success) {
+      await CashGift.updateOne(
+        { _id: gift._id },
+        {
+          $set: {
+            claimOtpChallenge: {
+              provider: "TWILIO_VERIFY",
+              userId: String(recipient._id),
+              phone: recipientPhone,
+              verificationSid: startRes.verificationSid,
+              serviceFingerprint: startRes.serviceFingerprint,
+              expiresAt,
+              attempts: 0,
+              verifiedAt: null,
+            },
           },
-        },
-      }
-    );
-    return {
-      provider: "TWILIO_VERIFY",
-      phoneHint: maskPhone(recipientPhone),
-      expiresAt,
-      message: `A 6-digit verification code has been sent via SMS to ${maskPhone(recipientPhone)}.`,
-    };
+        }
+      );
+      return {
+        provider: "TWILIO_VERIFY",
+        phoneHint: maskPhone(recipientPhone),
+        expiresAt,
+        message: `A 6-digit verification code has been sent via SMS to ${maskPhone(recipientPhone)}.`,
+      };
+    }
+    // Fallback to authenticated in-app ServicePay OTP when SMS delivery is unavailable
   }
 
   // Reuses authenticated ServicePay account notification channel when SMS Verify is not active.
