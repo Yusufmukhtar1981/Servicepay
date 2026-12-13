@@ -303,6 +303,7 @@ const CLAIM_CLIENT_JS = `(function () {
         passcode: password,
         registrationMode: 'PASSCODE_V1',
         state: state,
+        lga: localGovernment,
         localGovernment: localGovernment,
         acceptTerms: true
       };
