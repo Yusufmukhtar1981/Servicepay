@@ -13,6 +13,8 @@ import 'admin/admin_session_service.dart';
 import 'admin/admin_permissions.dart' show assignedStaffRoleName;
 import 'branch_manager/branch_manager_dashboard_screen.dart' deferred as branch;
 import 'branch_manager/branch_counter_screen.dart' deferred as branch_counter;
+import 'delivery_manager/delivery_manager_dashboard_screen.dart'
+    deferred as delivery_manager;
 import 'forced_password_change_screen.dart';
 import 'admin/svp_command_center_screen.dart' deferred as svp;
 import 'widgets/deferred_screen.dart';
@@ -251,6 +253,12 @@ Widget authenticatedHomeForRole(
           builder: () =>
               admin.AdminMainNavigation(sessionService: adminSessionService));
     case 'STAFF':
+      if (assignedStaffRoleName(user) == 'DELIVERY_MANAGER') {
+        return DeferredScreen(
+          load: delivery_manager.loadLibrary,
+          builder: () => delivery_manager.DeliveryManagerDashboardScreen(),
+        );
+      }
       if (isBranchDeliveryStaffAccess(role, user)) {
         final List<String> permissions = branchPermissionsForUser(user);
         return DeferredScreen(
@@ -298,6 +306,10 @@ Widget authenticatedHomeForRole(
       return DeferredScreen(
           load: branch.loadLibrary,
           builder: () => branch.BranchManagerDashboardScreen());
+    case 'DELIVERY_MANAGER':
+      return DeferredScreen(
+          load: delivery_manager.loadLibrary,
+          builder: () => delivery_manager.DeliveryManagerDashboardScreen());
     default:
       return DeferredScreen(
           load: role_home.loadLibrary,
