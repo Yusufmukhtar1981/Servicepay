@@ -32,6 +32,7 @@ const {
 const {
   loadStaffRole,
   requirePermission,
+  requireExplicitPermission,
   requireAnyPermission,
   requireTargetUserScope,
   enforceActiveBranchScope,
@@ -480,5 +481,17 @@ router.post("/data-providers/sync", ...dataProvidersGuard, dataProvidersControll
 router.get("/data-providers/plans", ...dataProvidersGuard, dataProvidersController.listPlans);
 router.get("/data-providers/transactions", ...dataProvidersGuard, dataProvidersController.listTransactions);
 router.post("/data-providers/transactions/:id/requery", ...dataProvidersGuard, dataProvidersController.requeryTransaction);
+router.post(
+  "/data-providers/transactions/:id/refund",
+  ...dataProvidersGuard,
+  requireExplicitPermission("transactions.refund"),
+  dataProvidersController.refundTransaction
+);
+router.post(
+  "/data-providers/transactions/:id/mark-successful",
+  ...dataProvidersGuard,
+  requireExplicitPermission("transaction_intelligence.reconcile"),
+  dataProvidersController.markTransactionSuccessful
+);
 
 module.exports = router;

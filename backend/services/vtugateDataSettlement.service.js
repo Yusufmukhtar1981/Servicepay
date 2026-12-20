@@ -58,8 +58,8 @@ const createVtugateDataSettlementService = ({
     const tx = await transactionModel.findById(transactionId).lean();
     if (!tx) return { status: "NOT_FOUND" };
 
-    if (tx.status === "SUCCESS") {
-      // Conflict check: if VTUGATE later reports FAILED after we marked SUCCESS, flag for Head Office review
+    if (tx.status === "SUCCESS" || tx.status === "SUCCESSFUL") {
+      // Conflict check: if VTUGATE later reports FAILED after we marked SUCCESS/SUCCESSFUL, flag for Head Office review
       if (outcomeResult.outcome === "FAILED" || outcomeResult.outcome === "PROVISIONAL_FAILED") {
         await transactionModel.updateOne(
           { _id: tx._id },
@@ -77,8 +77,8 @@ const createVtugateDataSettlementService = ({
       return { status: "ALREADY_SUCCESS", transaction: tx };
     }
 
-    if (tx.status === "FAILED" || tx.status === "REVERSED") {
-      // Conflict check: VTUGATE reconciled a previously failed tx into SUCCESS within 2 hours!
+    if (tx.status === "FAILED" || tx.status === "REVERSED" || tx.status === "REFUNDED") {
+      // Conflict check: VTUGATE reconciled a previously failed/refunded tx into SUCCESS!
       if (outcomeResult.outcome === "SUCCESS") {
         await transactionModel.updateOne(
           { _id: tx._id },

@@ -44,9 +44,12 @@ const serialize = audit => ({
   id: String(audit._id),
   reference: audit.metadata.refundReference,
   originalReference: audit.metadata.originalReference,
+  provider: audit.metadata.provider || "",
   amount: audit.metadata.amount, reason: audit.reason,
   administrator: audit.actorName || String(audit.actorId),
   customerName: audit.targetUserName, createdAt: audit.createdAt,
+  walletBalanceBefore: audit.metadata.walletBalanceBefore ?? null,
+  walletBalanceAfter: audit.metadata.walletBalanceAfter ?? null,
   providerRiskAcknowledged: audit.metadata.providerRiskAcknowledged === true,
   mode: audit.metadata.mode || "PROVIDER_CONFIRMED_FAILURE",
   status: "COMPLETED",
@@ -57,11 +60,11 @@ const detail = async id => {
   const [s, customer] = await Promise.all([
     state(t), User.findById(t.customerId).select("fullName name phone").lean(),
   ]);
-  // Deliberately no provider call: unavailable verification must not prevent
-  // an explicitly acknowledged manual override. Saved success still blocks.
   const providerStatus = t.providerStatus || "UNKNOWN";
+  const isVtugate = t.provider === "VTUGATE";
   return {
     id: String(t._id), reference: t.reference, serviceType: t.serviceType,
+    provider: t.provider || "UNKNOWN",
     amount: t.amount, status: t.status, createdAt: t.createdAt,
     customer: { name: customer?.fullName || customer?.name || "", phone: customer?.phone || "" },
     walletDebitStatus: s.debit ? "RECORDED — custody checks required" : "NOT_VERIFIED",
@@ -72,7 +75,9 @@ const detail = async id => {
       blockers: s.blockers,
       overrideAcknowledgementRequired: true,
       overrideWarning: OVERRIDE_WARNING,
-      providerCheck: "No provider verification is performed. Exact debit custody and administrator risk acknowledgement are mandatory.",
+      providerCheck: isVtugate
+        ? "VTUGATE will be requeried before refund settlement. Pending or uncertain outcomes are held for reconciliation and manual review."
+        : "No provider verification is performed. Exact debit custody and administrator risk acknowledgement are mandatory.",
     },
   };
 };
@@ -85,7 +90,19 @@ const history = async query => {
   ]);
   return { items: rows.map(serialize), page, total, pages: Math.max(1, Math.ceil(total / limit)) };
 };
-const createRefundService = () => {
+const defaultVerifyVtugate = async (tx) => {
+  const vtugateClient = require("./vtugate.service");
+  const mode = tx.providerResponse?.mode || "LIVE";
+  return vtugateClient.getTransactionStatus({
+    mode,
+    transactionId: tx.providerResponse?.vtugateTransactionId || null,
+    externalReference: tx.providerResponse?.externalReference || null,
+    clientReference: tx.providerResponse?.clientReference || tx.providerRequestId || null,
+    requery: true,
+  });
+};
+
+const createRefundService = ({ verifyVtugate = defaultVerifyVtugate, nowFn = () => Date.now() } = {}) => {
   const refund = async (id, body, actor, authorization) => {
     const authorizedOperations = actor?.role === "STAFF" && actor.isStaff === true &&
       authorization?.roleName === "OPERATIONS_MANAGER" && authorization?.scope?.type === "GLOBAL" &&
@@ -123,7 +140,98 @@ const createRefundService = () => {
     if (replay) return replay;
     const preflight = await state(initial);
     if (preflight.blockers.length) throw fail(422, "REFUND_NOT_ELIGIBLE", preflight.blockers.join(" "));
-    const observedAt = new Date();
+
+    // Pre-settlement provider requery for pending VTUGATE transactions:
+    // - Confirmed SUCCESS -> settle as SUCCESS and block refund.
+    // - PENDING / IN_PROGRESS / UNKNOWN / PROVISIONAL_FAILED (within 2h window) / lookup error
+    //   -> hold for reconciliation and manual review instead of releasing funds.
+    // - Definitive FAILED / NOT_FOUND (or PROVISIONAL_FAILED past 2h window) -> proceed to atomic refund.
+    let vtugateEvidence = null;
+    if (initial.provider === "VTUGATE" && initial.status === "PENDING") {
+      let lookupRes = null;
+      let lookupError = null;
+      try {
+        lookupRes = await verifyVtugate(initial);
+      } catch (err) {
+        lookupError = String(err?.message || "VTUGATE status lookup unavailable.");
+      }
+      const outcome = String(lookupRes?.outcome || "UNKNOWN").toUpperCase();
+      if (outcome === "SUCCESS") {
+        try {
+          const { createVtugateDataSettlementService } = require("./vtugateDataSettlement.service");
+          await createVtugateDataSettlementService().applyVtugateOutcome({
+            transactionId: initial._id,
+            outcomeResult: lookupRes,
+            source: "MANUAL_REFUND_PRECHECK",
+          });
+        } catch (_) {}
+        throw fail(
+          409,
+          "PROVIDER_CONFIRMED_SUCCESS",
+          "VTUGATE confirmed this transaction succeeded. Manual refund is blocked.",
+        );
+      }
+      const reconcilableUntilRaw = lookupRes?.reconcilableUntil || initial.providerResponse?.reconcilableUntil || null;
+      const reconcilableUntilMs = reconcilableUntilRaw ? Date.parse(reconcilableUntilRaw) : 0;
+      const withinWindow = Boolean(
+        (lookupRes?.transactionId || initial.providerResponse?.vtugateTransactionId) &&
+        Number.isFinite(reconcilableUntilMs) &&
+        nowFn() < reconcilableUntilMs,
+      );
+      const definitiveFailure = !lookupError && (
+        outcome === "FAILED" ||
+        outcome === "NOT_FOUND" ||
+        (outcome === "PROVISIONAL_FAILED" && !withinWindow)
+      );
+      if (!definitiveFailure) {
+        const heldAt = new Date(nowFn());
+        const heldOutcome = lookupError ? "LOOKUP_UNAVAILABLE" : outcome;
+        const heldMessage = lookupError || lookupRes?.providerMessage || `VTUGATE status is ${heldOutcome}.`;
+        await Transaction.updateOne(
+          { _id: initial._id, status: "PENDING" },
+          {
+            $set: {
+              "providerResponse.reconciliationHold": true,
+              "providerResponse.manualReviewRequired": true,
+              "providerResponse.reconciliationState": "HELD_FOR_MANUAL_REVIEW",
+              "providerResponse.lastManualRefundCheckAt": heldAt.toISOString(),
+              "providerResponse.lastManualRefundOutcome": heldOutcome,
+            },
+          },
+        );
+        const holdCustomer = await User.findById(initial.customerId).select("fullName name").lean().catch(() => null);
+        await Audit.create({
+          actorId: actor._id,
+          actorRole: authorizedOperations ? "OPERATIONS_MANAGER" : "HEAD_OFFICE",
+          actorName: actor.fullName || actor.name || "",
+          targetUserId: initial.customerId,
+          targetUserName: holdCustomer?.fullName || holdCustomer?.name || "",
+          action: "TRANSACTION_MANUAL_REFUND_HELD",
+          reason,
+          status: "SUCCESSFUL",
+          previousData: { status: initial.status },
+          newData: { status: "PENDING", reconciliationState: "HELD_FOR_MANUAL_REVIEW" },
+          metadata: {
+            module: "DATA_PROVIDERS",
+            originalTransactionId: initial._id,
+            originalReference: initial.reference,
+            provider: "VTUGATE",
+            amount: initial.amount,
+            providerOutcome: heldOutcome,
+            providerMessage: String(heldMessage).slice(0, 400),
+            observedAt: heldAt,
+          },
+        }).catch(() => {});
+        throw fail(
+          409,
+          "REFUND_HELD_FOR_RECONCILIATION",
+          `VTUGATE still reports this transaction as ${heldOutcome}. Refund has been held for reconciliation and manual review rather than automatically releasing funds.`,
+        );
+      }
+      vtugateEvidence = lookupRes;
+    }
+
+    const observedAt = new Date(nowFn());
     const session = await mongoose.startSession();
     let result;
     try {
@@ -200,14 +308,34 @@ const createRefundService = () => {
           actorName: actor.fullName || actor.name || "", targetUserId: t.customerId,
           targetUserName: customer.fullName || customer.name || "",
           action: "TRANSACTION_MANUAL_REFUNDED", reason, status: "SUCCESSFUL",
-          previousData: { status: t.status, debitLedgerId: s.debit._id },
-          newData: { status: "REFUNDED", refundTransactionId: refundId, creditLedgerId: ledgerId },
-          metadata: { requestHash, originalTransactionId: t._id, originalReference: t.reference,
-            refundReference: reference, amount, mode: authorizedOperations ? "OPERATIONS_MANUAL_OVERRIDE" : "HEAD_OFFICE_MANUAL_OVERRIDE",
+          previousData: { status: t.status, debitLedgerId: s.debit._id, walletBalanceBefore: balance },
+          newData: { status: "REFUNDED", refundTransactionId: refundId, creditLedgerId: ledgerId, walletBalanceAfter: closing },
+          metadata: {
+            ...(t.provider === "VTUGATE" ? { module: "DATA_PROVIDERS" } : {}),
+            requestHash, originalTransactionId: t._id, originalReference: t.reference,
+            provider: t.provider || "UNKNOWN",
+            refundReference: reference, amount,
+            walletBalanceBefore: balance, walletBalanceAfter: closing, timestamp: observedAt,
+            mode: vtugateEvidence
+              ? "PROVIDER_CONFIRMED_FAILURE"
+              : (authorizedOperations ? "OPERATIONS_MANUAL_OVERRIDE" : "HEAD_OFFICE_MANUAL_OVERRIDE"),
             providerRiskAcknowledged: true, warning: OVERRIDE_WARNING,
-            evidence: { source: "SAVED_TRANSACTION_ONLY", outcome: "UNCONFIRMED",
-              savedProviderStatus: t.providerStatus || "UNKNOWN",
-              requestId: t.providerRequestId || null, observedAt } },
+            evidence: vtugateEvidence
+              ? {
+                  source: "VTUGATE_LIVE_REQUERY",
+                  outcome: vtugateEvidence.outcome || "FAILED",
+                  vtugateTransactionId: vtugateEvidence.transactionId || null,
+                  externalReference: vtugateEvidence.externalReference || null,
+                  clientReference: vtugateEvidence.clientReference || t.providerRequestId || null,
+                  providerMessage: vtugateEvidence.providerMessage || "",
+                  observedAt,
+                }
+              : {
+                  source: "SAVED_TRANSACTION_ONLY", outcome: "UNCONFIRMED",
+                  savedProviderStatus: t.providerStatus || "UNKNOWN",
+                  requestId: t.providerRequestId || null, observedAt,
+                },
+          },
         }], { session });
         await Notification.create([{
           userId: t.customerId, title: "Transaction refunded",

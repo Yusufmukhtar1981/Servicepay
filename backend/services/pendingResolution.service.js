@@ -9,7 +9,7 @@ const { clean, money } = require("./manualRefund.rules");
 const { isHistoricalBillManualReview } = require("./historicalBillManualReview.service");
 const actions = ["TRANSACTION_MANUAL_SUCCEEDED", "TRANSACTION_MANUAL_REFUNDED",
   "TRANSACTION_RESOLUTION_RECHECK", "TRANSACTION_RESOLUTION_RECHECK_RESULT"];
-const successSupported = new Set(["DATA:TELECOM_ABODE", "AIRTIME:CLUBKONNECT", "AIRTIME:TELECOM_ABODE"]);
+const successSupported = new Set(["DATA:TELECOM_ABODE", "DATA:VTUGATE", "AIRTIME:CLUBKONNECT", "AIRTIME:TELECOM_ABODE"]);
 const manualSuccessServiceTypes = new Set([
   "DATA",
   "AIRTIME",
@@ -227,10 +227,22 @@ function successBlockers(t, state) {
   return [...new Set(blockers)];
 }
 function retryCapability(t) {
-  const supported = t.status === "PENDING" && successSupported.has(`${t.serviceType}:${t.provider}`) &&
-    t.dispatchStatus === "UNKNOWN" && t.dispatchClaimedAt && t.debitLedgerEntryId && !isHistoricalBillManualReview(t) &&
+  const noActiveLease =
     new Date(t.providerResponse?.statusReconciliation?.leaseUntil || 0).getTime() <= Date.now() &&
     new Date(t.providerResponse?.adminRecheck?.leaseUntil || 0).getTime() <= Date.now();
+  const isVtugateData = t.status === "PENDING" && t.serviceType === "DATA" && t.provider === "VTUGATE" &&
+    Boolean(
+      t.providerRequestId ||
+      t.providerResponse?.clientReference ||
+      t.providerResponse?.vtugateTransactionId ||
+      t.providerResponse?.externalReference ||
+      t.providerReference
+    ) && noActiveLease;
+  const supported = isVtugateData || (
+    t.status === "PENDING" && successSupported.has(`${t.serviceType}:${t.provider}`) &&
+    t.dispatchStatus === "UNKNOWN" && t.dispatchClaimedAt && t.debitLedgerEntryId && !isHistoricalBillManualReview(t) &&
+    noActiveLease
+  );
   return { eligible: Boolean(supported), mode: "STATUS_QUERY_ONLY",
     reason: supported ? "Recheck the original request only. No new purchase or debit is sent." :
       "No proven safe provider recheck is available for this state. Do not resend an uncertain purchase." };
@@ -327,7 +339,10 @@ async function markSuccessful(id, body, req) {
         actorName: req.user.fullName || req.user.name || "", targetUserId: t.customerId,
         targetUserName: customer.fullName || customer.name || "", action: "TRANSACTION_MANUAL_SUCCEEDED",
         reason, previousData: { status: t.status }, newData: { status: "SUCCESSFUL" },
-        metadata: { requestHash: hash, originalTransactionId: t._id, originalReference: t.reference,
+        metadata: {
+          ...(t.provider === "VTUGATE" ? { module: "DATA_PROVIDERS" } : {}),
+          requestHash: hash, originalTransactionId: t._id, originalReference: t.reference,
+          provider: t.provider || "UNKNOWN",
           amount: t.amount, evidenceReference: evidenceRef, evidenceSource: "ADMIN_DELIVERY_ATTESTATION",
           providerConfirmed: false, accountingNotice: "Use existing cost/commission recovery; no provider cost or profit was invented." },
       }], { session });
@@ -348,6 +363,11 @@ async function markSuccessful(id, body, req) {
   } finally { await session.endSession(); }
 }
 async function defaultRecheck(t) {
+  if (t.serviceType === "DATA" && t.provider === "VTUGATE") {
+    return require("./vtugateDataSettlement.service")
+      .createVtugateDataSettlementService()
+      .requeryVtugateTransaction({ transactionId: t._id, requery: true });
+  }
   if (t.serviceType === "DATA") return require("./telecomAbodeDataReconciliation.service")
     .createTelecomAbodeDataReconciliationService().reconcileByReference(t.reference);
   const lifecycle = t.provider === "TELECOM_ABODE" ?
@@ -385,7 +405,10 @@ function createRechecker({ verify = defaultRecheck } = {}) {
     try {
       await session.withTransaction(async () => {
         const at = new Date();
-        const locked = await T.updateOne({ _id: t._id, status: "PENDING", dispatchStatus: "UNKNOWN",
+        const locked = await T.updateOne({
+          _id: t._id,
+          status: "PENDING",
+          ...(t.provider === "VTUGATE" ? {} : { dispatchStatus: "UNKNOWN" }),
           $and: [
             { $or: [{ "providerResponse.statusReconciliation.leaseUntil": { $exists: false } }, { "providerResponse.statusReconciliation.leaseUntil": { $lte: at } }] },
             { $or: [{ "providerResponse.adminRecheck.leaseUntil": { $exists: false } }, { "providerResponse.adminRecheck.leaseUntil": { $lte: at } }] },

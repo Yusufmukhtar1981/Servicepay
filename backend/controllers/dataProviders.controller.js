@@ -864,17 +864,21 @@ exports.listTransactions = async (req, res) => {
       .sort({ createdAt: -1 })
       .limit(limit)
       .select(
-        "reference provider providerRequestId providerReference status dispatchStatus providerStatus amount createdAt updatedAt providerResponse",
+        "reference customerId provider providerRequestId providerReference reversalReference status dispatchStatus providerStatus amount createdAt updatedAt providerResponse",
       )
+      .populate("customerId", "fullName name phone")
       .lean();
 
     const items = rows.map((tx) => ({
       id: String(tx._id),
       reference: tx.reference,
       provider: tx.provider || "UNKNOWN",
+      customerName: tx.customerId?.fullName || tx.customerId?.name || "",
+      customerPhone: tx.customerId?.phone || "",
       clientReference: tx.providerResponse?.clientReference || tx.providerRequestId || "",
       providerReference: tx.providerReference || tx.providerResponse?.externalReference || "",
       vtugateTransactionId: tx.providerResponse?.vtugateTransactionId || null,
+      reversalReference: tx.reversalReference || "",
       status: tx.status,
       dispatchStatus: tx.dispatchStatus || "",
       providerStatus: tx.providerStatus || "",
@@ -883,7 +887,10 @@ exports.listTransactions = async (req, res) => {
       providerCommission: tx.providerResponse?.providerCommission ?? 0,
       realizedProfit: tx.providerResponse?.realizedProfit ?? null,
       reconciliationState: tx.providerResponse?.reconciliationState || "",
+      reconciliationHold: Boolean(tx.providerResponse?.reconciliationHold),
       manualReviewRequired: Boolean(tx.providerResponse?.manualReviewRequired),
+      vtugateLateSuccess: Boolean(tx.providerResponse?.vtugateLateSuccess),
+      lastManualRefundOutcome: tx.providerResponse?.lastManualRefundOutcome || "",
       createdAt: tx.createdAt,
       updatedAt: tx.updatedAt,
     }));
@@ -900,6 +907,7 @@ exports.listTransactions = async (req, res) => {
 
 /**
  * POST /api/admin/data-providers/transactions/:id/requery
+ * Supports both VTUGATE and TELECOM_ABODE using the original provider and transaction reference.
  */
 exports.requeryTransaction = async (req, res) => {
   try {
@@ -913,36 +921,129 @@ exports.requeryTransaction = async (req, res) => {
         message: "Data transaction not found.",
       });
     }
-    if (tx.provider !== "VTUGATE") {
+
+    let result;
+    if (tx.provider === "VTUGATE") {
+      result = await requeryVtugateTransaction({
+        transactionId: tx._id,
+        requery,
+      });
+    } else if (tx.provider === "TELECOM_ABODE") {
+      const recon = require("../services/telecomAbodeDataReconciliation.service")
+        .createTelecomAbodeDataReconciliationService();
+      result = await recon.reconcileByReference(tx.reference);
+    } else {
       return res.status(400).json({
         success: false,
         code: "UNSUPPORTED_REQUERY_PROVIDER",
-        message: "Use Telecom Abode reconciliation endpoint for Telecom Abode transactions.",
+        message: `Provider ${tx.provider || "UNKNOWN"} does not support live Data requery here.`,
       });
     }
-
-    const result = await requeryVtugateTransaction({
-      transactionId: tx._id,
-      requery,
-    });
 
     await writeAuditLog(req, "REQUERY_VTUGATE_TRANSACTION", {
       transactionId: String(tx._id),
       reference: tx.reference,
+      provider: tx.provider,
       requery,
-      resultStatus: result.status,
+      resultStatus: result?.status || result?.outcome || "COMPLETED",
     });
 
     return res.json({
       success: true,
-      message: `Transaction requery completed (${result.status}).`,
+      message: `${tx.provider} requery completed (${result?.status || result?.outcome || "COMPLETED"}).`,
       data: result,
     });
   } catch (err) {
-    return res.status(500).json({
+    return res.status(err?.statusCode || 500).json({
       success: false,
-      code: "VTUGATE_REQUERY_FAILED",
-      message: String(err?.message || "Failed to requery VTUGATE transaction."),
+      code: err?.code || "DATA_PROVIDER_REQUERY_FAILED",
+      message: String(err?.message || "Failed to requery Data transaction."),
+    });
+  }
+};
+
+/**
+ * POST /api/admin/data-providers/transactions/:id/refund
+ * Reuses the secure manualRefund.service (with pre-settlement VTUGATE requery & hold guard).
+ */
+exports.refundTransaction = async (req, res) => {
+  try {
+    const txId = String(req.params.id || "").trim();
+    const tx = await Transaction.findById(txId).select("_id serviceType provider").lean();
+    if (!tx || tx.serviceType !== "DATA") {
+      return res.status(404).json({
+        success: false,
+        code: "DATA_TRANSACTION_NOT_FOUND",
+        message: "Data transaction not found.",
+      });
+    }
+    const { refund } = require("../services/manualRefund.service").createRefundService();
+    const output = await refund(
+      txId,
+      {
+        reason: req.body?.reason,
+        confirmation: req.body?.confirmation === true,
+        providerRiskAcknowledged: req.body?.providerRiskAcknowledged === true,
+        idempotencyKey: req.get("X-Idempotency-Key") || req.body?.idempotencyKey,
+      },
+      req.user,
+    );
+    return res.json({
+      success: true,
+      message: output.replayed
+        ? "Refund already completed for this request key."
+        : "Customer wallet refunded successfully.",
+      data: output,
+    });
+  } catch (err) {
+    return res.status(err?.statusCode || 503).json({
+      success: false,
+      code: err?.code || "DATA_PROVIDER_REFUND_FAILED",
+      message: String(err?.message || "Manual refund could not be completed."),
+    });
+  }
+};
+
+/**
+ * POST /api/admin/data-providers/transactions/:id/mark-successful
+ * Reuses the secure pendingResolution.service.markSuccessful workflow.
+ */
+exports.markTransactionSuccessful = async (req, res) => {
+  try {
+    const txId = String(req.params.id || "").trim();
+    const tx = await Transaction.findById(txId).select("_id serviceType provider").lean();
+    if (!tx || tx.serviceType !== "DATA") {
+      return res.status(404).json({
+        success: false,
+        code: "DATA_TRANSACTION_NOT_FOUND",
+        message: "Data transaction not found.",
+      });
+    }
+    const pendingResolution = require("../services/pendingResolution.service");
+    const output = await pendingResolution.markSuccessful(
+      txId,
+      {
+        action: "MARK_SUCCESSFUL",
+        reason: req.body?.reason,
+        evidenceReference: req.body?.evidenceReference || "",
+        confirmation: req.body?.confirmation === true,
+        deliveryConfirmed: req.body?.deliveryConfirmed === true,
+        idempotencyKey: req.get("X-Idempotency-Key") || req.body?.idempotencyKey,
+      },
+      req,
+    );
+    return res.json({
+      success: true,
+      message: output?.data?.replayed
+        ? "Transaction was already marked successful for this request key."
+        : "Transaction marked as successful.",
+      data: output?.data || output,
+    });
+  } catch (err) {
+    return res.status(err?.statusCode || 503).json({
+      success: false,
+      code: err?.code || "DATA_PROVIDER_MARK_SUCCESSFUL_FAILED",
+      message: String(err?.message || "Failed to mark transaction as successful."),
     });
   }
 };

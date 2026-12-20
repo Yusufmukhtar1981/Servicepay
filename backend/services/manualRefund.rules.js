@@ -1,7 +1,13 @@
 // Deliberately fail closed: a pending status is not proof of refundable custody.
 // Only lifecycles whose terminal transition competes atomically with this
 // refund are supported. Escrow/payout services require separate cancellation.
-const SUPPORTED = new Set(["AIRTIME:CLUBKONNECT", "AIRTIME:TELECOM_ABODE", "DATA:CLUBKONNECT", "DATA:TELECOM_ABODE"]);
+const SUPPORTED = new Set([
+  "AIRTIME:CLUBKONNECT",
+  "AIRTIME:TELECOM_ABODE",
+  "DATA:CLUBKONNECT",
+  "DATA:TELECOM_ABODE",
+  "DATA:VTUGATE",
+]);
 const OVERRIDE_WARNING = "Provider outcome has not been confirmed. This manual refund may result in a financial loss if the service was delivered.";
 const clean = value => String(value ?? "").trim();
 const money = value => {
@@ -41,7 +47,8 @@ const blockersFor = ({ transaction: t, debit, debitCount, priorCredit, priorRefu
   if (["DISPATCHING", "ADMITTED"].includes(t.dispatchState) && !t.dispatchClaimedAt &&
       !t.providerRequestedAt) reasons.push("Provider dispatch is not proven complete.");
   if (t.dispatchState === "DISPATCHING" || t.dispatchStatus === "DISPATCHING" ||
-      ["READY", "CLAIMED", "SENDING"].includes(t.dispatchStatus) ||
+      (t.provider !== "VTUGATE" && ["READY", "CLAIMED", "SENDING"].includes(t.dispatchStatus)) ||
+      (t.provider === "VTUGATE" && t.dispatchStatus === "SENDING") ||
       new Date(t.dispatchLeaseUntil || 0).getTime() > Date.now() ||
       new Date(t.reconciliationLeaseUntil || 0).getTime() > Date.now()) {
     reasons.push("A provider dispatch or reconciliation operation is still in flight.");
@@ -77,7 +84,7 @@ const blockersFor = ({ transaction: t, debit, debitCount, priorCredit, priorRefu
     reasons.push("Recorded earnings require service-specific accounting reconciliation before refund.");
   }
   if (["SUCCESS", "SUCCESSFUL", "SUCCEEDED", "COMPLETED", "DELIVERED", "ORDER_COMPLETED"].includes(clean(t.providerStatus).toUpperCase()) ||
-      t.dispatchStatus === "SUCCEEDED" ||
+      ["SUCCEEDED", "COMPLETED"].includes(clean(t.dispatchStatus).toUpperCase()) ||
       t.providerResponse?.telecomAbodeSettlement?.outcome === "SUCCESS" ||
       t.providerEvidenceOutcome === "SUCCESS" || hasSuccessEvidence(t.providerResponse)) {
     reasons.push("Provider success evidence blocks a refund.");
