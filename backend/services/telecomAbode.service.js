@@ -1101,7 +1101,93 @@ const createTelecomAbodeService = ({
     return normalizeTransaction(data, configuredApiKey());
   };
 
+  let accountBalanceCache = null;
+  let accountBalanceInFlight = null;
+  const ACCOUNT_BALANCE_TTL_MS = 45_000;
+
+  const parseNumericBalance = (raw) => {
+    if (raw === null || raw === undefined || raw === "") return null;
+    if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+    const cleaned = String(raw).replace(/[₦,\s]/g, "").trim();
+    if (!cleaned) return null;
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : null;
+  };
+
+  /**
+   * Official Telecom Abode User Profile & Wallet Balance API:
+   *   GET https://telecomabode.com.ng/api/user
+   * Respects Telecom Abode rate limits via 45s TTL caching & in-flight deduplication,
+   * with bypassCache=true for explicit manual balance refresh.
+   */
+  const getAccountBalance = async ({ bypassCache = false } = {}) => {
+    const now = Date.now();
+    if (!bypassCache && accountBalanceCache && accountBalanceCache.expiresAt > now) {
+      return { ...accountBalanceCache.value, cached: true };
+    }
+    if (!bypassCache && accountBalanceInFlight) {
+      return accountBalanceInFlight;
+    }
+
+    const fetchPromise = (async () => {
+      const started = Date.now();
+      const payload = await request({
+        method: "GET",
+        endpoint: "/user",
+        requestTimeout: Math.min(timeout, 15_000),
+      });
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        throw new TelecomAbodeError("Telecom Abode returned an invalid user profile response.", {
+          statusCode: 502,
+          code: "INVALID_BALANCE_RESPONSE",
+        });
+      }
+      const statusText = String(payload.status ?? payload.Status ?? "").trim().toLowerCase();
+      if (statusText && !["success", "successful", "ok"].includes(statusText)) {
+        throw new TelecomAbodeError(
+          sanitizeProviderText(payload.message || "Telecom Abode balance request failed.", configuredApiKey()),
+          { statusCode: 502, code: "BALANCE_FETCH_FAILED" },
+        );
+      }
+      const balance = parseNumericBalance(
+        payload.balance ?? payload.wallet ?? payload.user?.wallet ?? payload.user?.balance,
+      );
+      if (balance === null) {
+        throw new TelecomAbodeError("Telecom Abode user response did not contain a valid numeric wallet balance.", {
+          statusCode: 502,
+          code: "MISSING_BALANCE_FIELD",
+        });
+      }
+      const result = {
+        balance: Number(balance.toFixed(2)),
+        currency: "NGN",
+        accountName: typeof payload.user?.name === "string" ? payload.user.name.trim() : "",
+        accountType: typeof payload.user?.type === "string" ? payload.user.type.trim() : "",
+        updatedAt: new Date().toISOString(),
+        latencyMs: Date.now() - started,
+        cached: false,
+      };
+      accountBalanceCache = {
+        value: result,
+        expiresAt: Date.now() + ACCOUNT_BALANCE_TTL_MS,
+      };
+      return result;
+    })();
+
+    if (!bypassCache) {
+      accountBalanceInFlight = fetchPromise;
+    }
+    try {
+      return await fetchPromise;
+    } finally {
+      if (accountBalanceInFlight === fetchPromise) {
+        accountBalanceInFlight = null;
+      }
+    }
+  };
+
   return {
+    getAccountBalance,
     getElectricityProviders,
     getCableProviders,
     getDataNetworks,

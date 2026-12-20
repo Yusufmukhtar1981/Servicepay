@@ -56,8 +56,12 @@ const sanitizeDataProviderConfig = (raw = {}) => {
     vtugateLiveApproved: src.vtugateLiveApproved === true,
     vtugateMerchantMode: merchantMode,
     lowBalanceThresholds: {
-      TELECOM_ABODE: Math.max(0, Number(src.lowBalanceThresholds?.TELECOM_ABODE ?? 10000) || 10000),
-      VTUGATE: Math.max(0, Number(src.lowBalanceThresholds?.VTUGATE ?? 10000) || 10000),
+      TELECOM_ABODE: Number.isFinite(Number(src.lowBalanceThresholds?.TELECOM_ABODE))
+        ? Math.max(0, Number(src.lowBalanceThresholds.TELECOM_ABODE))
+        : 10000,
+      VTUGATE: Number.isFinite(Number(src.lowBalanceThresholds?.VTUGATE))
+        ? Math.max(0, Number(src.lowBalanceThresholds.VTUGATE))
+        : 10000,
     },
     planProviderOverrides: src.planProviderOverrides && typeof src.planProviderOverrides === "object"
       ? { ...src.planProviderOverrides }

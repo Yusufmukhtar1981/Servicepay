@@ -475,6 +475,7 @@ const dataProvidersGuard = [protect, adminOnly(...HEAD_OFFICE_ROLES)];
 router.get("/data-providers/overview", ...dataProvidersGuard, dataProvidersController.getOverview);
 router.patch("/data-providers/config", ...dataProvidersGuard, dataProvidersController.updateConfig);
 router.post("/data-providers/test-connection", ...dataProvidersGuard, dataProvidersController.testConnection);
+router.post("/data-providers/refresh-balance", ...dataProvidersGuard, dataProvidersController.refreshBalance);
 router.post("/data-providers/sync", ...dataProvidersGuard, dataProvidersController.syncPlans);
 router.get("/data-providers/plans", ...dataProvidersGuard, dataProvidersController.listPlans);
 router.get("/data-providers/transactions", ...dataProvidersGuard, dataProvidersController.listTransactions);

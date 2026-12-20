@@ -108,42 +108,102 @@ const computeProviderMetrics = async (providerName) => {
   };
 };
 
-const safeFetchAbodeBalance = async () => {
-  const configured = Boolean(String(process.env.TELECOM_ABODE_API_KEY || "").trim());
-  if (!configured) {
-    return { connected: false, balance: null, error: "Telecom Abode API key not configured." };
+// Last known good balance snapshots per provider+mode so API failures show either
+// the last known balance explicitly marked STALE or "UNAVAILABLE" (never a fake ₦0).
+const lastKnownBalances = new Map();
+
+const recordKnownBalance = (key, snapshot) => {
+  if (snapshot && snapshot.balance !== null && Number.isFinite(Number(snapshot.balance))) {
+    lastKnownBalances.set(key, {
+      balance: Number(snapshot.balance),
+      updatedAt: snapshot.updatedAt || new Date().toISOString(),
+      businessName: snapshot.businessName || "",
+      accountStatus: snapshot.accountStatus || "",
+      kycStatus: snapshot.kycStatus || "",
+      accountName: snapshot.accountName || "",
+      accountType: snapshot.accountType || "",
+    });
   }
-  try {
-    if (typeof telecomAbode.getAccountBalance === "function") {
-      const res = await telecomAbode.getAccountBalance();
-      return {
-        connected: true,
-        balance: Number.isFinite(Number(res?.balance)) ? Number(res.balance) : null,
-        error: null,
-      };
-    }
-    const plans = await telecomAbode.getDataPlans();
-    return {
-      connected: Array.isArray(plans) && plans.length > 0,
-      balance: null,
-      planCount: Array.isArray(plans) ? plans.length : 0,
-      error: null,
-    };
-  } catch (err) {
+};
+
+const safeFetchAbodeBalance = async ({ bypassCache = false } = {}) => {
+  const configured = Boolean(String(process.env.TELECOM_ABODE_API_KEY || "").trim());
+  const cacheKey = "TELECOM_ABODE:LIVE";
+  if (!configured) {
     return {
       connected: false,
       balance: null,
-      error: String(err?.message || "Telecom Abode check failed.").slice(0, 180),
+      balanceStatus: "UNAVAILABLE",
+      balanceStale: false,
+      balanceUpdatedAt: null,
+      accountName: "",
+      accountType: "",
+      mode: "LIVE",
+      error: "Telecom Abode API key not configured.",
+    };
+  }
+  try {
+    const res = await telecomAbode.getAccountBalance({ bypassCache });
+    const updatedAt = res.updatedAt || new Date().toISOString();
+    recordKnownBalance(cacheKey, {
+      balance: res.balance,
+      updatedAt,
+      accountName: res.accountName,
+      accountType: res.accountType,
+    });
+    return {
+      connected: true,
+      balance: res.balance,
+      balanceStatus: "AVAILABLE",
+      balanceStale: false,
+      balanceUpdatedAt: updatedAt,
+      accountName: res.accountName || "",
+      accountType: res.accountType || "",
+      latencyMs: res.latencyMs ?? null,
+      cached: res.cached === true,
+      mode: "LIVE",
+      error: null,
+    };
+  } catch (err) {
+    const prev = lastKnownBalances.get(cacheKey);
+    const errMsg = String(err?.message || "Telecom Abode balance check failed.").slice(0, 180);
+    if (prev) {
+      return {
+        connected: false,
+        balance: prev.balance,
+        balanceStatus: "STALE",
+        balanceStale: true,
+        balanceUpdatedAt: prev.updatedAt,
+        accountName: prev.accountName || "",
+        accountType: prev.accountType || "",
+        mode: "LIVE",
+        error: errMsg,
+      };
+    }
+    return {
+      connected: false,
+      balance: null,
+      balanceStatus: "UNAVAILABLE",
+      balanceStale: false,
+      balanceUpdatedAt: null,
+      accountName: "",
+      accountType: "",
+      mode: "LIVE",
+      error: errMsg,
     };
   }
 };
 
-const safeFetchVtugateBalance = async (mode) => {
+const safeFetchVtugateBalance = async (mode, { bypassCache = false } = {}) => {
   const creds = vtugateClient.getApiKeyForMode(mode);
+  const cacheKey = `VTUGATE:${creds.mode}`;
   if (!creds.configured) {
     return {
       connected: false,
       balance: null,
+      balanceStatus: "UNAVAILABLE",
+      balanceStale: false,
+      balanceUpdatedAt: null,
       mode: creds.mode,
       businessName: "",
       accountStatus: "",
@@ -152,10 +212,24 @@ const safeFetchVtugateBalance = async (mode) => {
     };
   }
   try {
-    const res = await vtugateClient.getAccountDetails({ mode: creds.mode });
+    const res = await vtugateClient.getAccountDetails({ mode: creds.mode, bypassCache });
+    const hasNumericBalance = res.walletBalance !== null && Number.isFinite(Number(res.walletBalance));
+    const updatedAt = new Date().toISOString();
+    if (hasNumericBalance) {
+      recordKnownBalance(cacheKey, {
+        balance: Number(res.walletBalance),
+        updatedAt,
+        businessName: res.businessName,
+        accountStatus: res.accountStatus,
+        kycStatus: res.kycStatus,
+      });
+    }
     return {
       connected: true,
-      balance: res.walletBalance,
+      balance: hasNumericBalance ? Number(res.walletBalance) : null,
+      balanceStatus: hasNumericBalance ? "AVAILABLE" : "UNAVAILABLE",
+      balanceStale: false,
+      balanceUpdatedAt: hasNumericBalance ? updatedAt : null,
       mode: res.mode,
       businessName: res.businessName,
       accountStatus: res.accountStatus,
@@ -163,17 +237,36 @@ const safeFetchVtugateBalance = async (mode) => {
       merchantMode: res.merchantMode,
       latencyMs: res.latencyMs,
       cached: res.cached,
-      error: null,
+      error: hasNumericBalance ? null : "VTUGATE did not return a numeric wallet balance.",
     };
   } catch (err) {
+    const prev = lastKnownBalances.get(cacheKey);
+    const errMsg = String(err?.message || "VTUGATE connection failed.").slice(0, 180);
+    if (prev) {
+      return {
+        connected: false,
+        balance: prev.balance,
+        balanceStatus: "STALE",
+        balanceStale: true,
+        balanceUpdatedAt: prev.updatedAt,
+        mode: creds.mode,
+        businessName: prev.businessName || "",
+        accountStatus: prev.accountStatus || "",
+        kycStatus: prev.kycStatus || "",
+        error: errMsg,
+      };
+    }
     return {
       connected: false,
       balance: null,
+      balanceStatus: "UNAVAILABLE",
+      balanceStale: false,
+      balanceUpdatedAt: null,
       mode: creds.mode,
       businessName: "",
       accountStatus: "",
       kycStatus: "",
-      error: String(err?.message || "VTUGATE connection failed.").slice(0, 180),
+      error: errMsg,
     };
   }
 };
@@ -188,14 +281,16 @@ exports.getOverview = async (_req, res) => {
       abodeMetrics,
       vtugateMetrics,
       abodeStatus,
-      vtugateStatus,
+      vtugateLiveStatus,
+      vtugateSandboxStatus,
       vtugateCatalog,
       auditLogs,
     ] = await Promise.all([
       computeProviderMetrics("TELECOM_ABODE"),
       computeProviderMetrics("VTUGATE"),
       safeFetchAbodeBalance(),
-      safeFetchVtugateBalance(config.vtugateMode),
+      safeFetchVtugateBalance("LIVE"),
+      safeFetchVtugateBalance("SANDBOX"),
       getStoredVtugateCatalog({ mode: config.vtugateMode }),
       AdminAuditLog.find({ module: "DATA_PROVIDERS" })
         .sort({ createdAt: -1 })
@@ -204,30 +299,45 @@ exports.getOverview = async (_req, res) => {
         .catch(() => []),
     ]);
 
+    const vtugateActiveStatus = config.vtugateMode === "LIVE" ? vtugateLiveStatus : vtugateSandboxStatus;
     const vtugateAvailableCount = (vtugateCatalog.plans || []).filter((p) => p.available !== false).length;
     const vtugateUnavailableCount = (vtugateCatalog.plans || []).length - vtugateAvailableCount;
 
+    const abodeLowBalance = abodeStatus.balance !== null &&
+      abodeStatus.balance < config.lowBalanceThresholds.TELECOM_ABODE;
+    const vtugateLiveLowBalance = vtugateLiveStatus.balance !== null &&
+      vtugateLiveStatus.balance < config.lowBalanceThresholds.VTUGATE;
+
     const alerts = [];
-    if (
-      abodeStatus.balance !== null &&
-      abodeStatus.balance < config.lowBalanceThresholds.TELECOM_ABODE
-    ) {
+    if (abodeStatus.balanceStatus === "UNAVAILABLE") {
+      alerts.push({
+        provider: "TELECOM_ABODE",
+        severity: "WARNING",
+        code: "BALANCE_UNAVAILABLE",
+        message: `Telecom Abode LIVE balance is currently unavailable (${abodeStatus.error || "check provider connection"}).`,
+      });
+    } else if (abodeStatus.balanceStale) {
+      alerts.push({
+        provider: "TELECOM_ABODE",
+        severity: "WARNING",
+        code: "BALANCE_STALE",
+        message: `Telecom Abode LIVE balance refresh failed; showing last known balance (₦${abodeStatus.balance}).`,
+      });
+    }
+    if (abodeLowBalance) {
       alerts.push({
         provider: "TELECOM_ABODE",
         severity: "WARNING",
         code: "LOW_PROVIDER_BALANCE",
-        message: `Telecom Abode balance (₦${abodeStatus.balance}) is below threshold (₦${config.lowBalanceThresholds.TELECOM_ABODE}).`,
+        message: `Telecom Abode LIVE balance (₦${abodeStatus.balance}) is below threshold (₦${config.lowBalanceThresholds.TELECOM_ABODE}).`,
       });
     }
-    if (
-      vtugateStatus.balance !== null &&
-      vtugateStatus.balance < config.lowBalanceThresholds.VTUGATE
-    ) {
+    if (vtugateLiveLowBalance) {
       alerts.push({
         provider: "VTUGATE",
         severity: config.vtugateMode === "LIVE" ? "WARNING" : "INFO",
         code: "LOW_PROVIDER_BALANCE",
-        message: `VTUGATE (${config.vtugateMode}) balance (₦${vtugateStatus.balance}) is below threshold (₦${config.lowBalanceThresholds.VTUGATE}).`,
+        message: `VTUGATE LIVE balance (₦${vtugateLiveStatus.balance}) is below threshold (₦${config.lowBalanceThresholds.VTUGATE}).`,
       });
     }
 
@@ -248,8 +358,15 @@ exports.getOverview = async (_req, res) => {
             credentialsConfigured: Boolean(String(process.env.TELECOM_ABODE_API_KEY || "").trim()),
             connected: abodeStatus.connected,
             connectionError: abodeStatus.error,
+            accountName: abodeStatus.accountName,
+            accountType: abodeStatus.accountType,
             walletBalance: abodeStatus.balance,
+            liveBalance: abodeStatus.balance,
+            balanceStatus: abodeStatus.balanceStatus,
+            balanceStale: abodeStatus.balanceStale,
+            balanceUpdatedAt: abodeStatus.balanceUpdatedAt,
             lowBalanceThreshold: config.lowBalanceThresholds.TELECOM_ABODE,
+            isLowBalance: abodeLowBalance,
             metrics: abodeMetrics,
           },
           {
@@ -262,13 +379,31 @@ exports.getOverview = async (_req, res) => {
             merchantMode: config.vtugateMerchantMode,
             sandboxKeyConfigured: vtugateClient.getApiKeyForMode("SANDBOX").configured,
             liveKeyConfigured: vtugateClient.getApiKeyForMode("LIVE").configured,
-            connected: vtugateStatus.connected,
-            connectionError: vtugateStatus.error,
-            businessName: vtugateStatus.businessName,
-            accountStatus: vtugateStatus.accountStatus,
-            kycStatus: vtugateStatus.kycStatus,
-            walletBalance: vtugateStatus.balance,
+            connected: vtugateActiveStatus.connected,
+            connectionError: vtugateActiveStatus.error,
+            businessName: vtugateLiveStatus.businessName || vtugateSandboxStatus.businessName,
+            accountStatus: vtugateLiveStatus.accountStatus || vtugateSandboxStatus.accountStatus,
+            kycStatus: vtugateLiveStatus.kycStatus || vtugateSandboxStatus.kycStatus,
+            // Active-mode balance + strictly separated LIVE and SANDBOX balances
+            walletBalance: vtugateActiveStatus.balance,
+            balanceStatus: vtugateActiveStatus.balanceStatus,
+            balanceStale: vtugateActiveStatus.balanceStale,
+            balanceUpdatedAt: vtugateActiveStatus.balanceUpdatedAt,
+            liveConnected: vtugateLiveStatus.connected,
+            liveConnectionError: vtugateLiveStatus.error,
+            liveBalance: vtugateLiveStatus.balance,
+            liveBalanceStatus: vtugateLiveStatus.balanceStatus,
+            liveBalanceStale: vtugateLiveStatus.balanceStale,
+            liveBalanceUpdatedAt: vtugateLiveStatus.balanceUpdatedAt,
+            liveKycStatus: vtugateLiveStatus.kycStatus,
+            sandboxConnected: vtugateSandboxStatus.connected,
+            sandboxConnectionError: vtugateSandboxStatus.error,
+            sandboxBalance: vtugateSandboxStatus.balance,
+            sandboxBalanceStatus: vtugateSandboxStatus.balanceStatus,
+            sandboxBalanceStale: vtugateSandboxStatus.balanceStale,
+            sandboxBalanceUpdatedAt: vtugateSandboxStatus.balanceUpdatedAt,
             lowBalanceThreshold: config.lowBalanceThresholds.VTUGATE,
+            isLowBalance: vtugateLiveLowBalance,
             lastSyncedAt: vtugateCatalog.lastSyncedAt,
             availablePlansCount: vtugateAvailableCount,
             unavailablePlansCount: vtugateUnavailableCount,
@@ -284,6 +419,53 @@ exports.getOverview = async (_req, res) => {
       success: false,
       code: "DATA_PROVIDERS_OVERVIEW_FAILED",
       message: String(err?.message || "Failed to load Data Providers overview."),
+    });
+  }
+};
+
+/**
+ * POST /api/admin/data-providers/refresh-balance
+ * Manual cache-bypassing balance refresh for Telecom Abode and/or VTUGATE (LIVE & SANDBOX).
+ */
+exports.refreshBalance = async (req, res) => {
+  try {
+    const provider = String(req.body?.provider || "ALL").toUpperCase();
+    const mode = String(req.body?.mode || "ALL").toUpperCase();
+    const results = {};
+
+    if (provider === "TELECOM_ABODE" || provider === "ALL") {
+      results.TELECOM_ABODE = await safeFetchAbodeBalance({ bypassCache: true });
+    }
+    if (provider === "VTUGATE" || provider === "ALL") {
+      if (mode === "LIVE" || mode === "ALL") {
+        results.VTUGATE_LIVE = await safeFetchVtugateBalance("LIVE", { bypassCache: true });
+      }
+      if (mode === "SANDBOX" || mode === "ALL") {
+        results.VTUGATE_SANDBOX = await safeFetchVtugateBalance("SANDBOX", { bypassCache: true });
+      }
+    }
+
+    await writeAuditLog(req, "DATA_PROVIDER_BALANCE_REFRESH", {
+      provider,
+      mode,
+      outcomes: Object.fromEntries(
+        Object.entries(results).map(([k, v]) => [
+          k,
+          { connected: v.connected, balanceStatus: v.balanceStatus, balanceUpdatedAt: v.balanceUpdatedAt },
+        ]),
+      ),
+    });
+
+    return res.json({
+      success: true,
+      message: "Provider balance refresh completed.",
+      data: results,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      code: "DATA_PROVIDER_BALANCE_REFRESH_FAILED",
+      message: String(err?.message || "Failed to refresh provider balance."),
     });
   }
 };
