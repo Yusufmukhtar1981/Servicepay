@@ -8,6 +8,7 @@ import '../services/delivery_document_actions.dart';
 import '../services/session_store.dart';
 import '../widgets/delivery_document_dialog.dart';
 import 'delivery_manager_api.dart';
+import 'delivery_manager_riders_widgets.dart';
 
 class DeliveryManagerDashboardScreen extends StatefulWidget {
   const DeliveryManagerDashboardScreen({
@@ -112,7 +113,7 @@ class _DeliveryManagerDashboardScreenState
           search: _orderSearch,
           period: _period,
         ),
-        _api.getRiders(),
+        _api.getRiders(period: _period),
         _api.getExpenses(period: _period),
         _api.getReconciliations(),
         _api.getAnalytics(period: _period),
@@ -881,36 +882,24 @@ class _DeliveryManagerDashboardScreenState
   }
 
   Widget _buildRidersTab() {
-    if (_riders.isEmpty) {
-      return const Center(child: Text('No delivery riders assigned to your office yet.'));
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.all(14),
-      itemCount: _riders.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
-      itemBuilder: (_, int i) {
-        final Map<String, dynamic> r = _riders[i];
-        final Map<String, dynamic> perf = Map<String, dynamic>.from(r['performance'] as Map? ?? const <String, dynamic>{});
-        return Card(
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: r['status'] == 'ACTIVE' ? _brandGreen : Colors.grey,
-              child: const Icon(Icons.two_wheeler, color: Colors.white),
-            ),
-            title: Text('${r['fullName'] ?? r['name']} — ${r['phone'] ?? ''}'),
-            subtitle: Text('State: ${r['state'] ?? '-'} • Status: ${r['status']} • Completed: ${perf['completed'] ?? 0} • Failed: ${perf['failed'] ?? 0}'),
-            trailing: OutlinedButton(
-              onPressed: () async {
-                final String next = r['status'] == 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
-                await _api.updateRider(r['_id'].toString(), <String, dynamic>{'status': next});
-                _snack('Rider status changed to $next.');
-                await _loadAll();
-              },
-              child: Text(r['status'] == 'ACTIVE' ? 'Suspend' : 'Activate'),
-            ),
-          ),
-        );
+    final Map<String, dynamic> identity = Map<String, dynamic>.from(
+      _dashboard['identity'] as Map? ?? const <String, dynamic>{},
+    );
+    final dynamic rawOffice = _dashboard['assignedOffice'] ?? identity['office'];
+    final Map<String, dynamic>? assignedOffice = rawOffice is Map
+        ? Map<String, dynamic>.from(rawOffice)
+        : null;
+    return DeliveryManagerRidersTab(
+      api: _api,
+      riders: _riders,
+      assignedOffice: assignedOffice,
+      period: _period,
+      onPeriodChanged: (String nextPeriod) {
+        setState(() => _period = nextPeriod);
+        _loadAll();
       },
+      onRefresh: _loadAll,
+      onMessage: _snack,
     );
   }
 

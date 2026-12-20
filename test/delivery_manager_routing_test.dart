@@ -87,7 +87,7 @@ class _FakeDeliveryManagerApi extends DeliveryManagerApi {
       '<html><body>RECEIPT</body></html>';
 
   @override
-  Future<List<Map<String, dynamic>>> getRiders() async => <Map<String, dynamic>>[];
+  Future<List<Map<String, dynamic>>> getRiders({String period = 'monthly', String search = ''}) async => <Map<String, dynamic>>[];
 
   @override
   Future<List<Map<String, dynamic>>> getExpenses({String period = 'monthly'}) async => <Map<String, dynamic>>[];
@@ -147,6 +147,11 @@ void main() {
     expect(find.text('SPD-20261221-DM01 • OFFLINE_WALK_IN • INTRASTATE'), findsOneWidget);
     expect(find.text('Assign Rider'), findsOneWidget);
     expect(find.text('Receipt (PDF/Print/Share)'), findsOneWidget);
+
+    await tester.tap(find.text('Riders'));
+    await tester.pumpAndSettle();
+    expect(find.text('+ Create New Rider'), findsOneWidget);
+    expect(find.text('Link Existing Account'), findsOneWidget);
   });
 
   testWidgets('Unassigned DELIVERY_MANAGER sees clear Office Assignment notice instead of generic user dashboard', (WidgetTester tester) async {
