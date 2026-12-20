@@ -214,9 +214,9 @@ app.use(cors({
   },
   credentials: true,
 }));
+// Must precede the global JSON parser so Squad HMAC covers the exact bytes.
 const { transactionTimingMiddleware } = require("./middleware/transactionTiming.middleware");
 app.use(transactionTimingMiddleware);
-// Must precede the global JSON parser so Squad HMAC covers the exact bytes.
 app.use("/api/edupay/webhooks/squad", edupaySquadWebhookRoutes);
 // Telecom Abode owns its bounded JSON parser; mount before the general parser.
 app.use("/api/webhooks/telecom-abode", telecomAbodeWebhookRoutes);
@@ -255,7 +255,6 @@ function sendServiceHealth(req, res) {
     status: "OK",
     message:
       "Servicepay Backend is running",
-    timestamp: new Date().toISOString(),
     release: buildInfo.release,
     commit: buildInfo.commit,
   });
@@ -347,7 +346,6 @@ app.use("/api/admin/workforce", require("./routes/adminWorkforce.routes"));
 // Optional company-expense storage is provisioned by an approved operator only.
 // Its routes fail closed independently; startup never creates its collections.
 app.use("/api/admin/expense-management", require("./routes/expenseManagement.routes"));
-app.use("/api/admin/bill-invoice-reconciliation", require("./routes/billInvoiceReconciliation.routes"));
 // New inventory routes have their own existing staff authentication/permissions.
 // Mount before the broad legacy Admin router; never provision during startup.
 const enterpriseDevices = require("./routes/enterpriseDevice.routes");
@@ -553,9 +551,8 @@ async function startServer() {
   });
   console.log(`ServicePay API listening on 0.0.0.0:${PORT}`);
   require("./services/revenueAccount.service").startWorker();
-  require("./services/customerPush.service").startCustomerPushWorker();
-  require("./services/customerPushSources.service").startCustomerPushSources();
   require("./services/pushCampaign.service").start();
+  require("./services/manualPushDispatch.service").start();
   require("./services/manualRefundEmail.service").startWorker();
   require("./services/operationsVirtualAccountJobs.service").startWorker();
   require("./services/pendingResolutionMonitor.service").start();
@@ -563,7 +560,7 @@ async function startServer() {
   require("./services/businessNetwork.service").start();
   require("./services/profitSharing.worker").start();
   require("./services/telecomAbodeReconciliationWorker.service").startTelecomAbodeReconciliationWorker();
-  require("./services/properties.service").startPropertyExpiryWorker();
+    require("./services/properties.service").startPropertyExpiryWorker();
   logFirebaseConfigurationStatus();
 
   // Noncritical provider and campaign initialization must never hold API
