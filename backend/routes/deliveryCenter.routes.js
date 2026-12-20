@@ -42,10 +42,37 @@ router.post("/orders/:id/assign", requirePermission(STAFF_PERMISSIONS.DELIVERY_C
 router.post("/orders/:id/status", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_ORDERS_MANAGE), wrap(svc.updateOrderStatus));
 router.post("/orders/:id/confirm-payment", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_PAYMENTS_CONFIRM), wrap(svc.confirmOfflinePayment));
 
+router.get("/orders/:id/receipt.pdf", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), async (req, res) => {
+  try {
+    const { buffer, filename } = await svc.getOrderDocumentPdf(req, "RECEIPT");
+    const disp = req.query?.download === "1" ? "attachment" : "inline";
+    res.set("Content-Type", "application/pdf");
+    res.set("Content-Disposition", `${disp}; filename="${filename}"`);
+    res.set("Cache-Control", "no-store");
+    res.status(200).send(buffer);
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message || "Unable to generate receipt PDF." });
+  }
+});
+
+router.get("/orders/:id/waybill.pdf", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), async (req, res) => {
+  try {
+    const { buffer, filename } = await svc.getOrderDocumentPdf(req, "WAYBILL");
+    const disp = req.query?.download === "1" ? "attachment" : "inline";
+    res.set("Content-Type", "application/pdf");
+    res.set("Content-Disposition", `${disp}; filename="${filename}"`);
+    res.set("Cache-Control", "no-store");
+    res.status(200).send(buffer);
+  } catch (err) {
+    res.status(err.status || 500).json({ success: false, message: err.message || "Unable to generate waybill PDF." });
+  }
+});
+
 router.get("/orders/:id/receipt", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), async (req, res) => {
   try {
     const html = await svc.getOrderDocumentHtml(req, "RECEIPT");
     res.set("Content-Type", "text/html; charset=utf-8");
+    res.set("Cache-Control", "no-store");
     res.status(200).send(html);
   } catch (err) {
     res.status(err.status || 500).json({ success: false, message: err.message || "Unable to render receipt." });
@@ -56,6 +83,7 @@ router.get("/orders/:id/waybill", requirePermission(STAFF_PERMISSIONS.DELIVERY_C
   try {
     const html = await svc.getOrderDocumentHtml(req, "WAYBILL");
     res.set("Content-Type", "text/html; charset=utf-8");
+    res.set("Cache-Control", "no-store");
     res.status(200).send(html);
   } catch (err) {
     res.status(err.status || 500).json({ success: false, message: err.message || "Unable to render waybill." });

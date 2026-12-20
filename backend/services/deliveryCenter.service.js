@@ -762,7 +762,26 @@ async function getOrderDocumentHtml(req, docType) {
   if (!mongoose.isValidObjectId(id)) throw fail("Invalid delivery ID.");
   const order = await Delivery.findById(id).lean();
   assertOrderInTerritory(req, order);
-  return renderDocumentHtml(order, docType);
+  const { renderDeliveryDocumentHtml } = require("./deliveryDocument.service");
+  return renderDeliveryDocumentHtml(order, {
+    docType,
+    format: req.query?.format || "a4",
+    autoPrint: req.query?.print === "1" || req.query?.print === "true",
+  });
+}
+
+async function getOrderDocumentPdf(req, docType) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid delivery ID.");
+  const order = await Delivery.findById(id).lean();
+  assertOrderInTerritory(req, order);
+  const { generateDeliveryDocumentPdf, normalizeFormat, normalizeDocType } = require("./deliveryDocument.service");
+  const format = normalizeFormat(req.query?.format);
+  const type = normalizeDocType(docType);
+  const buffer = await generateDeliveryDocumentPdf(order, { docType: type, format });
+  const safeTracking = String(order.trackingNumber || order._id || "order").replace(/[^A-Za-z0-9_-]/g, "_");
+  const filename = `servicepay-${type.toLowerCase()}-${safeTracking}-${format}.pdf`;
+  return { buffer, filename };
 }
 
 async function publicTrackOrder(trackingNumber) {
@@ -1444,6 +1463,7 @@ module.exports = {
   updateOrderStatus,
   editOrRescheduleOrder,
   getOrderDocumentHtml,
+  getOrderDocumentPdf,
   publicTrackOrder,
   listRiders,
   updateRiderProfile,

@@ -1495,3 +1495,64 @@ exports.updatePaymentStatus = async (
       "Delivery payment status cannot be edited directly. Record the payment, refund, or reconciliation through its authoritative financial flow.",
   });
 };
+
+// Strictly read-only Customer Delivery Receipt / Waybill (PDF & Printable HTML).
+const authorizeCustomerDeliveryDoc = async (req) => {
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    const err = new Error("Invalid delivery ID.");
+    err.status = 400;
+    throw err;
+  }
+  const delivery = await Delivery.findById(id).lean();
+  if (!delivery) {
+    const err = new Error("Delivery order not found.");
+    err.status = 404;
+    throw err;
+  }
+  const role = String(req.user?.role || "").toUpperCase();
+  const isHeadOffice = ["HEAD_OFFICE", "HEAD_OFFICE_ADMIN", "ADMIN", "SUPER_ADMIN"].includes(role);
+  const isOwner = delivery.userId && String(delivery.userId) === String(req.user?._id);
+  if (!isOwner && !isHeadOffice) {
+    const err = new Error("You are not authorized to access this delivery document.");
+    err.status = 403;
+    throw err;
+  }
+  return delivery;
+};
+
+exports.getCustomerDeliveryDocumentPdf = (docType) => async (req, res) => {
+  try {
+    const delivery = await authorizeCustomerDeliveryDoc(req);
+    const { generateDeliveryDocumentPdf, normalizeFormat, normalizeDocType } = require("../services/deliveryDocument.service");
+    const format = normalizeFormat(req.query?.format);
+    const type = normalizeDocType(docType);
+    const buffer = await generateDeliveryDocumentPdf(delivery, { docType: type, format });
+    const safeTracking = String(delivery.trackingNumber || delivery._id || "order").replace(/[^A-Za-z0-9_-]/g, "_");
+    const filename = `servicepay-${type.toLowerCase()}-${safeTracking}-${format}.pdf`;
+    const disp = req.query?.download === "1" ? "attachment" : "inline";
+    res.set("Content-Type", "application/pdf");
+    res.set("Content-Disposition", `${disp}; filename="${filename}"`);
+    res.set("Cache-Control", "no-store");
+    return res.status(200).send(buffer);
+  } catch (error) {
+    return res.status(error.status || 500).json({ success: false, message: error.message || "Unable to generate delivery PDF." });
+  }
+};
+
+exports.getCustomerDeliveryDocumentHtml = (docType) => async (req, res) => {
+  try {
+    const delivery = await authorizeCustomerDeliveryDoc(req);
+    const { renderDeliveryDocumentHtml } = require("../services/deliveryDocument.service");
+    const html = await renderDeliveryDocumentHtml(delivery, {
+      docType,
+      format: req.query?.format || "a4",
+      autoPrint: req.query?.print === "1" || req.query?.print === "true",
+    });
+    res.set("Content-Type", "text/html; charset=utf-8");
+    res.set("Cache-Control", "no-store");
+    return res.status(200).send(html);
+  } catch (error) {
+    return res.status(error.status || 500).json({ success: false, message: error.message || "Unable to render delivery document." });
+  }
+};
