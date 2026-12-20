@@ -748,6 +748,14 @@ const appSettingsSchema =
         type: mongoose.Schema.Types.Mixed,
         default: undefined,
       },
+      vtugateDataConfig: {
+        type: mongoose.Schema.Types.Mixed,
+        default: undefined,
+      },
+      vtugateDataCatalog: {
+        type: mongoose.Schema.Types.Mixed,
+        default: undefined,
+      },
       virtualAccountProviderManagement: {
         type: mongoose.Schema.Types.Mixed,
         default: undefined,

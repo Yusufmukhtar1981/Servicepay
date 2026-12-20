@@ -35,6 +35,19 @@ const {
   issueDataPlanQuote,
   verifyDataPlanQuote,
 } = require("../services/dataPlanQuote.service");
+const vtugateClient = require("../services/vtugate.service");
+const {
+  getStoredVtugateCatalog,
+} = require("../services/vtugateDataCatalog.service");
+const {
+  getDataProviderConfig,
+  isVtugateLiveRoutingAllowed,
+  selectDataProviderRoute,
+  canFailoverAfterProviderOutcome,
+} = require("../services/dataProviderRouter.service");
+const {
+  applyVtugateOutcome,
+} = require("../services/vtugateDataSettlement.service");
 
 const AIRTIME_URL = "https://www.nellobytesystems.com/APIAirtimeV1.asp";
 
@@ -1347,6 +1360,94 @@ const buyData = async (req, res) => {
     dispatchClaimed = true;
     const activeDispatchStatus = "SENDING";
 
+    // Optional VTUGATE multi-provider routing (disabled by default until Head Office enables LIVE routing).
+    const vtugateConfig = await getDataProviderConfig().catch(() => null);
+    const vtugateLiveReady = Boolean(vtugateConfig && isVtugateLiveRoutingAllowed(vtugateConfig));
+    let vtugateCatalogPlans = [];
+    let preRoute = null;
+    if (vtugateLiveReady) {
+      const storedCat = await getStoredVtugateCatalog({ mode: vtugateConfig.vtugateMode }).catch(() => ({ plans: [] }));
+      vtugateCatalogPlans = storedCat.plans || [];
+      preRoute = selectDataProviderRoute({
+        config: vtugateConfig,
+        planCode: selectedPlan,
+        targetPlan: {
+          networkCode,
+          name: providerPlan.name || selectedPlan,
+        },
+        customerSellingPrice: transaction.amount,
+        abodePlanAvailable: Boolean(providerPlan && providerPlan.id),
+        abodeBalanceSufficient: true,
+        vtugatePlans: vtugateCatalogPlans,
+        vtugateBalanceSufficient: true,
+      });
+    }
+
+    const executeVtugateDispatch = async (vtugatePlan, clientRef, failoverFrom = null) => {
+      await Transaction.updateOne(
+        { _id: transaction._id, status: "PENDING" },
+        {
+          $set: {
+            provider: "VTUGATE",
+            providerRequestId: clientRef,
+            "providerResponse.provider": "VTUGATE",
+            "providerResponse.mode": vtugateConfig.vtugateMode,
+            "providerResponse.clientReference": clientRef,
+            "providerResponse.vtugateServiceId": vtugatePlan.serviceId,
+            "providerResponse.vtugatePlanCode": vtugatePlan.planCode,
+            "providerResponse.providerCost": vtugatePlan.costPrice,
+            ...(failoverFrom ? { "providerResponse.failoverFrom": failoverFrom } : {}),
+          },
+        },
+      );
+      const buyRes = await vtugateClient.buyData({
+        mode: vtugateConfig.vtugateMode,
+        serviceId: vtugatePlan.serviceId,
+        phoneNumber: mobileNumber,
+        amount: vtugatePlan.costPrice,
+        planCode: vtugatePlan.planCode,
+        clientReference: clientRef,
+        merchantMode: vtugateConfig.vtugateMerchantMode,
+        faceValue: vtugatePlan.faceValue,
+        costPrice: vtugatePlan.costPrice,
+      });
+      const settled = await applyVtugateOutcome({
+        transactionId: transaction._id,
+        outcomeResult: buyRes,
+        source: failoverFrom ? "FAILOVER_BUY_RESPONSE" : "BUY_RESPONSE",
+      });
+      const freshCustomer = await User.findById(customer._id).select("walletBalance").lean();
+      const bal = freshCustomer?.walletBalance ?? customer.walletBalance;
+      if (settled.status === "SETTLED_SUCCESS") {
+        return res.status(200).json({
+          success: true,
+          message: "Data purchase successful.",
+          reference: transaction.reference,
+          status: "SUCCESS",
+          walletBalance: bal,
+        });
+      }
+      if (settled.status === "SETTLED_FAILED_REFUNDED") {
+        return res.status(422).json({
+          success: false,
+          message: "Data purchase could not be completed and your wallet debit was refunded.",
+          reference: transaction.reference,
+          status: "FAILED",
+          dispatchStatus: "REFUNDED",
+          walletBalance: bal,
+        });
+      }
+      // Pending / HTTP 409 / Timeout / 2-hour reconciliation hold -> safe pending response
+      return pendingResponse(settled.transaction || transaction, bal);
+    };
+
+    if (preRoute && preRoute.allowed && preRoute.selectedProvider === "VTUGATE" && preRoute.vtugatePlan) {
+      return executeVtugateDispatch(
+        preRoute.vtugatePlan,
+        vtugateClient.sanitizeClientReference(transaction.providerRequestId || transaction.reference),
+      );
+    }
+
     let providerResult;
     try {
       providerResult = {
@@ -1443,6 +1544,39 @@ const buyData = async (req, res) => {
     if (outcome !== "SUCCESS") {
       if (outcome === "FAILED") {
         if (selectedProvider === "TELECOM_ABODE") {
+          // Automatic backup failover ONLY when Abode definitively confirmed non-reversible failure
+          // AND VTUGATE live routing + auto-failover are enabled AND a matched profitable plan exists.
+          if (vtugateLiveReady && vtugateConfig?.autoFailoverEnabled) {
+            const failoverCheck = canFailoverAfterProviderOutcome({
+              config: vtugateConfig,
+              failedProvider: "TELECOM_ABODE",
+              outcome: "FAILED",
+              definitiveNonReversibleFailure: providerResponse.documentedDataStatus === true &&
+                providerResponse.contradictory !== true,
+            });
+            if (failoverCheck.allowed) {
+              const backupRoute = selectDataProviderRoute({
+                config: vtugateConfig,
+                planCode: selectedPlan,
+                targetPlan: {
+                  networkCode,
+                  name: providerPlan.name || selectedPlan,
+                },
+                customerSellingPrice: transaction.amount,
+                abodePlanAvailable: false,
+                abodeBalanceSufficient: true,
+                vtugatePlans: vtugateCatalogPlans,
+                vtugateBalanceSufficient: true,
+              });
+              if (backupRoute.allowed && backupRoute.selectedProvider === "VTUGATE" && backupRoute.vtugatePlan) {
+                return executeVtugateDispatch(
+                  backupRoute.vtugatePlan,
+                  vtugateClient.sanitizeClientReference(`${transaction.providerRequestId || transaction.reference}:V`),
+                  "TELECOM_ABODE",
+                );
+              }
+            }
+          }
           const settlement = await settleTelecomAbodeDataOutcome({
             requestId: providerResponse.requestId,
             outcome: "FAILED",
