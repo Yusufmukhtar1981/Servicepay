@@ -5,9 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
-import 'services/api_service.dart';
 import 'services/customer_account_recovery.dart';
 import 'servicepay_theme.dart';
+import 'services/api_service.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({
@@ -316,15 +316,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         isError: false,
       );
     } on TimeoutException catch (error) {
-      showMessage(
-        ApiService.formatNetworkError(error),
-        isError: true,
-      );
+      showMessage(ApiService.formatNetworkError(error), isError: true);
     } on http.ClientException catch (error) {
-      showMessage(
-        ApiService.formatNetworkError(error),
-        isError: true,
-      );
+      showMessage(ApiService.formatNetworkError(error), isError: true);
     } catch (error) {
       debugPrint(
         'Forgot-password error: $error',

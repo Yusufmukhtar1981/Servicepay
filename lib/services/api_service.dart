@@ -14,12 +14,8 @@ class ApiService {
   // DATA provider may wait 30s, in addition to admission and settlement.
   // This changes no other service's deadline and never retries the POST.
   static const Duration dataPaymentTimeout = Duration(seconds: 60);
-  // Nigerian mobile networks (Airtel/MTN/Glo) routinely observe 1.5s-5s RTT;
-  // 12s prevents premature timeouts on slower 3G/4G cells.
   static const Duration secondaryReadTimeout = Duration(seconds: 12);
 
-  /// Converts low-level network, DNS, TLS, and timeout exceptions into clear,
-  /// customer-readable guidance without exposing raw socket stack details.
   static String formatNetworkError(Object error) {
     if (error is TimeoutException) {
       return 'Connection timed out while reaching ServicePay. Your mobile network may be slow—please try again or switch networks.';
