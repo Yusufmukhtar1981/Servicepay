@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'services/api_service.dart';
 import 'services/customer_account_recovery.dart';
 import 'servicepay_theme.dart';
 
@@ -314,14 +315,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         'If the details match an eligible account, recovery instructions may be sent to its registered email.',
         isError: false,
       );
-    } on TimeoutException {
+    } on TimeoutException catch (error) {
       showMessage(
-        'The request took too long. Please try again.',
+        ApiService.formatNetworkError(error),
         isError: true,
       );
-    } on http.ClientException {
+    } on http.ClientException catch (error) {
       showMessage(
-        'Unable to connect to the ServicePay server.',
+        ApiService.formatNetworkError(error),
         isError: true,
       );
     } catch (error) {

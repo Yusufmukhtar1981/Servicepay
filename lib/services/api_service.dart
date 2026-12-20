@@ -14,7 +14,47 @@ class ApiService {
   // DATA provider may wait 30s, in addition to admission and settlement.
   // This changes no other service's deadline and never retries the POST.
   static const Duration dataPaymentTimeout = Duration(seconds: 60);
-  static const Duration secondaryReadTimeout = Duration(seconds: 4);
+  // Nigerian mobile networks (Airtel/MTN/Glo) routinely observe 1.5s-5s RTT;
+  // 12s prevents premature timeouts on slower 3G/4G cells.
+  static const Duration secondaryReadTimeout = Duration(seconds: 12);
+
+  /// Converts low-level network, DNS, TLS, and timeout exceptions into clear,
+  /// customer-readable guidance without exposing raw socket stack details.
+  static String formatNetworkError(Object error) {
+    if (error is TimeoutException) {
+      return 'Connection timed out while reaching ServicePay. Your mobile network may be slow—please try again or switch networks.';
+    }
+    final raw = error.toString();
+    final lower = raw.toLowerCase();
+    if (lower.contains('failed host lookup') ||
+        lower.contains('no address associated with hostname') ||
+        lower.contains('name or service not known') ||
+        lower.contains('temporary failure in name resolution')) {
+      return 'Could not resolve ServicePay server address (DNS error). Please check your mobile data, switch Private DNS to Automatic/8.8.8.8, or try another network.';
+    }
+    if (lower.contains('handshakeexception') ||
+        lower.contains('certificate_verify_failed') ||
+        lower.contains('tls') ||
+        lower.contains('ssl')) {
+      return 'Could not establish a secure connection to ServicePay. Please check your device date/time and mobile network, then try again.';
+    }
+    if (error is http.ClientException ||
+        lower.contains('socketexception') ||
+        lower.contains('connection reset') ||
+        lower.contains('connection refused') ||
+        lower.contains('connection closed') ||
+        lower.contains('network is unreachable') ||
+        lower.contains('software caused connection abort')) {
+      return 'Unable to reach ServicePay over your current network. Please check your mobile data connection and try again.';
+    }
+    if (error is FormatException) {
+      return 'The server returned an unreadable response. Please try again shortly.';
+    }
+    final cleaned = raw.replaceFirst('Exception: ', '').trim();
+    return cleaned.isNotEmpty
+        ? cleaned
+        : 'Unable to connect to ServicePay. Please check your internet connection and try again.';
+  }
 
   /// Shares only concurrent, read-only catalog GETs within the same session.
   /// Entries are removed as soon as the request settles; this is not a cache.

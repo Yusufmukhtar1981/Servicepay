@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'referral_attribution_service.dart';
 import 'servicepay_theme.dart';
+import 'services/api_service.dart';
 import 'login_screen.dart';
 import 'widgets/registration_details_fields.dart';
 
@@ -1094,10 +1095,8 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
             ? data['message'].toString()
             : 'Unable to create account. Please try again.',
       );
-    } catch (_) {
-      showMessage(
-        'Unable to connect to ServicePay. Please check your connection.',
-      );
+    } catch (error) {
+      showMessage(ApiService.formatNetworkError(error));
     } finally {
       if (mounted) setState(() => loading = false);
     }
