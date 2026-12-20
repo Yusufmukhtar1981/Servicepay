@@ -21,12 +21,15 @@ const {
   assertOrderInTerritory,
   assertBranchOrStateInTerritory,
   parseDateRange,
+  resolveResponsibleOfficeAttribution,
   writeDeliveryAudit,
+  generateManagerCode,
   generateTrackingNumber,
   generateQrSvgDataUrl,
   buildTrackingUrl,
   renderDocumentHtml,
 } = require("./deliveryCenter.territory");
+const officeService = require("./deliveryCenter.offices");
 
 const roundMoney = (v) => Number((Number(v || 0) + Number.EPSILON).toFixed(2));
 const cleanText = (v, max = 200) => String(v ?? "").trim().slice(0, max);
@@ -39,8 +42,16 @@ function maskPhone(phone) {
 
 function buildTerritorySubFilter(req, fieldMap = {}) {
   const ctx = getTerritoryContext(req);
-  if (ctx.isHeadOffice) return {};
+  if (ctx.isHeadOffice) {
+    if (ctx.officeId && fieldMap.office !== false) {
+      return { [fieldMap.office || "officeId"]: new mongoose.Types.ObjectId(ctx.officeId) };
+    }
+    return {};
+  }
   const or = [];
+  if (ctx.assignedOfficeId && mongoose.isValidObjectId(ctx.assignedOfficeId) && fieldMap.office !== false) {
+    or.push({ [fieldMap.office || "officeId"]: new mongoose.Types.ObjectId(ctx.assignedOfficeId) });
+  }
   if (ctx.branchIds.length > 0 && fieldMap.branch !== false) {
     or.push({ [fieldMap.branch || "branchId"]: { $in: ctx.branchIds.map((id) => new mongoose.Types.ObjectId(id)) } });
   }
@@ -82,14 +93,14 @@ async function getDashboardSummary(req) {
     ...(buildTerritorySubFilter(req)),
   };
 
-  const [orders, expenses, riders, openComplaints, recentOrders] = await Promise.all([
+  const [orders, expenses, riders, openComplaints, recentOrders, identity] = await Promise.all([
     Delivery.find(deliveryFilter)
       .select(
-        "trackingNumber orderSource deliveryScope status paymentStatus paymentMethod deliveryFee pricingType riderCommissionAmount riderCommissionValue riderCommissionPercentageConfigured servicepayProfit assignedRiderId riderName pickupState deliveryState branchId createdAt deliveredAt"
+        "trackingNumber orderSource deliveryScope status paymentStatus paymentMethod deliveryFee pricingType riderCommissionAmount riderCommissionValue riderCommissionPercentageConfigured servicepayProfit assignedRiderId riderName pickupState deliveryState branchId officeId officeSnapshot managerSnapshot createdAt deliveredAt"
       )
       .lean(),
     DeliveryExpense.find(expenseFilter).lean(),
-    User.find(riderFilter).select("_id fullName name status isAvailable isOnline state branchId").lean(),
+    User.find(riderFilter).select("_id fullName name status isAvailable isOnline state branchId deliveryOfficeId").lean(),
     DeliveryComplaint.countDocuments({
       ...buildTerritorySubFilter(req),
       status: { $in: ["OPEN", "IN_REVIEW", "ESCALATED"] },
@@ -97,8 +108,9 @@ async function getDashboardSummary(req) {
     Delivery.find(deliveryFilter)
       .sort({ createdAt: -1 })
       .limit(12)
-      .select("trackingNumber senderName receiverName pickupState deliveryState status paymentStatus paymentMethod orderSource deliveryScope deliveryFee riderName createdAt")
+      .select("trackingNumber senderName receiverName pickupState deliveryState status paymentStatus paymentMethod orderSource deliveryScope deliveryFee riderName officeSnapshot managerSnapshot createdAt")
       .lean(),
+    officeService.getAuthenticatedManagerAndOffice(req),
   ]);
 
   const statusCounts = {
@@ -191,6 +203,8 @@ async function getDashboardSummary(req) {
   return {
     period: range.period,
     range: { start: range.start, end: range.end },
+    managerProfile: identity.managerProfile,
+    assignedOffice: identity.assignedOffice,
     territory: getTerritoryContext(req),
     commissionControl: commissionControl.status(),
     kpis: {
@@ -335,7 +349,15 @@ async function createOfflineOrder(req) {
   }
 
   const branchId = mongoose.isValidObjectId(b.branchId) ? b.branchId : req.user.branchId || null;
-  assertBranchOrStateInTerritory(req, { branchId, state: pickupState });
+  const requestedOfficeId = mongoose.isValidObjectId(b.officeId) ? b.officeId : req.user.deliveryOfficeId || null;
+  assertBranchOrStateInTerritory(req, { officeId: requestedOfficeId, branchId, state: pickupState });
+
+  const officeAttribution = await resolveResponsibleOfficeAttribution({
+    officeId: requestedOfficeId,
+    branchId,
+    state: pickupState,
+    fallbackManager: req.user,
+  });
 
   const ctx = getTerritoryContext(req);
   if (deliveryScope === "INTERSTATE" && !ctx.allowInterstate) {
@@ -377,6 +399,7 @@ async function createOfflineOrder(req) {
   const order = await Delivery.create({
     customerId: mongoose.isValidObjectId(b.customerId) ? b.customerId : undefined,
     branchId: branchDoc?._id || branchId || null,
+    ...officeAttribution,
     counter: {
       createdBy: req.user._id,
       createdByName: req.user.fullName || req.user.name || req.user.email || "Delivery Manager",
@@ -932,11 +955,13 @@ async function recordExpense(req) {
   if (!Number.isFinite(amount) || amount <= 0) throw fail("Enter a valid positive expense amount.");
   if (!description) throw fail("Expense description is required.");
 
+  const officeId = mongoose.isValidObjectId(b.officeId) ? b.officeId : req.user.deliveryOfficeId || null;
   const branchId = mongoose.isValidObjectId(b.branchId) ? b.branchId : req.user.branchId || null;
   const state = normalizeState(b.state || req.user.state || getTerritoryContext(req).states[0] || "");
-  assertBranchOrStateInTerritory(req, { branchId, state });
+  assertBranchOrStateInTerritory(req, { officeId, branchId, state });
 
   const expense = await DeliveryExpense.create({
+    officeId,
     branchId,
     state,
     category,
@@ -982,9 +1007,10 @@ async function submitCashReconciliation(req) {
   const countedCash = Number(b.countedCash);
   if (!Number.isFinite(countedCash) || countedCash < 0) throw fail("Enter a valid non-negative counted cash amount.");
 
+  const officeId = mongoose.isValidObjectId(b.officeId) ? b.officeId : req.user.deliveryOfficeId || null;
   const branchId = mongoose.isValidObjectId(b.branchId) ? b.branchId : req.user.branchId || null;
   const state = normalizeState(b.state || req.user.state || getTerritoryContext(req).states[0] || "");
-  assertBranchOrStateInTerritory(req, { branchId, state });
+  assertBranchOrStateInTerritory(req, { officeId, branchId, state });
 
   const dayStart = new Date(`${dateKey}T00:00:00.000Z`);
   const dayEnd = new Date(`${dateKey}T23:59:59.999Z`);
@@ -1017,6 +1043,7 @@ async function submitCashReconciliation(req) {
   const variance = roundMoney(countedCash - expectedCash);
 
   const rec = await DeliveryCashReconciliation.create({
+    officeId,
     branchId,
     state,
     dateKey,
@@ -1276,8 +1303,9 @@ async function updateComplaint(req) {
  * ========================================================= */
 async function listDeliveryManagers() {
   return User.find({ role: "DELIVERY_MANAGER" })
-    .select("_id fullName name email phone status state lga branchId deliveryTerritory createdAt updatedAt")
+    .select("_id fullName name email phone status state lga branchId deliveryOfficeId managerCode profilePhotoUrl deliveryTerritory createdAt updatedAt")
     .populate("branchId", "name state code")
+    .populate("deliveryOfficeId", "officeCode name state lga address contactPhone status")
     .populate("deliveryTerritory.branchIds", "name state code")
     .sort({ createdAt: -1 })
     .lean();
@@ -1309,6 +1337,8 @@ async function createDeliveryManager(req) {
     isStaff: true,
     department: "DELIVERY",
     status: "ACTIVE",
+    managerCode: cleanText(b.managerCode, 32).toUpperCase() || generateManagerCode(),
+    profilePhotoUrl: cleanText(b.profilePhotoUrl, 1000) || undefined,
     mustChangePassword: b.mustChangePassword !== false,
     state: states[0] || null,
     lga: lgas[0] || null,
@@ -1321,6 +1351,14 @@ async function createDeliveryManager(req) {
       canManagePricing: b.canManagePricing === true,
     },
   });
+
+  if (mongoose.isValidObjectId(b.officeId)) {
+    await officeService.assignOrReplaceOfficeManager({
+      ...req,
+      params: { id: String(b.officeId) },
+      body: { managerId: String(user._id), reason: "Assigned on manager account creation" },
+    });
+  }
 
   await writeDeliveryAudit(req, {
     action: "DELIVERY_MANAGER_CREATED",
@@ -1422,6 +1460,12 @@ module.exports = {
   listDeliveryManagers,
   createDeliveryManager,
   updateDeliveryManagerTerritory,
+  listOffices: officeService.listOffices,
+  createOffice: officeService.createOffice,
+  updateOffice: officeService.updateOffice,
+  assignOrReplaceOfficeManager: officeService.assignOrReplaceOfficeManager,
+  transferManagerBetweenOffices: officeService.transferManagerBetweenOffices,
+  getOfficePerformanceComparison: officeService.getOfficePerformanceComparison,
   listAuditLogs,
   listAvailableBranches,
 };

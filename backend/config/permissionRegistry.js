@@ -398,6 +398,7 @@ const scopeForRole = (role, user = {}) => {
     const territory = user.deliveryTerritory || {};
     return Object.freeze({
       type: "DELIVERY_TERRITORY",
+      officeId: user.deliveryOfficeId ? String(user.deliveryOfficeId) : null,
       branchId: user.branchId || null,
       branchIds: Array.isArray(territory.branchIds) ? territory.branchIds.map(String) : [],
       states: Array.isArray(territory.states)

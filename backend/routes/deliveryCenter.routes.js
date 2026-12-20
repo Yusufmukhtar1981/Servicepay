@@ -94,9 +94,17 @@ router.get("/complaints", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_SU
 router.post("/complaints", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_SUPPORT_MANAGE), wrap(svc.createComplaint));
 router.patch("/complaints/:id", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_SUPPORT_MANAGE), wrap(svc.updateComplaint));
 
+// Delivery Offices & Head Office Office Management
+router.get("/offices", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listOffices));
+router.get("/offices/comparison", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.getOfficePerformanceComparison));
+router.post("/offices", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.createOffice));
+router.patch("/offices/:id", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.updateOffice));
+router.post("/offices/:id/assign-manager", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.assignOrReplaceOfficeManager));
+
 // Head Office Only: Delivery Manager Accounts & Territory Control
 router.get("/managers", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.listDeliveryManagers));
 router.post("/managers", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.createDeliveryManager));
 router.patch("/managers/:id/territory", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.updateDeliveryManagerTerritory));
+router.post("/managers/:id/transfer-office", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.transferManagerBetweenOffices));
 
 module.exports = router;

@@ -1,6 +1,6 @@
 const crypto = require("crypto");
 const mongoose = require("mongoose");
-const { DeliveryAuditLog } = require("../models/deliveryCenter.models");
+const { DeliveryOffice, DeliveryAuditLog } = require("../models/deliveryCenter.models");
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 
@@ -24,9 +24,14 @@ const ALLOWED_TRANSITIONS = Object.freeze({
 
 function getTerritoryContext(req) {
   const isHeadOffice = Boolean(req.staffAccess?.isHeadOffice);
+  const requestedOfficeId =
+    req.query?.officeId || req.body?.officeId || null;
+
   if (isHeadOffice) {
     return {
       isHeadOffice: true,
+      officeId: mongoose.isValidObjectId(requestedOfficeId) ? String(requestedOfficeId) : null,
+      assignedOfficeId: null,
       branchIds: [],
       states: [],
       lgas: [],
@@ -34,6 +39,19 @@ function getTerritoryContext(req) {
       canManagePricing: true,
     };
   }
+
+  const assignedOfficeId = req.user?.deliveryOfficeId
+    ? String(req.user.deliveryOfficeId)
+    : null;
+  if (
+    requestedOfficeId &&
+    mongoose.isValidObjectId(requestedOfficeId) &&
+    assignedOfficeId &&
+    String(requestedOfficeId) !== assignedOfficeId
+  ) {
+    throw fail("You are not authorized to access another delivery office.", 403);
+  }
+
   const t = req.user?.deliveryTerritory || {};
   const branchIds = [
     ...(Array.isArray(t.branchIds) ? t.branchIds : []),
@@ -56,6 +74,8 @@ function getTerritoryContext(req) {
 
   return {
     isHeadOffice: false,
+    officeId: assignedOfficeId,
+    assignedOfficeId,
     branchIds: [...new Set(branchIds)],
     states: [...new Set(states)],
     lgas: [...new Set(lgas)],
@@ -67,20 +87,40 @@ function getTerritoryContext(req) {
 function buildDeliveryTerritoryFilter(req, extra = {}) {
   const ctx = getTerritoryContext(req);
   const filter = { ...extra };
-  if (ctx.isHeadOffice) return filter;
+
+  if (ctx.isHeadOffice) {
+    if (ctx.officeId) {
+      filter.officeId = new mongoose.Types.ObjectId(ctx.officeId);
+    }
+    return filter;
+  }
 
   const orClauses = [];
+  if (ctx.assignedOfficeId && mongoose.isValidObjectId(ctx.assignedOfficeId)) {
+    orClauses.push({ officeId: new mongoose.Types.ObjectId(ctx.assignedOfficeId) });
+  }
   if (ctx.branchIds.length > 0) {
     const objectIds = ctx.branchIds.map((id) => new mongoose.Types.ObjectId(id));
     orClauses.push({ branchId: { $in: objectIds } });
     orClauses.push({ "counter.branch._id": { $in: objectIds } });
   }
   if (ctx.states.length > 0) {
-    orClauses.push({ pickupState: { $in: ctx.states } });
-    orClauses.push({ deliveryState: { $in: ctx.states } });
+    // Only match orders in assigned state if they don't belong to a DIFFERENT delivery office!
+    const stateClause = {
+      $or: [{ pickupState: { $in: ctx.states } }, { deliveryState: { $in: ctx.states } }],
+    };
+    if (ctx.assignedOfficeId && mongoose.isValidObjectId(ctx.assignedOfficeId)) {
+      orClauses.push({
+        $and: [
+          stateClause,
+          { $or: [{ officeId: null }, { officeId: { $exists: false } }, { officeId: new mongoose.Types.ObjectId(ctx.assignedOfficeId) }] },
+        ],
+      });
+    } else {
+      orClauses.push(stateClause);
+    }
   }
   if (orClauses.length === 0) {
-    // Manager without any assigned territory cannot read other territories' orders.
     filter._id = { $in: [] };
     return filter;
   }
@@ -97,30 +137,45 @@ function assertOrderInTerritory(req, order) {
   const ctx = getTerritoryContext(req);
   if (ctx.isHeadOffice) return true;
   if (!order) throw fail("Delivery order not found.", 404);
+
+  const orderOffice = order.officeId ? String(order.officeId) : "";
+  // If the order explicitly belongs to another delivery office, strictly block access!
+  if (orderOffice && ctx.assignedOfficeId && orderOffice !== ctx.assignedOfficeId) {
+    throw fail("This delivery order belongs to another delivery office.", 403);
+  }
+  if (orderOffice && ctx.assignedOfficeId && orderOffice === ctx.assignedOfficeId) {
+    return true;
+  }
+
   const orderBranch = String(order.branchId || order.counter?.branch?._id || "");
   const pState = normalizeState(order.pickupState);
   const dState = normalizeState(order.deliveryState);
-
   const branchOk = orderBranch && ctx.branchIds.includes(orderBranch);
   const stateOk =
     (pState && ctx.states.includes(pState)) ||
     (dState && ctx.states.includes(dState));
 
   if (!branchOk && !stateOk) {
-    throw fail("This delivery order is outside your assigned territory.", 403);
+    throw fail("This delivery order is outside your authorized office and territory.", 403);
   }
   return true;
 }
 
-function assertBranchOrStateInTerritory(req, { branchId, state }) {
+function assertBranchOrStateInTerritory(req, { officeId, branchId, state }) {
   const ctx = getTerritoryContext(req);
   if (ctx.isHeadOffice) return true;
+  const oStr = officeId ? String(officeId) : "";
+  if (oStr && ctx.assignedOfficeId && oStr !== ctx.assignedOfficeId) {
+    throw fail("Selected delivery office is outside your authorized scope.", 403);
+  }
+  if (oStr && ctx.assignedOfficeId && oStr === ctx.assignedOfficeId) return true;
+
   const normState = normalizeState(state);
   const bStr = branchId ? String(branchId) : "";
   const branchOk = bStr && ctx.branchIds.includes(bStr);
   const stateOk = normState && ctx.states.includes(normState);
   if (!branchOk && !stateOk) {
-    throw fail("Selected branch or state is outside your assigned territory.", 403);
+    throw fail("Selected office, branch, or state is outside your assigned territory.", 403);
   }
   return true;
 }
@@ -150,7 +205,7 @@ function parseDateRange(query = {}) {
   start = new Date(now);
   start.setHours(0, 0, 0, 0);
   if (period === "daily" || period === "today") {
-    // start already at 00:00 today
+    // today 00:00
   } else if (period === "weekly") {
     start.setDate(start.getDate() - 6);
   } else if (period === "yearly") {
@@ -158,20 +213,83 @@ function parseDateRange(query = {}) {
   } else if (period === "all") {
     start = null;
   } else {
-    // monthly default (last 30 days)
     start.setDate(start.getDate() - 29);
   }
   return { period, start, end };
 }
 
-async function writeDeliveryAudit(req, { action, entityType, entityId = "", branchId = null, state = "", summary, metadata = {} }) {
+async function resolveResponsibleOfficeAttribution({
+  officeId = null,
+  branchId = null,
+  state = "",
+  fallbackManager = null,
+  session = null,
+} = {}) {
+  let office = null;
+  const queryOpts = (q) => (session ? q.session(session) : q);
+
+  if (officeId && mongoose.isValidObjectId(officeId)) {
+    office = await queryOpts(
+      DeliveryOffice.findById(officeId).populate("managerId", "_id fullName name managerCode")
+    ).lean();
+  }
+  if (!office && branchId && mongoose.isValidObjectId(branchId)) {
+    office = await queryOpts(
+      DeliveryOffice.findOne({ branchId, status: "ACTIVE" }).populate("managerId", "_id fullName name managerCode")
+    ).lean();
+  }
+  const normState = normalizeState(state);
+  if (!office && normState) {
+    office = await queryOpts(
+      DeliveryOffice.findOne({
+        status: "ACTIVE",
+        $or: [{ state: normState }, { "territory.states": normState }],
+      })
+        .sort({ createdAt: 1 })
+        .populate("managerId", "_id fullName name managerCode")
+    ).lean();
+  }
+
+  const mgr = office?.managerId || fallbackManager || null;
+  const mgrId = mgr?._id || null;
+  const mgrName = mgr ? mgr.fullName || mgr.name || "" : "";
+  const mgrCode = mgr?.managerCode || (mgrId ? `SPDM-${String(mgrId).slice(-6).toUpperCase()}` : "");
+
+  return {
+    officeId: office?._id || null,
+    officeSnapshot: office
+      ? {
+          officeId: office._id,
+          officeCode: office.officeCode || "",
+          name: office.name || "",
+          address: office.address || "",
+          state: office.state || "",
+          lga: office.lga || "",
+          contactPhone: office.contactPhone || "",
+        }
+      : undefined,
+    responsibleManagerId: mgrId,
+    managerSnapshot: mgrId
+      ? {
+          managerId: mgrId,
+          managerCode: mgrCode,
+          fullName: mgrName,
+        }
+      : undefined,
+  };
+}
+
+async function writeDeliveryAudit(req, { action, entityType, entityId = "", officeId = null, branchId = null, state = "", summary, metadata = {} }) {
   try {
+    const resolvedOffice =
+      officeId || req.user?.deliveryOfficeId || null;
     await DeliveryAuditLog.create({
       actorId: req.user._id,
       actorRole: req.staffAccess?.roleName || req.user.role || "STAFF",
       action,
       entityType,
       entityId: String(entityId || ""),
+      officeId: mongoose.isValidObjectId(resolvedOffice) ? resolvedOffice : null,
       branchId: mongoose.isValidObjectId(branchId) ? branchId : null,
       state: normalizeState(state),
       summary: String(summary || action).slice(0, 500),
@@ -180,6 +298,18 @@ async function writeDeliveryAudit(req, { action, entityType, entityId = "", bran
   } catch (err) {
     console.error("[DELIVERY_CENTER_AUDIT] write failed:", err.message);
   }
+}
+
+function generateOfficeCode(state = "NG") {
+  const st = normalizeState(state).replace(/[^A-Z]/g, "").slice(0, 3) || "NG";
+  const rand = crypto.randomBytes(2).toString("hex").toUpperCase();
+  return `SPOFF-${st}-${rand}`;
+}
+
+function generateManagerCode() {
+  const yr = new Date().getUTCFullYear();
+  const rand = crypto.randomBytes(2).toString("hex").toUpperCase();
+  return `SPDM-${yr}-${rand}`;
 }
 
 function generateTrackingNumber(scope = "INTRASTATE") {
@@ -198,10 +328,6 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-/**
- * Generates a deterministic, crisp SVG QR-style matrix badge encoding the tracking payload
- * (zero external network calls; printable directly in receipts & waybills).
- */
 function generateQrSvgDataUrl(payload) {
   const hash = crypto.createHash("sha256").update(String(payload)).digest();
   const size = 21;
@@ -241,6 +367,16 @@ function renderDocumentHtml(order, docType = "RECEIPT") {
   const qrDataUrl = generateQrSvgDataUrl(trackingUrl);
   const isWaybill = docType === "WAYBILL";
   const title = isWaybill ? "SERVICEPAY DELIVERY WAYBILL" : "SERVICEPAY DELIVERY RECEIPT";
+  const office = order.officeSnapshot || null;
+  const mgr = order.managerSnapshot || null;
+
+  const officeBannerHtml = office && office.name
+    ? `<div class="office-bar">
+        <div><strong>Issuing Office:</strong> ${escapeHtml(office.name)} (${escapeHtml(office.officeCode || "")})</div>
+        <div>${escapeHtml(office.address || "")}${office.lga ? ", " + escapeHtml(office.lga) : ""}${office.state ? ", " + escapeHtml(office.state) : ""}</div>
+        <div><strong>Office Contact:</strong> ${escapeHtml(office.contactPhone || "")}${mgr && mgr.fullName ? ` &nbsp;|&nbsp; <strong>Manager:</strong> ${escapeHtml(mgr.fullName)} (${escapeHtml(mgr.managerCode || "")})` : ""}</div>
+      </div>`
+    : "";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -250,7 +386,8 @@ function renderDocumentHtml(order, docType = "RECEIPT") {
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #102A22; margin: 24px; background: #F4FBF7; }
   .card { max-width: 720px; margin: 0 auto; background: #FFFFFF; border: 1px solid #CBE7D8; border-radius: 12px; padding: 24px; }
-  .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #0B6E4F; padding-bottom: 14px; margin-bottom: 18px; }
+  .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #0B6E4F; padding-bottom: 14px; margin-bottom: 14px; }
+  .office-bar { background: #EBF7F1; border: 1px solid #BFE3D0; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; font-size: 12.5px; line-height: 1.5; color: #0B3D2E; }
   .brand { font-size: 20px; font-weight: 800; color: #0B6E4F; }
   .badge { background: #E6F7EF; color: #0B6E4F; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
@@ -270,6 +407,7 @@ function renderDocumentHtml(order, docType = "RECEIPT") {
     </div>
     <span class="badge">${escapeHtml(order.status)} / ${escapeHtml(order.paymentStatus)}</span>
   </div>
+  ${officeBannerHtml}
   <div class="grid">
     <div class="box">
       <div class="label">Sender</div>
@@ -326,7 +464,10 @@ module.exports = {
   assertOrderInTerritory,
   assertBranchOrStateInTerritory,
   parseDateRange,
+  resolveResponsibleOfficeAttribution,
   writeDeliveryAudit,
+  generateOfficeCode,
+  generateManagerCode,
   generateTrackingNumber,
   generateQrSvgDataUrl,
   buildTrackingUrl,

@@ -355,6 +355,8 @@ const userSchema = new mongoose.Schema(
       default: null,
       trim: true,
     },
+    deliveryOfficeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
+    managerCode: { type: String, trim: true, uppercase: true, sparse: true, index: true, default: undefined },
     deliveryTerritory: {
       type: new mongoose.Schema({
         branchIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Branch" }],

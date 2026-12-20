@@ -1,7 +1,59 @@
 const mongoose = require("mongoose");
 
+const deliveryOfficeSchema = new mongoose.Schema(
+  {
+    officeCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      required: true,
+      unique: true,
+      index: true,
+    },
+    name: { type: String, trim: true, required: true, maxlength: 160 },
+    address: { type: String, trim: true, required: true, maxlength: 400 },
+    state: { type: String, trim: true, uppercase: true, required: true, index: true },
+    lga: { type: String, trim: true, required: true, maxlength: 120 },
+    geoLocation: {
+      latitude: { type: Number, default: null },
+      longitude: { type: Number, default: null },
+      landmark: { type: String, trim: true, default: "", maxlength: 200 },
+    },
+    contactPhone: { type: String, trim: true, required: true, maxlength: 32 },
+    contactEmail: { type: String, trim: true, lowercase: true, default: "", maxlength: 160 },
+    branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null, index: true },
+    territory: {
+      states: [{ type: String, trim: true, uppercase: true }],
+      lgas: [{ type: String, trim: true }],
+      allowInterstate: { type: Boolean, default: true },
+    },
+    managerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
+    managerHistory: [
+      {
+        managerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        managerCode: { type: String, trim: true, default: "" },
+        managerName: { type: String, trim: true, default: "" },
+        assignedAt: { type: Date, default: Date.now },
+        unassignedAt: { type: Date, default: null },
+        reason: { type: String, trim: true, default: "" },
+        changedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+      },
+    ],
+    status: {
+      type: String,
+      enum: ["ACTIVE", "INACTIVE"],
+      default: "ACTIVE",
+      index: true,
+    },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { timestamps: true }
+);
+
 const deliveryExpenseSchema = new mongoose.Schema(
   {
+    officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null, index: true },
     state: { type: String, trim: true, uppercase: true, default: "", index: true },
     category: {
@@ -31,6 +83,7 @@ const deliveryExpenseSchema = new mongoose.Schema(
 
 const deliveryCashReconciliationSchema = new mongoose.Schema(
   {
+    officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null, index: true },
     state: { type: String, trim: true, uppercase: true, default: "", index: true },
     dateKey: { type: String, trim: true, required: true, index: true }, // YYYY-MM-DD
@@ -55,13 +108,14 @@ const deliveryCashReconciliationSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
-deliveryCashReconciliationSchema.index({ dateKey: 1, branchId: 1, state: 1 });
+deliveryCashReconciliationSchema.index({ dateKey: 1, officeId: 1, branchId: 1, state: 1 });
 
 const deliveryComplaintSchema = new mongoose.Schema(
   {
     complaintNumber: { type: String, trim: true, required: true, unique: true, index: true },
     deliveryId: { type: mongoose.Schema.Types.ObjectId, ref: "Delivery", default: null, index: true },
     trackingNumber: { type: String, trim: true, uppercase: true, default: "", index: true },
+    officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null, index: true },
     state: { type: String, trim: true, uppercase: true, default: "", index: true },
     customerName: { type: String, trim: true, required: true, maxlength: 160 },
@@ -110,6 +164,7 @@ const deliveryAuditLogSchema = new mongoose.Schema(
     action: { type: String, trim: true, required: true, index: true },
     entityType: { type: String, trim: true, required: true, index: true },
     entityId: { type: String, trim: true, default: "" },
+    officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null, index: true },
     state: { type: String, trim: true, uppercase: true, default: "", index: true },
     summary: { type: String, trim: true, required: true, maxlength: 500 },
@@ -120,6 +175,9 @@ const deliveryAuditLogSchema = new mongoose.Schema(
 deliveryAuditLogSchema.index({ createdAt: -1 });
 
 module.exports = {
+  DeliveryOffice:
+    mongoose.models.DeliveryOffice ||
+    mongoose.model("DeliveryOffice", deliveryOfficeSchema),
   DeliveryExpense:
     mongoose.models.DeliveryExpense ||
     mongoose.model("DeliveryExpense", deliveryExpenseSchema),

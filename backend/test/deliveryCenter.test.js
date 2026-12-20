@@ -14,6 +14,8 @@ const {
   buildDeliveryTerritoryFilter,
   assertOrderInTerritory,
   assertBranchOrStateInTerritory,
+  generateOfficeCode,
+  generateManagerCode,
   generateTrackingNumber,
   generateQrSvgDataUrl,
   renderDocumentHtml,
@@ -21,6 +23,7 @@ const {
 const Delivery = require("../models/delivery.model");
 const User = require("../models/user.model");
 const {
+  DeliveryOffice,
   DeliveryExpense,
   DeliveryCashReconciliation,
   DeliveryComplaint,
@@ -190,4 +193,106 @@ test("Delivery Center Mongoose models validate cleanly", () => {
     summary: "Created offline order",
   });
   assert.equal(audit.validateSync(), undefined);
+
+  const office = new DeliveryOffice({
+    officeCode: generateOfficeCode("KANO"),
+    name: "Kano Central Delivery Office",
+    address: "15 Zoo Road, Kano",
+    state: "KANO",
+    lga: "Tarauni",
+    geoLocation: { latitude: 11.9812, longitude: 8.5364, landmark: "Near Ado Bayero Mall" },
+    contactPhone: "08030009999",
+    territory: { states: ["KANO"], lgas: ["Tarauni", "Nassarawa"], allowInterstate: true },
+  });
+  assert.equal(office.validateSync(), undefined);
+  assert.match(generateManagerCode(), /^SPDM-\d{4}-[A-F0-9]{4}$/);
+});
+
+test("Office-level isolation blocks cross-office access and receipts/waybills display frozen office attribution", () => {
+  const officeA = new mongoose.Types.ObjectId();
+  const officeB = new mongoose.Types.ObjectId();
+
+  const mgrReq = {
+    staffAccess: { isHeadOffice: false, roleName: "DELIVERY_MANAGER" },
+    user: {
+      _id: new mongoose.Types.ObjectId(),
+      role: "DELIVERY_MANAGER",
+      deliveryOfficeId: officeA,
+      deliveryTerritory: { states: ["KANO"], lgas: ["Tarauni"] },
+    },
+    query: {},
+  };
+
+  // Accessing own office order succeeds
+  assert.equal(
+    assertOrderInTerritory(mgrReq, { officeId: officeA, pickupState: "KANO", deliveryState: "KANO" }),
+    true
+  );
+
+  // Accessing another office's order in the SAME state is blocked (403)
+  assert.throws(
+    () => assertOrderInTerritory(mgrReq, { officeId: officeB, pickupState: "KANO", deliveryState: "KANO" }),
+    (err) => err.status === 403
+  );
+
+  // Querying another officeId directly is blocked (403)
+  assert.throws(
+    () => getTerritoryContext({ ...mgrReq, query: { officeId: String(officeB) } }),
+    (err) => err.status === 403
+  );
+
+  // Head Office can filter by any officeId or view consolidated
+  const hoReq = {
+    staffAccess: { isHeadOffice: true, roleName: "HEAD_OFFICE" },
+    user: { _id: new mongoose.Types.ObjectId(), role: "HEAD_OFFICE" },
+    query: { officeId: String(officeB) },
+  };
+  const hoFilter = buildDeliveryTerritoryFilter(hoReq);
+  assert.equal(String(hoFilter.officeId), String(officeB));
+
+  // Receipt & Waybill include frozen office name, code, address, contact & manager attribution
+  const attributedOrder = {
+    trackingNumber: "SPD-20261220-ABCD1234",
+    deliveryScope: "INTRASTATE",
+    orderSource: "OFFLINE_OFFICE",
+    status: "PENDING",
+    paymentStatus: "UNPAID",
+    paymentMethod: "CASH",
+    deliveryFee: 2000,
+    senderName: "Bala Ahmed",
+    senderPhone: "08030001111",
+    pickupAddress: "15 Zoo Road",
+    pickupState: "KANO",
+    receiverName: "Fatima Usman",
+    receiverPhone: "08090002222",
+    deliveryAddress: "22 BUK Road",
+    deliveryState: "KANO",
+    packageName: "Electronics Box",
+    officeSnapshot: {
+      officeId: officeA,
+      officeCode: "SPOFF-KAN-A1B2",
+      name: "Kano Central Delivery Office",
+      address: "15 Zoo Road, Kano",
+      state: "KANO",
+      lga: "Tarauni",
+      contactPhone: "08030009999",
+    },
+    managerSnapshot: {
+      managerId: mgrReq.user._id,
+      managerCode: "SPDM-2026-F9E8",
+      fullName: "Musa Ibrahim",
+    },
+    createdAt: new Date(),
+  };
+
+  const receiptHtml = renderDocumentHtml(attributedOrder, "RECEIPT");
+  assert.ok(receiptHtml.includes("Kano Central Delivery Office"));
+  assert.ok(receiptHtml.includes("SPOFF-KAN-A1B2"));
+  assert.ok(receiptHtml.includes("15 Zoo Road, Kano"));
+  assert.ok(receiptHtml.includes("08030009999"));
+  assert.ok(receiptHtml.includes("Musa Ibrahim"));
+
+  const waybillHtml = renderDocumentHtml(attributedOrder, "WAYBILL");
+  assert.ok(waybillHtml.includes("Kano Central Delivery Office"));
+  assert.ok(waybillHtml.includes("08030009999"));
 });

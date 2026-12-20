@@ -340,6 +340,7 @@ exports.createDelivery = async (req, res) => {
             // Never trust a client-supplied branch. The authenticated
             // customer is the authority for delivery tenancy.
             branchId: updatedUser.branchId || null,
+            ...(await require("../services/deliveryCenter.territory").resolveResponsibleOfficeAttribution({ branchId: updatedUser.branchId || null, state: normalizedPickupState, session })),
 
             trackingNumber,
             idempotencyKey,

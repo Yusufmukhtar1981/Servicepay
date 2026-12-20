@@ -10,6 +10,28 @@ const deliverySchema =
         required: function () { return !this.counter; },
       },
       branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null, index: true },
+      officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
+      officeSnapshot: {
+        type: new mongoose.Schema({
+          officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null },
+          officeCode: { type: String, trim: true, default: "" },
+          name: { type: String, trim: true, default: "" },
+          address: { type: String, trim: true, default: "" },
+          state: { type: String, trim: true, default: "" },
+          lga: { type: String, trim: true, default: "" },
+          contactPhone: { type: String, trim: true, default: "" },
+        }, { _id: false }),
+        default: undefined,
+      },
+      responsibleManagerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
+      managerSnapshot: {
+        type: new mongoose.Schema({
+          managerId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+          managerCode: { type: String, trim: true, default: "" },
+          fullName: { type: String, trim: true, default: "" },
+        }, { _id: false }),
+        default: undefined,
+      },
       counter: { type: mongoose.Schema.Types.Mixed, default: undefined },
       orderType: { type: String, enum: ["LOCAL_DELIVERY"], default: "LOCAL_DELIVERY", immutable: true, index: true },
       assignmentHistory: [{
