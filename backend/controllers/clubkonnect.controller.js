@@ -1376,6 +1376,7 @@ const buyData = async (req, res) => {
           name: providerPlan.name || selectedPlan,
         },
         customerSellingPrice: transaction.amount,
+        abodeCostPrice: Number(providerPlan.price),
         abodePlanAvailable: Boolean(providerPlan && providerPlan.id),
         abodeBalanceSufficient: true,
         vtugatePlans: vtugateCatalogPlans,
@@ -1383,7 +1384,7 @@ const buyData = async (req, res) => {
       });
     }
 
-    const executeVtugateDispatch = async (vtugatePlan, clientRef, failoverFrom = null) => {
+    const executeVtugateDispatch = async (vtugatePlan, clientRef, failoverFrom = null, routeMeta = null) => {
       await Transaction.updateOne(
         { _id: transaction._id, status: "PENDING" },
         {
@@ -1396,6 +1397,11 @@ const buyData = async (req, res) => {
             "providerResponse.vtugateServiceId": vtugatePlan.serviceId,
             "providerResponse.vtugatePlanCode": vtugatePlan.planCode,
             "providerResponse.providerCost": vtugatePlan.costPrice,
+            ...(routeMeta ? {
+              "providerResponse.routingOption": routeMeta.routingOption || "DEFAULT",
+              "providerResponse.routingReason": routeMeta.reason || "",
+              "providerResponse.failoverUsed": Boolean(routeMeta.failoverUsed || failoverFrom),
+            } : {}),
             ...(failoverFrom ? { "providerResponse.failoverFrom": failoverFrom } : {}),
           },
         },
@@ -1411,6 +1417,32 @@ const buyData = async (req, res) => {
         faceValue: vtugatePlan.faceValue,
         costPrice: vtugatePlan.costPrice,
       });
+
+      // Bidirectional safe failover: ONLY if VTUGATE definitively rejected BEFORE creating any
+      // provider transaction_id (e.g. HTTP 400 Insufficient balance! — never provisional/pending/timeout/409!)
+      // and auto-failover is enabled and Telecom Abode is available.
+      if (
+        !failoverFrom &&
+        buyRes.outcome === "FAILED" &&
+        !buyRes.transactionId &&
+        buyRes.provisionalFailure !== true &&
+        vtugateConfig?.autoFailoverEnabled &&
+        vtugateConfig?.telecomAbodeEnabled !== false &&
+        Boolean(providerPlan && providerPlan.id)
+      ) {
+        await Transaction.updateOne(
+          { _id: transaction._id, status: "PENDING" },
+          {
+            $set: {
+              provider: "TELECOM_ABODE",
+              "providerResponse.failoverFrom": "VTUGATE",
+              "providerResponse.vtugatePreFailoverReason": buyRes.providerMessage || "VTUGATE_DEFINITIVE_REJECTION",
+            },
+          },
+        );
+        return null; // Signal caller to continue to Telecom Abode
+      }
+
       const settled = await applyVtugateOutcome({
         transactionId: transaction._id,
         outcomeResult: buyRes,
@@ -1442,10 +1474,13 @@ const buyData = async (req, res) => {
     };
 
     if (preRoute && preRoute.allowed && preRoute.selectedProvider === "VTUGATE" && preRoute.vtugatePlan) {
-      return executeVtugateDispatch(
+      const vtugateHandled = await executeVtugateDispatch(
         preRoute.vtugatePlan,
         vtugateClient.sanitizeClientReference(transaction.providerRequestId || transaction.reference),
+        null,
+        preRoute,
       );
+      if (vtugateHandled) return vtugateHandled;
     }
 
     let providerResult;

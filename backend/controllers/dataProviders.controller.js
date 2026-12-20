@@ -34,22 +34,29 @@ const {
   getDataProviderConfig,
   sanitizeDataProviderConfig,
   isVtugateLiveRoutingAllowed,
+  normalizePlanRoutingOption,
+  selectDataProviderRoute,
 } = require("../services/dataProviderRouter.service");
 const { requeryVtugateTransaction } = require("../services/vtugateDataSettlement.service");
 
 const actorId = (req) => req.user?._id || req.user?.id || null;
 
-const writeAuditLog = async (req, action, metadata = {}) => {
+const writeAuditLog = async (req, action, metadata = {}, reasonText = "") => {
   try {
+    const id = actorId(req);
+    if (!id) return;
     await AdminAuditLog.create({
-      adminId: actorId(req),
-      adminEmail: req.user?.email || "",
-      adminRole: req.user?.role || req.staffAccess?.roleName || "HEAD_OFFICE",
-      action,
-      module: "DATA_PROVIDERS",
-      details: metadata,
-      metadata,
-      ipAddress: req.ip || "",
+      actorId: id,
+      actorRole: String(req.user?.role || req.staffAccess?.roleName || "HEAD_OFFICE").toUpperCase(),
+      actorName: String(req.user?.name || req.user?.email || "Head Office"),
+      action: String(action || "UPDATE_DATA_PROVIDER_CONFIG").toUpperCase(),
+      reason: String(reasonText || `Head Office Data Providers action: ${action}`).slice(0, 480),
+      metadata: {
+        module: "DATA_PROVIDERS",
+        adminEmail: req.user?.email || "",
+        ipAddress: req.ip || "",
+        ...metadata,
+      },
     });
   } catch (err) {
     console.warn("DATA_PROVIDERS_AUDIT_LOG_WARNING:", err?.message || "audit skipped");
@@ -292,7 +299,7 @@ exports.getOverview = async (_req, res) => {
       safeFetchVtugateBalance("LIVE"),
       safeFetchVtugateBalance("SANDBOX"),
       getStoredVtugateCatalog({ mode: config.vtugateMode }),
-      AdminAuditLog.find({ module: "DATA_PROVIDERS" })
+      AdminAuditLog.find({ "metadata.module": "DATA_PROVIDERS" })
         .sort({ createdAt: -1 })
         .limit(25)
         .lean()
@@ -503,14 +510,61 @@ exports.updateConfig = async (req, res) => {
       updatedBy: String(actorId(req) || ""),
     });
 
-    // Individual plan provider selection
+    // Individual plan provider selection (DEFAULT | TELECOM_ABODE | VTUGATE | CHEAPEST)
+    let auditAction = "UPDATE_DATA_PROVIDER_CONFIG";
+    const routingChanges = [];
+
     if (body.planOverride && typeof body.planOverride === "object") {
       const planCode = String(body.planOverride.planCode || "").trim();
-      const provider = String(body.planOverride.provider || "AUTO").trim().toUpperCase();
-      if (planCode && ["AUTO", "TELECOM_ABODE", "VTUGATE"].includes(provider)) {
-        if (provider === "AUTO") delete next.planProviderOverrides[planCode];
-        else next.planProviderOverrides[planCode] = provider;
+      const rawProv = String(body.planOverride.provider || "DEFAULT").trim().toUpperCase();
+      if (planCode && ["DEFAULT", "AUTO", "TELECOM_ABODE", "VTUGATE", "CHEAPEST", "AUTO_CHEAPEST"].includes(rawProv)) {
+        const normalized = normalizePlanRoutingOption(rawProv);
+        const previous = normalizePlanRoutingOption(next.planProviderOverrides[planCode]);
+        if (normalized === "DEFAULT") delete next.planProviderOverrides[planCode];
+        else next.planProviderOverrides[planCode] = normalized;
+        routingChanges.push({ planCode, previous, next: normalized });
+        auditAction = "UPDATE_PLAN_PROVIDER_ROUTING";
       }
+    }
+
+    // Bulk plan provider selection
+    if (body.bulkPlanOverrides && typeof body.bulkPlanOverrides === "object") {
+      const planCodes = Array.isArray(body.bulkPlanOverrides.planCodes)
+        ? body.bulkPlanOverrides.planCodes.map((c) => String(c || "").trim()).filter(Boolean)
+        : [];
+      const rawProv = String(body.bulkPlanOverrides.provider || "DEFAULT").trim().toUpperCase();
+      if (planCodes.length > 0 && ["DEFAULT", "AUTO", "TELECOM_ABODE", "VTUGATE", "CHEAPEST", "AUTO_CHEAPEST"].includes(rawProv)) {
+        const normalized = normalizePlanRoutingOption(rawProv);
+        for (const planCode of planCodes) {
+          const previous = normalizePlanRoutingOption(next.planProviderOverrides[planCode]);
+          if (normalized === "DEFAULT") delete next.planProviderOverrides[planCode];
+          else next.planProviderOverrides[planCode] = normalized;
+          routingChanges.push({ planCode, previous, next: normalized });
+        }
+        auditAction = "BULK_UPDATE_PLAN_PROVIDER_ROUTING";
+      }
+    }
+
+    // Reset per-plan overrides back to Default Provider
+    if (body.resetPlanOverrides === true) {
+      for (const [planCode, prev] of Object.entries(next.planProviderOverrides)) {
+        routingChanges.push({ planCode, previous: normalizePlanRoutingOption(prev), next: "DEFAULT" });
+      }
+      next.planProviderOverrides = {};
+      auditAction = "RESET_PLAN_PROVIDER_ROUTING";
+    } else if (Array.isArray(body.resetPlanOverrides)) {
+      for (const rawCode of body.resetPlanOverrides) {
+        const planCode = String(rawCode || "").trim();
+        if (planCode && next.planProviderOverrides[planCode]) {
+          routingChanges.push({
+            planCode,
+            previous: normalizePlanRoutingOption(next.planProviderOverrides[planCode]),
+            next: "DEFAULT",
+          });
+          delete next.planProviderOverrides[planCode];
+        }
+      }
+      auditAction = "RESET_PLAN_PROVIDER_ROUTING";
     }
 
     // Explicit Head Office unprofitable route exception
@@ -538,7 +592,9 @@ exports.updateConfig = async (req, res) => {
       { upsert: true },
     );
 
-    await writeAuditLog(req, "UPDATE_DATA_PROVIDER_CONFIG", {
+    await writeAuditLog(req, auditAction, {
+      routingChangesCount: routingChanges.length,
+      routingChanges: routingChanges.slice(0, 100),
       previous: {
         primaryProvider: current.primaryProvider,
         backupProvider: current.backupProvider,
@@ -730,7 +786,39 @@ exports.listPlans = async (req, res) => {
         vtugateProfit: vtugateProfitCheck?.profit ?? null,
         vtugateProfitable: vtugateProfitCheck?.profitable ?? null,
         vtugateRouteAllowed: vtugateProfitCheck?.allowed ?? false,
-        providerOverride: config.planProviderOverrides?.[plan.code] || "AUTO",
+        priceDifference: match.matched && match.candidate
+          ? Number((Number(match.candidate.costPrice) - Number(plan.price)).toFixed(2))
+          : null,
+        cheaperProvider: match.matched && match.candidate
+          ? (Number(match.candidate.costPrice) < Number(plan.price)
+              ? "VTUGATE"
+              : Number(match.candidate.costPrice) > Number(plan.price)
+                ? "TELECOM_ABODE"
+                : "EQUAL")
+          : "TELECOM_ABODE",
+        providerOverride: normalizePlanRoutingOption(config.planProviderOverrides?.[plan.code]),
+        ...(() => {
+          const previewRoute = selectDataProviderRoute({
+            config,
+            planCode: plan.code,
+            targetPlan: { networkCode: plan.networkCode, name: plan.name },
+            customerSellingPrice: customerPrice,
+            abodeCostPrice: Number(plan.price),
+            abodePlanAvailable: true,
+            abodeBalanceSufficient: true,
+            vtugatePlans: match.candidate ? [match.candidate] : [],
+            vtugateBalanceSufficient: true,
+          });
+          const effProvider = previewRoute.selectedProvider || config.primaryProvider || "TELECOM_ABODE";
+          const expectedProfit = effProvider === "VTUGATE"
+            ? (vtugateProfitCheck?.profit ?? abodeProfit)
+            : abodeProfit;
+          return {
+            effectiveProvider: effProvider,
+            effectiveRouteReason: previewRoute.reason,
+            expectedProfit,
+          };
+        })(),
         unprofitableExceptionApproved: config.unprofitableExceptions?.[plan.code] === true,
       });
     }

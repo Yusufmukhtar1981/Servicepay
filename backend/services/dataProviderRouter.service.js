@@ -91,24 +91,37 @@ const isVtugateLiveRoutingAllowed = (config) => {
     Boolean(String(process.env.VTUGATE_API_KEY || "").trim());
 };
 
+const VALID_PLAN_ROUTING_OPTIONS = Object.freeze([
+  "DEFAULT",
+  "TELECOM_ABODE",
+  "VTUGATE",
+  "CHEAPEST",
+]);
+
+const normalizePlanRoutingOption = (raw) => {
+  const val = String(raw || "DEFAULT").trim().toUpperCase();
+  if (val === "AUTO" || val === "DEFAULT" || val === "") return "DEFAULT";
+  if (val === "AUTO_CHEAPEST" || val === "CHEAPEST") return "CHEAPEST";
+  if (val === "TELECOM_ABODE" || val === "VTUGATE") return val;
+  return "DEFAULT";
+};
+
 /**
  * Pure, deterministic routing decision function for pre-submission Data purchases.
  *
- * Returns:
- *   {
- *     allowed: boolean,
- *     selectedProvider: "TELECOM_ABODE" | "VTUGATE" | null,
- *     reason: string,
- *     vtugatePlan?: object,
- *     profitability?: object,
- *     failoverUsed: boolean
- *   }
+ * Supports four per-plan routing options:
+ *   - DEFAULT: Global primary/backup provider (Telecom Abode primary by default)
+ *   - TELECOM_ABODE: Prefer Telecom Abode (with safe failover to VTUGATE if enabled)
+ *   - VTUGATE: Prefer VTUGATE (with safe failover to Telecom Abode if enabled)
+ *   - CHEAPEST: Auto Cheapest Provider (compares abodeCostPrice vs matched vtugatePlan.costPrice,
+ *     validating network, size, validity, category, availability, balance & profitability)
  */
 const selectDataProviderRoute = ({
   config,
   planCode,
   targetPlan,
   customerSellingPrice,
+  abodeCostPrice = null,
   abodePlanAvailable = true,
   abodeBalanceSufficient = true,
   vtugatePlans = [],
@@ -116,16 +129,33 @@ const selectDataProviderRoute = ({
   allowSandboxRouting = false, // True only in isolated sandbox tests
 } = {}) => {
   const cfg = sanitizeDataProviderConfig(config);
-  const override = String(cfg.planProviderOverrides?.[planCode] || "AUTO").toUpperCase();
+  const override = normalizePlanRoutingOption(cfg.planProviderOverrides?.[planCode]);
   const allowLossException = cfg.unprofitableExceptions?.[planCode] === true;
 
   const vtugateUsable = allowSandboxRouting
     ? cfg.vtugateEnabled === true
     : isVtugateLiveRoutingAllowed(cfg);
 
+  const abodeProfitCheck = Number.isFinite(Number(abodeCostPrice)) && Number(abodeCostPrice) > 0
+    ? evaluateRouteProfitability({
+        customerSellingPrice,
+        providerCostPrice: Number(abodeCostPrice),
+        allowUnprofitableException: allowLossException,
+      })
+    : { allowed: true, profitable: true, profit: null, reason: "OK" };
+
   const canUseAbode = cfg.telecomAbodeEnabled === true &&
     abodePlanAvailable === true &&
-    abodeBalanceSufficient === true;
+    abodeBalanceSufficient === true &&
+    abodeProfitCheck.allowed === true;
+
+  const abodeFailureReason = !cfg.telecomAbodeEnabled
+    ? "ABODE_DISABLED"
+    : !abodePlanAvailable
+      ? "ABODE_PLAN_UNAVAILABLE"
+      : !abodeBalanceSufficient
+        ? "ABODE_INSUFFICIENT_BALANCE"
+        : abodeProfitCheck.reason || "ABODE_UNAVAILABLE";
 
   const evaluateVtugateCandidate = () => {
     if (!vtugateUsable) {
@@ -158,13 +188,73 @@ const selectDataProviderRoute = ({
     };
   };
 
-  // 1. Explicit per-plan Head Office override
+  // 1. Auto Cheapest Provider
+  if (override === "CHEAPEST") {
+    const vCheck = evaluateVtugateCandidate();
+    const abodeCost = Number.isFinite(Number(abodeCostPrice)) ? Number(abodeCostPrice) : null;
+    if (canUseAbode && vCheck.ok) {
+      const vtugateCost = Number(vCheck.candidate.costPrice);
+      if (abodeCost !== null && vtugateCost < abodeCost) {
+        return {
+          allowed: true,
+          selectedProvider: "VTUGATE",
+          routingOption: "CHEAPEST",
+          reason: "AUTO_CHEAPEST_VTUGATE",
+          vtugatePlan: vCheck.candidate,
+          profitability: vCheck.profitability,
+          failoverUsed: false,
+        };
+      }
+      return {
+        allowed: true,
+        selectedProvider: "TELECOM_ABODE",
+        routingOption: "CHEAPEST",
+        reason: abodeCost !== null && vtugateCost === abodeCost
+          ? "AUTO_CHEAPEST_TIE_PRIMARY_ABODE"
+          : "AUTO_CHEAPEST_TELECOM_ABODE",
+        profitability: abodeProfitCheck,
+        failoverUsed: false,
+      };
+    }
+    if (canUseAbode) {
+      return {
+        allowed: true,
+        selectedProvider: "TELECOM_ABODE",
+        routingOption: "CHEAPEST",
+        reason: `AUTO_CHEAPEST_FALLBACK_ABODE:${vCheck.reason}`,
+        profitability: abodeProfitCheck,
+        failoverUsed: true,
+      };
+    }
+    if (vCheck.ok) {
+      return {
+        allowed: true,
+        selectedProvider: "VTUGATE",
+        routingOption: "CHEAPEST",
+        reason: `AUTO_CHEAPEST_FALLBACK_VTUGATE:${abodeFailureReason}`,
+        vtugatePlan: vCheck.candidate,
+        profitability: vCheck.profitability,
+        failoverUsed: true,
+      };
+    }
+    return {
+      allowed: false,
+      selectedProvider: null,
+      routingOption: "CHEAPEST",
+      reason: `BOTH_PROVIDERS_UNAVAILABLE:${abodeFailureReason}:${vCheck.reason}`,
+      profitability: vCheck.profitability || null,
+      failoverUsed: false,
+    };
+  }
+
+  // 2. Explicit per-plan Head Office override: VTUGATE
   if (override === "VTUGATE") {
     const vCheck = evaluateVtugateCandidate();
     if (vCheck.ok) {
       return {
         allowed: true,
         selectedProvider: "VTUGATE",
+        routingOption: "VTUGATE",
         reason: "PLAN_OVERRIDE_VTUGATE",
         vtugatePlan: vCheck.candidate,
         profitability: vCheck.profitability,
@@ -175,56 +265,69 @@ const selectDataProviderRoute = ({
       return {
         allowed: true,
         selectedProvider: "TELECOM_ABODE",
+        routingOption: "VTUGATE",
         reason: `FAILOVER_FROM_VTUGATE:${vCheck.reason}`,
+        profitability: abodeProfitCheck,
         failoverUsed: true,
       };
     }
     return {
       allowed: false,
       selectedProvider: null,
+      routingOption: "VTUGATE",
       reason: vCheck.reason,
       profitability: vCheck.profitability || null,
       failoverUsed: false,
     };
   }
 
+  // 3. Explicit per-plan Head Office override: TELECOM_ABODE (with bidirectional failover if enabled)
   if (override === "TELECOM_ABODE") {
     if (canUseAbode) {
       return {
         allowed: true,
         selectedProvider: "TELECOM_ABODE",
+        routingOption: "TELECOM_ABODE",
         reason: "PLAN_OVERRIDE_TELECOM_ABODE",
+        profitability: abodeProfitCheck,
         failoverUsed: false,
       };
+    }
+    if (cfg.autoFailoverEnabled) {
+      const vCheck = evaluateVtugateCandidate();
+      if (vCheck.ok) {
+        return {
+          allowed: true,
+          selectedProvider: "VTUGATE",
+          routingOption: "TELECOM_ABODE",
+          reason: `FAILOVER_FROM_ABODE:${abodeFailureReason}`,
+          vtugatePlan: vCheck.candidate,
+          profitability: vCheck.profitability,
+          failoverUsed: true,
+        };
+      }
     }
     return {
       allowed: false,
       selectedProvider: null,
-      reason: !cfg.telecomAbodeEnabled
-        ? "TELECOM_ABODE_DISABLED"
-        : !abodePlanAvailable
-          ? "TELECOM_ABODE_PLAN_UNAVAILABLE"
-          : "TELECOM_ABODE_INSUFFICIENT_BALANCE",
+      routingOption: "TELECOM_ABODE",
+      reason: abodeFailureReason,
       failoverUsed: false,
     };
   }
 
-  // 2. Default primary / backup routing (Telecom Abode primary by default)
+  // 4. Default global primary / backup routing (Telecom Abode primary by default)
   if (cfg.primaryProvider === "TELECOM_ABODE") {
     if (canUseAbode) {
       return {
         allowed: true,
         selectedProvider: "TELECOM_ABODE",
+        routingOption: "DEFAULT",
         reason: "PRIMARY_TELECOM_ABODE",
+        profitability: abodeProfitCheck,
         failoverUsed: false,
       };
     }
-
-    const abodeFailureReason = !cfg.telecomAbodeEnabled
-      ? "ABODE_DISABLED"
-      : !abodePlanAvailable
-        ? "ABODE_PLAN_UNAVAILABLE"
-        : "ABODE_INSUFFICIENT_BALANCE";
 
     if (cfg.autoFailoverEnabled && cfg.backupProvider === "VTUGATE") {
       const vCheck = evaluateVtugateCandidate();
@@ -232,6 +335,7 @@ const selectDataProviderRoute = ({
         return {
           allowed: true,
           selectedProvider: "VTUGATE",
+          routingOption: "DEFAULT",
           reason: `AUTO_FAILOVER_TO_VTUGATE:${abodeFailureReason}`,
           vtugatePlan: vCheck.candidate,
           profitability: vCheck.profitability,
@@ -241,6 +345,7 @@ const selectDataProviderRoute = ({
       return {
         allowed: false,
         selectedProvider: null,
+        routingOption: "DEFAULT",
         reason: `BOTH_PROVIDERS_UNAVAILABLE:${abodeFailureReason}:${vCheck.reason}`,
         profitability: vCheck.profitability || null,
         failoverUsed: false,
@@ -250,6 +355,7 @@ const selectDataProviderRoute = ({
     return {
       allowed: false,
       selectedProvider: null,
+      routingOption: "DEFAULT",
       reason: abodeFailureReason,
       failoverUsed: false,
     };
@@ -301,8 +407,8 @@ const canFailoverAfterProviderOutcome = ({
   if (!cfg.autoFailoverEnabled) {
     return { allowed: false, reason: "AUTO_FAILOVER_DISABLED" };
   }
-  if (failedProvider !== "TELECOM_ABODE") {
-    return { allowed: false, reason: "ONLY_PRIMARY_ABODE_FAILOVER_SUPPORTED" };
+  if (!["TELECOM_ABODE", "VTUGATE"].includes(failedProvider)) {
+    return { allowed: false, reason: "UNSUPPORTED_FAILOVER_PROVIDER" };
   }
   const normalizedOutcome = String(outcome || "").toUpperCase();
   if (normalizedOutcome !== "FAILED") {
@@ -312,11 +418,18 @@ const canFailoverAfterProviderOutcome = ({
   if (definitiveNonReversibleFailure !== true) {
     return { allowed: false, reason: "FAILOVER_BLOCKED_FAILURE_NOT_DEFINITIVE" };
   }
-  return { allowed: true, reason: "DEFINITIVE_NON_REVERSIBLE_ABODE_FAILURE" };
+  return {
+    allowed: true,
+    reason: failedProvider === "VTUGATE"
+      ? "DEFINITIVE_NON_REVERSIBLE_VTUGATE_FAILURE"
+      : "DEFINITIVE_NON_REVERSIBLE_ABODE_FAILURE",
+  };
 };
 
 module.exports = {
   DEFAULT_DATA_PROVIDER_CONFIG,
+  VALID_PLAN_ROUTING_OPTIONS,
+  normalizePlanRoutingOption,
   sanitizeDataProviderConfig,
   getDataProviderConfig,
   isVtugateLiveRoutingAllowed,
