@@ -85,6 +85,7 @@ const idVerificationRoutes = require(
 const deliveryRoutes = require(
   "./routes/delivery.routes"
 );
+const deliveryCenterRoutes = require("./routes/deliveryCenter.routes");
 
 const notificationRoutes = require(
   "./routes/notification.routes"
@@ -327,6 +328,7 @@ app.use(
   "/api/delivery",
   deliveryRoutes
 );
+app.use("/api/delivery-center", deliveryCenterRoutes);
 
 app.use(
   "/api/notifications",

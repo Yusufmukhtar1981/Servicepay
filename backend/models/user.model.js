@@ -324,6 +324,7 @@ const userSchema = new mongoose.Schema(
         "SVP",
         "STAFF",
         "BRANCH_MANAGER",
+        "DELIVERY_MANAGER",
         "ZONAL_MANAGER",
         "STATE_MANAGER",
         "AGENT",
@@ -353,6 +354,34 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: null,
       trim: true,
+    },
+    deliveryTerritory: {
+      type: new mongoose.Schema({
+        branchIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Branch" }],
+        states: [{ type: String, trim: true, uppercase: true }],
+        lgas: [{ type: String, trim: true }],
+        allowInterstate: { type: Boolean, default: true },
+        canManagePricing: { type: Boolean, default: false },
+      }, { _id: false }),
+      default: undefined,
+    },
+    riderProfile: {
+      type: new mongoose.Schema({
+        motorcyclePlate: { type: String, trim: true, uppercase: true, default: "" },
+        motorcycleModel: { type: String, trim: true, default: "" },
+        licenseNumber: { type: String, trim: true, default: "" },
+        verificationStatus: { type: String, enum: ["PENDING", "VERIFIED", "REJECTED"], default: "PENDING" },
+        verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        verifiedAt: { type: Date, default: null },
+        gpsConsentGranted: { type: Boolean, default: false },
+        documents: [{
+          docType: { type: String, trim: true, default: "" },
+          label: { type: String, trim: true, default: "" },
+          reference: { type: String, trim: true, default: "" },
+          uploadedAt: { type: Date, default: Date.now },
+        }],
+      }, { _id: false }),
+      default: undefined,
     },
 
     // Optional Workforce Management metadata (existing staff continue working without backfill)

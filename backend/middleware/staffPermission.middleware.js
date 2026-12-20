@@ -107,6 +107,8 @@ const loadStaffRole = async (req, res, next) => {
             .filter((permission) => directRolePermissions.BRANCH_MANAGER.includes(permission))
         : role === "ZONAL_MANAGER" && req.user.managementAccess === "READ_ONLY"
           ? directRolePermissions.ZONAL_MANAGER.filter(permission => permission.endsWith(".view"))
+        : role === "DELIVERY_MANAGER" && req.user.deliveryTerritory?.canManagePricing === true
+          ? [...directRolePermissions.DELIVERY_MANAGER, STAFF_PERMISSIONS.DELIVERY_CENTER_PRICING_MANAGE]
         : [...directRolePermissions[role]];
       req.staffAccess = {
         isHeadOffice: false,
@@ -115,7 +117,7 @@ const loadStaffRole = async (req, res, next) => {
         department: req.user.department || "OPERATIONS",
         permissions: rolePermissions,
         scope: scopeForRole(role, req.user),
-        hierarchyLevel: role === "ZONAL_MANAGER" ? 50 : role === "BRANCH_MANAGER" ? 20 : 40,
+        hierarchyLevel: role === "DELIVERY_MANAGER" ? 60 : role === "ZONAL_MANAGER" ? 50 : role === "BRANCH_MANAGER" ? 20 : 40,
       };
       return next();
     }

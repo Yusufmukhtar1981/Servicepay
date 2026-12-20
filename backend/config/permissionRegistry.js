@@ -128,6 +128,17 @@ const STAFF_PERMISSION_CATALOG = Object.freeze([
   permission("DELIVERY_CANCEL", "delivery.cancel", "DELIVERY", "Cancel deliveries", "Cancel supported delivery requests.", "PRIVILEGED"),
   permission("RIDERS_VIEW", "riders.view", "DELIVERY", "View riders", "View delivery-rider accounts."),
   permission("RIDERS_MANAGE", "riders.manage", "DELIVERY", "Manage riders", "Create and update rider accounts.", "PRIVILEGED"),
+  permission("DELIVERY_CENTER_VIEW", "delivery_center.view", "DELIVERY", "View Delivery Management Center", "Access the territory-scoped Delivery Management Center dashboard."),
+  permission("DELIVERY_CENTER_ORDERS_CREATE", "delivery_center.orders.create", "DELIVERY", "Create offline delivery orders", "Create office, phone, and walk-in delivery orders within assigned territory.", "PRIVILEGED"),
+  permission("DELIVERY_CENTER_ORDERS_MANAGE", "delivery_center.orders.manage", "DELIVERY", "Manage delivery operations", "Edit, assign, reassign, reschedule, update status, POD, and cancel territory orders.", "PRIVILEGED"),
+  permission("DELIVERY_CENTER_PAYMENTS_CONFIRM", "delivery_center.payments.confirm", "DELIVERY", "Confirm offline delivery payments", "Manually verify Cash, POS, and Bank Transfer collections with reference evidence; never debits customer wallets.", "PRIVILEGED"),
+  permission("DELIVERY_CENTER_RIDERS_MANAGE", "delivery_center.riders.manage", "DELIVERY", "Manage territory delivery riders", "Register, verify, manage documents, availability, and settlements for territory riders.", "PRIVILEGED"),
+  permission("DELIVERY_CENTER_PRICING_MANAGE", "delivery_center.pricing.manage", "DELIVERY", "Configure delivery pricing", "Configure approved delivery pricing tiers when explicitly authorized by Head Office.", "CRITICAL"),
+  permission("DELIVERY_CENTER_FINANCE_VIEW", "delivery_center.finance.view", "DELIVERY", "View delivery financial records", "View territory delivery revenue, collections, rider/company shares, expenses, and net profit.", "PRIVILEGED"),
+  permission("DELIVERY_CENTER_EXPENSES_MANAGE", "delivery_center.expenses.manage", "DELIVERY", "Record delivery expenses & reconciliation", "Record fuel/maintenance/operational expenses and daily cash reconciliation.", "PRIVILEGED"),
+  permission("DELIVERY_CENTER_REPORTS_EXPORT", "delivery_center.reports.export", "DELIVERY", "Export delivery reports", "Generate and export CSV/printable delivery reports within assigned territory.", "PRIVILEGED"),
+  permission("DELIVERY_CENTER_SUPPORT_MANAGE", "delivery_center.support.manage", "DELIVERY", "Manage delivery customer support", "Search delivery orders, log complaints, missing/damaged parcels, and resolve/escalate cases."),
+  permission("DELIVERY_CENTER_MANAGERS_MANAGE", "delivery_center.managers.manage", "DELIVERY", "Manage Delivery Managers", "Head Office control to create, deactivate, and assign territories for Delivery Managers.", "CRITICAL"),
   permission("MARKETPLACE_VIEW", "marketplace.view", "MARKETPLACE", "View marketplace", "View marketplace moderation queues."),
   permission("MARKETPLACE_MODERATE", "marketplace.moderate", "MARKETPLACE", "Moderate marketplace", "Approve, reject, or suspend marketplace products.", "PRIVILEGED"),
   permission("MARKETPLACE_COMMISSIONS_MANAGE", "marketplace.commissions.manage", "MARKETPLACE", "Configure Marketplace commissions", "Head Office-only commission and delivery policy changes, with explicit confirmation and audit history.", "CRITICAL"),
@@ -383,6 +394,22 @@ const scopeForRole = (role, user = {}) => {
   if (canonical === "BRANCH_MANAGER") {
     return Object.freeze({ type: "BRANCH", branchId: user.branchId || null });
   }
+  if (canonical === "DELIVERY_MANAGER") {
+    const territory = user.deliveryTerritory || {};
+    return Object.freeze({
+      type: "DELIVERY_TERRITORY",
+      branchId: user.branchId || null,
+      branchIds: Array.isArray(territory.branchIds) ? territory.branchIds.map(String) : [],
+      states: Array.isArray(territory.states)
+        ? territory.states.map((s) => String(s || "").trim().toUpperCase()).filter(Boolean)
+        : (user.state ? [String(user.state).trim().toUpperCase()] : []),
+      lgas: Array.isArray(territory.lgas)
+        ? territory.lgas.map((l) => String(l || "").trim()).filter(Boolean)
+        : (user.lga ? [String(user.lga).trim()] : []),
+      allowInterstate: territory.allowInterstate !== false,
+      canManagePricing: territory.canManagePricing === true,
+    });
+  }
   return Object.freeze({ type: "SELF", userId: user._id || user.id || null });
 };
 const directRolePermissions = Object.freeze({
@@ -421,6 +448,23 @@ const directRolePermissions = Object.freeze({
     STAFF_PERMISSIONS.USERS_VIEW, STAFF_PERMISSIONS.USERS_UPDATE,
     STAFF_PERMISSIONS.USERS_SUSPEND, STAFF_PERMISSIONS.TRANSACTIONS_VIEW,
     STAFF_PERMISSIONS.REPORTS_VIEW,
+  ]),
+  DELIVERY_MANAGER: Object.freeze([
+    STAFF_PERMISSIONS.DELIVERY_VIEW,
+    STAFF_PERMISSIONS.DELIVERY_ASSIGN,
+    STAFF_PERMISSIONS.DELIVERY_UPDATE,
+    STAFF_PERMISSIONS.DELIVERY_CANCEL,
+    STAFF_PERMISSIONS.RIDERS_VIEW,
+    STAFF_PERMISSIONS.RIDERS_MANAGE,
+    STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW,
+    STAFF_PERMISSIONS.DELIVERY_CENTER_ORDERS_CREATE,
+    STAFF_PERMISSIONS.DELIVERY_CENTER_ORDERS_MANAGE,
+    STAFF_PERMISSIONS.DELIVERY_CENTER_PAYMENTS_CONFIRM,
+    STAFF_PERMISSIONS.DELIVERY_CENTER_RIDERS_MANAGE,
+    STAFF_PERMISSIONS.DELIVERY_CENTER_FINANCE_VIEW,
+    STAFF_PERMISSIONS.DELIVERY_CENTER_EXPENSES_MANAGE,
+    STAFF_PERMISSIONS.DELIVERY_CENTER_REPORTS_EXPORT,
+    STAFF_PERMISSIONS.DELIVERY_CENTER_SUPPORT_MANAGE,
   ]),
 });
 
