@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'servicepay_theme.dart';
+import 'widgets/delivery_document_dialog.dart';
 
 class DeliveryHistoryScreen extends StatefulWidget {
   const DeliveryHistoryScreen({super.key});
@@ -949,6 +950,53 @@ class _DeliveryHistoryScreenState
               ),
             ),
           ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () {
+                  showDialog<void>(
+                    context: context,
+                    builder: (_) => DeliveryDocumentDialog(
+                      delivery: delivery,
+                      initialWaybill: false,
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                label: const Text('Receipt (PDF / Print / Share)'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: ServicePayColors.accent,
+                  side: const BorderSide(color: ServicePayColors.brand),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: () {
+                  showDialog<void>(
+                    context: context,
+                    builder: (_) => DeliveryDocumentDialog(
+                      delivery: delivery,
+                      initialWaybill: true,
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.description_outlined, size: 17),
+                label: const Text('Waybill'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: ServicePayColors.accent,
+                  side: const BorderSide(color: ServicePayColors.brand),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            ],
+          ),
           if (canCancel) ...[
             const SizedBox(height: 8),
             SizedBox(
