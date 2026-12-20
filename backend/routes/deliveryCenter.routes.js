@@ -1,5 +1,5 @@
 const express = require("express");
-const authMiddleware = require("../middleware/auth.middleware");
+const { protect } = require("../middleware/auth.middleware");
 const { loadStaffRole, requirePermission } = require("../middleware/staffPermission.middleware");
 const { STAFF_PERMISSIONS } = require("../config/staffPermissions");
 const svc = require("../services/deliveryCenter.service");
@@ -29,7 +29,7 @@ router.get(
 );
 
 // All operational routes require authenticated staff with loaded role/territory
-router.use(authMiddleware, loadStaffRole);
+router.use(protect, loadStaffRole);
 
 router.get("/dashboard", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.getDashboardSummary));
 router.get("/branches", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listAvailableBranches));
