@@ -18,6 +18,8 @@ const wrap = (fn) => async (req, res) => {
     res.status(status).json({
       success: false,
       message: err.message || "Delivery Center request failed.",
+      ...(err.code ? { code: err.code } : {}),
+      ...(err.existingAccount ? { existingAccount: err.existingAccount } : {}),
     });
   }
 };
@@ -92,7 +94,11 @@ router.get("/orders/:id/waybill", requirePermission(STAFF_PERMISSIONS.DELIVERY_C
 
 // Riders
 router.get("/riders", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listRiders));
+router.post("/riders", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_RIDERS_MANAGE), wrap(svc.createRider));
+router.post("/riders/link-account", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_RIDERS_MANAGE), wrap(svc.linkExistingAccountAsRider));
 router.patch("/riders/:id", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_RIDERS_MANAGE), wrap(svc.updateRiderProfile));
+router.post("/riders/:id/documents", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_RIDERS_MANAGE), wrap(svc.submitRiderDocuments));
+router.post("/riders/:id/transfer-office", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.transferRiderBetweenOffices));
 
 // Pricing
 router.get("/pricing", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.getPricingOverview));

@@ -355,8 +355,23 @@ const userSchema = new mongoose.Schema(
       default: null,
       trim: true,
     },
-    deliveryOfficeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
-    managerCode: { type: String, trim: true, uppercase: true, sparse: true, index: true, default: undefined },
+
+    deliveryOfficeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "DeliveryOffice",
+      default: null,
+      index: true,
+    },
+
+    managerCode: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      sparse: true,
+      index: true,
+      default: undefined,
+    },
+
     deliveryTerritory: {
       type: new mongoose.Schema({
         branchIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Branch" }],
@@ -367,12 +382,17 @@ const userSchema = new mongoose.Schema(
       }, { _id: false }),
       default: undefined,
     },
+
     riderProfile: {
       type: new mongoose.Schema({
         motorcyclePlate: { type: String, trim: true, uppercase: true, default: "" },
         motorcycleModel: { type: String, trim: true, default: "" },
         licenseNumber: { type: String, trim: true, default: "" },
-        verificationStatus: { type: String, enum: ["PENDING", "VERIFIED", "REJECTED"], default: "PENDING" },
+        verificationStatus: {
+          type: String,
+          enum: ["PENDING", "VERIFIED", "REJECTED"],
+          default: "PENDING",
+        },
         verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
         verifiedAt: { type: Date, default: null },
         gpsConsentGranted: { type: Boolean, default: false },
@@ -559,6 +579,28 @@ const userSchema = new mongoose.Schema(
     riderLastOnlineAt: {
       type: Date,
       default: null,
+    },
+
+    riderOperationalLocation: {
+      type: String,
+      trim: true,
+      maxlength: 200,
+      default: "",
+    },
+
+    riderOfficeHistory: {
+      type: [
+        {
+          officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null },
+          officeCode: { type: String, trim: true, default: "" },
+          officeName: { type: String, trim: true, default: "" },
+          assignedAt: { type: Date, default: Date.now },
+          unassignedAt: { type: Date, default: null },
+          reason: { type: String, trim: true, default: "" },
+          changedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        },
+      ],
+      default: undefined,
     },
 
     /*

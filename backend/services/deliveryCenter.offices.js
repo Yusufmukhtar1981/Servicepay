@@ -18,6 +18,27 @@ const {
 
 const cleanText = (v, max = 200) => String(v ?? "").trim().slice(0, max);
 const roundMoney = (v) => Number((Number(v || 0) + Number.EPSILON).toFixed(2));
+const escapeRegex = (s) => String(s || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+function parseOptionalCoordinates(rawLat, rawLng) {
+  const latEmpty = rawLat === undefined || rawLat === null || String(rawLat).trim() === "";
+  const lngEmpty = rawLng === undefined || rawLng === null || String(rawLng).trim() === "";
+  if (latEmpty && lngEmpty) {
+    return { latitude: null, longitude: null };
+  }
+  if (latEmpty !== lngEmpty) {
+    throw fail("Provide both latitude and longitude together, or leave both empty.", 400);
+  }
+  const lat = Number(rawLat);
+  const lng = Number(rawLng);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90) {
+    throw fail("Latitude must be a valid number between -90 and 90.", 400);
+  }
+  if (!Number.isFinite(lng) || lng < -180 || lng > 180) {
+    throw fail("Longitude must be a valid number between -180 and 180.", 400);
+  }
+  return { latitude: lat, longitude: lng };
+}
 
 async function getAuthenticatedManagerAndOffice(req) {
   const userDoc = await User.findById(req.user._id)
@@ -93,9 +114,27 @@ async function createOffice(req) {
     throw fail("Office name, address, state, LGA, and contact phone are required.");
   }
 
-  const officeCode = cleanText(b.officeCode || b.officeId, 32).toUpperCase() || generateOfficeCode(state);
-  const exists = await DeliveryOffice.findOne({ officeCode }).lean();
-  if (exists) throw fail(`Delivery office code ${officeCode} already exists.`, 409);
+  // Prevent duplicate delivery offices with the same name in the same State & LGA
+  const duplicate = await DeliveryOffice.findOne({
+    state,
+    lga: new RegExp(`^${escapeRegex(lga)}$`, "i"),
+    name: new RegExp(`^${escapeRegex(name)}$`, "i"),
+  }).lean();
+  if (duplicate) {
+    throw fail(`A delivery office named "${name}" already exists in ${lga}, ${state}.`, 409);
+  }
+
+  let officeCode = cleanText(b.officeCode || b.officeId, 32).toUpperCase();
+  if (officeCode) {
+    const exists = await DeliveryOffice.findOne({ officeCode }).lean();
+    if (exists) throw fail(`Delivery office code ${officeCode} already exists.`, 409);
+  } else {
+    officeCode = generateOfficeCode(state);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      if (!(await DeliveryOffice.exists({ officeCode }))) break;
+      officeCode = generateOfficeCode(state);
+    }
+  }
 
   const states = (Array.isArray(b.territoryStates) ? b.territoryStates : [state])
     .map(normalizeState)
@@ -105,8 +144,7 @@ async function createOffice(req) {
     .map((x) => cleanText(x, 120))
     .filter(Boolean);
 
-  const lat = b.latitude !== undefined && b.latitude !== "" && b.latitude !== null ? Number(b.latitude) : null;
-  const lng = b.longitude !== undefined && b.longitude !== "" && b.longitude !== null ? Number(b.longitude) : null;
+  const { latitude, longitude } = parseOptionalCoordinates(b.latitude, b.longitude);
 
   const office = await DeliveryOffice.create({
     officeCode,
@@ -115,8 +153,8 @@ async function createOffice(req) {
     state,
     lga,
     geoLocation: {
-      latitude: Number.isFinite(lat) ? lat : null,
-      longitude: Number.isFinite(lng) ? lng : null,
+      latitude,
+      longitude,
       landmark: cleanText(b.landmark, 200),
     },
     contactPhone,
@@ -173,11 +211,19 @@ async function updateOffice(req) {
     office.status = String(b.status).toUpperCase();
   }
   if (b.latitude !== undefined || b.longitude !== undefined || b.landmark !== undefined) {
-    const lat = b.latitude !== undefined && b.latitude !== "" && b.latitude !== null ? Number(b.latitude) : office.geoLocation?.latitude ?? null;
-    const lng = b.longitude !== undefined && b.longitude !== "" && b.longitude !== null ? Number(b.longitude) : office.geoLocation?.longitude ?? null;
+    const coords =
+      b.latitude !== undefined || b.longitude !== undefined
+        ? parseOptionalCoordinates(
+            b.latitude !== undefined ? b.latitude : office.geoLocation?.latitude,
+            b.longitude !== undefined ? b.longitude : office.geoLocation?.longitude
+          )
+        : {
+            latitude: office.geoLocation?.latitude ?? null,
+            longitude: office.geoLocation?.longitude ?? null,
+          };
     office.geoLocation = {
-      latitude: Number.isFinite(lat) ? lat : null,
-      longitude: Number.isFinite(lng) ? lng : null,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
       landmark: b.landmark !== undefined ? cleanText(b.landmark, 200) : office.geoLocation?.landmark || "",
     };
   }

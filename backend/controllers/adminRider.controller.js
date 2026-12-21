@@ -86,6 +86,7 @@ const sendServerError = (
 const riderPublicFields = [
   "_id",
   "riderId",
+  "deliveryOfficeId",
   "fullName",
   "phone",
   "email",
@@ -552,6 +553,10 @@ const createAdminRider = async (
 
       riderId,
 
+      deliveryOfficeId: isValidMongoId(req.body.deliveryOfficeId ?? req.body.officeId)
+        ? (req.body.deliveryOfficeId ?? req.body.officeId)
+        : null,
+
       state: riderState,
       lga: riderLga,
 
@@ -904,6 +909,11 @@ const updateAdminRider = async (
           req.body
             .riderEmergencyContactPhone
         ) || null;
+    }
+
+    if (req.body.deliveryOfficeId !== undefined || req.body.officeId !== undefined) {
+      const rawOffice = req.body.deliveryOfficeId ?? req.body.officeId;
+      rider.deliveryOfficeId = isValidMongoId(rawOffice) ? rawOffice : null;
     }
 
     await rider.save();

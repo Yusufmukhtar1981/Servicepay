@@ -30,6 +30,7 @@ const {
   renderDocumentHtml,
 } = require("./deliveryCenter.territory");
 const officeService = require("./deliveryCenter.offices");
+const riderService = require("./deliveryCenter.riders");
 
 const roundMoney = (v) => Number((Number(v || 0) + Number.EPSILON).toFixed(2));
 const cleanText = (v, max = 200) => String(v ?? "").trim().slice(0, max);
@@ -88,10 +89,7 @@ async function getDashboardSummary(req) {
     status: { $ne: "VOIDED" },
     ...(range.start ? { incurredAt: { $gte: range.start, $lte: range.end } } : {}),
   };
-  const riderFilter = {
-    role: "DELIVERY_RIDER",
-    ...(buildTerritorySubFilter(req)),
-  };
+  const riderFilter = riderService.buildRiderScopeFilter(req);
 
   const [orders, expenses, riders, openComplaints, recentOrders, identity] = await Promise.all([
     Delivery.find(deliveryFilter)
@@ -569,6 +567,7 @@ async function assignOrReassignRider(req) {
   ]);
   assertOrderInTerritory(req, order);
   if (!rider) throw fail("Rider account not found.", 404);
+  riderService.assertRiderInOfficeScope(req, rider);
   if (String(rider.status || "ACTIVE").toUpperCase() !== "ACTIVE") {
     throw fail("Cannot assign an inactive or suspended rider.", 409);
   }
@@ -1465,8 +1464,12 @@ module.exports = {
   getOrderDocumentHtml,
   getOrderDocumentPdf,
   publicTrackOrder,
-  listRiders,
-  updateRiderProfile,
+  listRiders: riderService.listRiders,
+  createRider: riderService.createRider,
+  linkExistingAccountAsRider: riderService.linkExistingAccountAsRider,
+  updateRiderProfile: riderService.updateRiderProfile,
+  submitRiderDocuments: riderService.submitRiderDocuments,
+  transferRiderBetweenOffices: riderService.transferRiderBetweenOffices,
   getPricingOverview,
   recordExpense,
   listExpenses,
