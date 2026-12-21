@@ -154,10 +154,33 @@ router.put(
   cancelDelivery
 );
 
-router.get("/:id/receipt.pdf", protect, denyZonalManager, getCustomerDeliveryDocumentPdf("RECEIPT"));
-router.get("/:id/waybill.pdf", protect, denyZonalManager, getCustomerDeliveryDocumentPdf("WAYBILL"));
-router.get("/:id/receipt", protect, denyZonalManager, getCustomerDeliveryDocumentHtml("RECEIPT"));
-router.get("/:id/waybill", protect, denyZonalManager, getCustomerDeliveryDocumentHtml("WAYBILL"));
+router.get(
+  "/:id/receipt.pdf",
+  protect,
+  denyZonalManager,
+  getCustomerDeliveryDocumentPdf("RECEIPT")
+);
+
+router.get(
+  "/:id/waybill.pdf",
+  protect,
+  denyZonalManager,
+  getCustomerDeliveryDocumentPdf("WAYBILL")
+);
+
+router.get(
+  "/:id/receipt",
+  protect,
+  denyZonalManager,
+  getCustomerDeliveryDocumentHtml("RECEIPT")
+);
+
+router.get(
+  "/:id/waybill",
+  protect,
+  denyZonalManager,
+  getCustomerDeliveryDocumentHtml("WAYBILL")
+);
 
 /*
  * Keep this below all named routes.

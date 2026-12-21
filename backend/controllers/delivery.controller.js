@@ -328,6 +328,17 @@ exports.createDelivery = async (req, res) => {
       generateDeliveryPaymentReference();
 
     /*
+     * Automatically associate online delivery with its responsible Delivery Office
+     * and Delivery Manager (frozen snapshots preserve historical attribution).
+     */
+    const { resolveResponsibleOfficeAttribution } = require("../services/deliveryCenter.territory");
+    const officeAttribution = await resolveResponsibleOfficeAttribution({
+      branchId: updatedUser.branchId || null,
+      state: normalizedPickupState,
+      session,
+    });
+
+    /*
      * Create delivery inside same transaction.
      * If this fails, wallet debit rolls back.
      */
@@ -340,7 +351,7 @@ exports.createDelivery = async (req, res) => {
             // Never trust a client-supplied branch. The authenticated
             // customer is the authority for delivery tenancy.
             branchId: updatedUser.branchId || null,
-            ...(await require("../services/deliveryCenter.territory").resolveResponsibleOfficeAttribution({ branchId: updatedUser.branchId || null, state: normalizedPickupState, session })),
+            ...officeAttribution,
 
             trackingNumber,
             idempotencyKey,
@@ -1496,7 +1507,9 @@ exports.updatePaymentStatus = async (
   });
 };
 
-// Strictly read-only Customer Delivery Receipt / Waybill (PDF & Printable HTML).
+// Strictly read-only Delivery Receipt / Waybill (PDF & Printable HTML).
+// Enforces owner-customer, assigned-office Delivery Manager, or Head Office authorization
+// and NEVER creates a transaction or debits any wallet.
 const authorizeCustomerDeliveryDoc = async (req) => {
   const { id } = req.params;
   if (!mongoose.Types.ObjectId.isValid(id)) {
@@ -1510,10 +1523,33 @@ const authorizeCustomerDeliveryDoc = async (req) => {
     err.status = 404;
     throw err;
   }
+  const requesterId = String(req.user?._id || req.user?.id || "");
   const role = String(req.user?.role || "").toUpperCase();
   const isHeadOffice = ["HEAD_OFFICE", "HEAD_OFFICE_ADMIN", "ADMIN", "SUPER_ADMIN"].includes(role);
-  const isOwner = delivery.userId && String(delivery.userId) === String(req.user?._id);
-  if (!isOwner && !isHeadOffice) {
+  const ownerId = delivery.customerId || delivery.userId;
+  const isOwner = Boolean(ownerId && requesterId && String(ownerId) === requesterId);
+
+  let isAssignedDeliveryManager = false;
+  if (!isOwner && !isHeadOffice && role === "DELIVERY_MANAGER" && requesterId) {
+    const directManagerMatch =
+      delivery.responsibleManagerId &&
+      String(delivery.responsibleManagerId) === requesterId;
+    if (directManagerMatch) {
+      isAssignedDeliveryManager = true;
+    } else if (delivery.officeId) {
+      let managerOfficeId = req.user?.deliveryProfile?.assignedOfficeId || null;
+      if (!managerOfficeId) {
+        const { DeliveryOffice } = require("../models/deliveryCenter.models");
+        const office = await DeliveryOffice.findOne({ managerId: req.user._id }).select("_id").lean();
+        managerOfficeId = office?._id || null;
+      }
+      if (managerOfficeId && String(delivery.officeId) === String(managerOfficeId)) {
+        isAssignedDeliveryManager = true;
+      }
+    }
+  }
+
+  if (!isOwner && !isHeadOffice && !isAssignedDeliveryManager) {
     const err = new Error("You are not authorized to access this delivery document.");
     err.status = 403;
     throw err;
@@ -1524,7 +1560,11 @@ const authorizeCustomerDeliveryDoc = async (req) => {
 exports.getCustomerDeliveryDocumentPdf = (docType) => async (req, res) => {
   try {
     const delivery = await authorizeCustomerDeliveryDoc(req);
-    const { generateDeliveryDocumentPdf, normalizeFormat, normalizeDocType } = require("../services/deliveryDocument.service");
+    const {
+      generateDeliveryDocumentPdf,
+      normalizeFormat,
+      normalizeDocType,
+    } = require("../services/deliveryDocument.service");
     const format = normalizeFormat(req.query?.format);
     const type = normalizeDocType(docType);
     const buffer = await generateDeliveryDocumentPdf(delivery, { docType: type, format });
@@ -1536,7 +1576,10 @@ exports.getCustomerDeliveryDocumentPdf = (docType) => async (req, res) => {
     res.set("Cache-Control", "no-store");
     return res.status(200).send(buffer);
   } catch (error) {
-    return res.status(error.status || 500).json({ success: false, message: error.message || "Unable to generate delivery PDF." });
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.message || "Unable to generate delivery PDF.",
+    });
   }
 };
 
@@ -1553,6 +1596,9 @@ exports.getCustomerDeliveryDocumentHtml = (docType) => async (req, res) => {
     res.set("Cache-Control", "no-store");
     return res.status(200).send(html);
   } catch (error) {
-    return res.status(error.status || 500).json({ success: false, message: error.message || "Unable to render delivery document." });
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.message || "Unable to render delivery document.",
+    });
   }
 };
