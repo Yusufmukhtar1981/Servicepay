@@ -324,10 +324,14 @@ exports.getMyVirtualAccount = async (req, res) => {
     )
       .trim()
       .toUpperCase();
-    const securewaveAccount =
-      !primaryProvider || primaryProvider === "SECUREWAVENG"
-        ? virtualAccount
-        : formatVirtualAccount(null);
+    const securewaveSource =
+      customer.virtualAccountsByProvider?.SECUREWAVENG?.accountNumber ||
+      customer.virtualAccountsByProvider?.SECUREWAVENG?.status
+        ? customer.virtualAccountsByProvider.SECUREWAVENG
+        : !primaryProvider || primaryProvider === "SECUREWAVENG"
+          ? customer.virtualAccount
+          : null;
+    const securewaveAccount = formatVirtualAccount(securewaveSource);
     const paystackSource =
       customer.virtualAccountsByProvider?.PAYSTACK?.accountNumber ||
       customer.virtualAccountsByProvider?.PAYSTACK?.status
@@ -337,22 +341,48 @@ exports.getMyVirtualAccount = async (req, res) => {
           : null;
     const paystackAccount = formatVirtualAccount(paystackSource);
 
+    // Non-blocking background auto-provisioning for any eligible missing account
+    const missingProviders = [];
+    if (
+      paystackAccount.status === "NOT_CREATED" &&
+      !paystackAccount.accountNumber
+    ) {
+      missingProviders.push("PAYSTACK");
+    }
+    if (
+      securewaveAccount.status === "NOT_CREATED" &&
+      !securewaveAccount.accountNumber
+    ) {
+      missingProviders.push("SECUREWAVENG");
+    }
+    if (missingProviders.length > 0 && customer.status === "ACTIVE") {
+      try {
+        const dualProvisioning = require("../services/dualVirtualAccountProvisioning.service");
+        dualProvisioning.queueDualProvisioningForCustomer(customer._id, {
+          source: "DASHBOARD_LOAD",
+          providers: missingProviders,
+        });
+      } catch (_) {}
+    }
+
+    const hasAnyActiveAccount =
+      hasActiveAccount ||
+      (paystackAccount.status === "ACTIVE" && Boolean(paystackAccount.accountNumber)) ||
+      (securewaveAccount.status === "ACTIVE" && Boolean(securewaveAccount.accountNumber));
+
     return res.status(200).json({
       success: true,
-      message: hasActiveAccount
+      message: hasAnyActiveAccount
         ? "Virtual account fetched successfully."
         : "Virtual account has not been created yet.",
       data: {
-        hasVirtualAccount: hasActiveAccount,
+        hasVirtualAccount: hasAnyActiveAccount,
         customerName: customer.fullName,
         virtualAccount,
         availableProviders,
         accountsByProvider: {
+          PAYSTACK: paystackAccount,
           SECUREWAVENG: securewaveAccount,
-          ...(availableProviders.some((p) => p.provider === "PAYSTACK") ||
-          paystackAccount.status === "ACTIVE"
-            ? { PAYSTACK: paystackAccount }
-            : {}),
         },
       },
     });

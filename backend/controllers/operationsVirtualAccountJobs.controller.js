@@ -2,6 +2,7 @@ const { once } = require("node:events");
 const User = require("../models/user.model");
 const Audit = require("../models/adminAuditLog.model");
 const jobs = require("../services/operationsVirtualAccountJobs.service");
+const dualProvisioning = require("../services/dualVirtualAccountProvisioning.service");
 const access = require("../services/operationsControlAccess.service");
 const fail = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const wrap = action => async (req, res) => {
@@ -95,4 +96,85 @@ exports.report = wrap(async (req, res) => {
     }
   }
   return res.end();
+});
+
+exports.dualStats = wrap(async (req, res) => {
+  const stats = await dualProvisioning.getDualVirtualAccountStats();
+  return res.json({ success: true, data: stats });
+});
+
+exports.dualCustomers = wrap(async (req, res) => {
+  const data = await dualProvisioning.listDualVirtualAccountCustomers({
+    q: req.query.q,
+    provider: req.query.provider,
+    status: req.query.status,
+    page: req.query.page,
+    limit: req.query.limit,
+  });
+  return res.json({ success: true, data });
+});
+
+exports.updateDualConfig = wrap(async (req, res) => {
+  await access.assertActor(req, access.CAPABILITIES.virtualAccountsBulk);
+  const config = await dualProvisioning.updateDualProvisioningConfig({
+    actor: req.user,
+    patch: req.body || {},
+    reason: req.body?.reason || "Updated dual virtual account provisioning settings",
+  });
+  return res.json({ success: true, data: { config } });
+});
+
+exports.startDualBulk = wrap(async (req, res) => {
+  await access.assertActor(req, access.CAPABILITIES.virtualAccountsBulk);
+  const bulk = await dualProvisioning.startBulkProvisioning({
+    actor: req.user,
+    batchSize: req.body?.batchSize,
+    reason: req.body?.reason || "Started existing-customer dual virtual account bulk provisioning",
+  });
+  return res.status(202).json({ success: true, data: { bulk } });
+});
+
+exports.pauseDualBulk = wrap(async (req, res) => {
+  await access.assertActor(req, access.CAPABILITIES.virtualAccountsBulk);
+  const bulk = await dualProvisioning.pauseBulkProvisioning({
+    actor: req.user,
+    reason: req.body?.reason || "Paused existing-customer bulk provisioning",
+  });
+  return res.json({ success: true, data: { bulk } });
+});
+
+exports.resumeDualBulk = wrap(async (req, res) => {
+  await access.assertActor(req, access.CAPABILITIES.virtualAccountsBulk);
+  const bulk = await dualProvisioning.resumeBulkProvisioning({
+    actor: req.user,
+    reason: req.body?.reason || "Resumed existing-customer bulk provisioning",
+  });
+  return res.json({ success: true, data: { bulk } });
+});
+
+exports.provisionDualCustomer = wrap(async (req, res) => {
+  await access.assertActor(req, access.CAPABILITIES.virtualAccountsGenerate);
+  const { customerId } = req.params;
+  if (!/^[a-f0-9]{24}$/i.test(String(customerId || ""))) {
+    throw fail(400, "Invalid customer ID.");
+  }
+  const rawProvider = String(req.body?.provider || "BOTH").trim().toUpperCase();
+  const providers =
+    rawProvider === "BOTH"
+      ? ["PAYSTACK", "SECUREWAVENG"]
+      : ["PAYSTACK", "SECUREWAVENG"].includes(rawProvider)
+        ? [rawProvider]
+        : null;
+  if (!providers) {
+    throw fail(400, "provider must be PAYSTACK, SECUREWAVENG, or BOTH.");
+  }
+  const results = await dualProvisioning.provisionDualForCustomer({
+    userId: customerId,
+    providers,
+    source: "MANUAL_ADMIN",
+    actor: req.user,
+    reason: req.body?.reason || `Head Office manual ${rawProvider} virtual account provisioning`,
+    forceRetry: Boolean(req.body?.forceRetry),
+  });
+  return res.json({ success: true, data: { customerId, results } });
 });
