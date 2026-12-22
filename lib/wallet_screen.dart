@@ -12,7 +12,6 @@ import 'customer_experience_screen.dart';
 import 'servicepay_theme.dart';
 import 'widgets/customer_dashboard_visuals.dart';
 import 'services/customer_feature_config_service.dart';
-import 'business_network/merchant_funding_notice.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key, this.virtualAccountClient});
@@ -35,6 +34,8 @@ class _WalletScreenState extends State<WalletScreen> {
 
   bool isVirtualAccountLoading = false;
   bool isCreatingVirtualAccount = false;
+  bool _vaConsentRecorded = true;
+  bool _authorizingConsent = false;
   bool _virtualAccountNeedsStatusCheck = false;
   String _virtualAccountError = '';
   int _virtualAccountReadRevision = 0;
@@ -419,6 +420,9 @@ class _WalletScreenState extends State<WalletScreen> {
         _availableFundingProviders = parsedProviders;
         _accountsByProvider = nextAccounts;
         _selectedFundingProvider = nextSelected;
+        if (responseData.containsKey('consentRecorded')) {
+          _vaConsentRecorded = responseData['consentRecorded'] == true;
+        }
       });
     }
 
@@ -448,12 +452,64 @@ class _WalletScreenState extends State<WalletScreen> {
     await _fetchVirtualAccount(token: token);
   }
 
+  Future<void> _authorizeVirtualAccountConsent() async {
+    if (_authorizingConsent || isCreatingVirtualAccount) return;
+    setState(() => _authorizingConsent = true);
+    try {
+      final token = (await SessionStore.readToken()) ?? '';
+      if (token.trim().isEmpty) {
+        _showMessage('Your session has expired. Please login again.', isError: true);
+        return;
+      }
+      final post = widget.virtualAccountClient?.post ?? http.post;
+      final response = await post(
+        Uri.parse('$baseUrl/securewave/virtual-account/authorize-consent'),
+        headers: <String, String>{
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode(<String, dynamic>{
+          'consentAccepted': true,
+          'source': 'IN_APP_PROMPT',
+        }),
+      ).timeout(const Duration(seconds: 55));
+
+      if (!mounted) return;
+      final dynamic decoded = _decodeResponse(response.body);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        setState(() => _vaConsentRecorded = true);
+        await _fetchVirtualAccount(token: token, showMessageOnFailure: false);
+        _showMessage(
+          'Virtual account authorization saved. Your funding account is ready.',
+          isError: false,
+        );
+      } else {
+        _showMessage(
+          _extractMessage(decoded, fallback: 'Unable to authorize virtual account right now.'),
+          isError: true,
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        _showMessage('Unable to complete virtual account authorization.', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _authorizingConsent = false);
+    }
+  }
+
   Future<void> _createVirtualAccount() async {
     if (isCreatingVirtualAccount ||
         isVirtualAccountLoading ||
         hasVirtualAccount ||
         _virtualAccountNeedsStatusCheck ||
-        !const {'NOT_CREATED', 'FAILED'}.contains(virtualAccountStatus)) {
+        !const {
+          'NOT_CREATED',
+          'FAILED',
+          'CONSENT_REQUIRED',
+          'PROVIDER_UNAVAILABLE',
+          'PROVIDER_LIMIT_REACHED',
+        }.contains(virtualAccountStatus)) {
       return;
     }
 
@@ -511,14 +567,16 @@ class _WalletScreenState extends State<WalletScreen> {
         final String providerKey = resolvedProvider.isNotEmpty
             ? resolvedProvider
             : _selectedFundingProvider;
-        _accountsByProvider = <String, Map<String, dynamic>>{
-          ..._accountsByProvider,
-          providerKey: Map<String, dynamic>.from(details),
-        };
         // A concurrent refresh started before the POST completed may be stale.
         ++_virtualAccountReadRevision;
-        if (isVirtualAccountLoading) {
-          setState(() => isVirtualAccountLoading = false);
+        if (mounted) {
+          setState(() {
+            _accountsByProvider = <String, Map<String, dynamic>>{
+              ..._accountsByProvider,
+              providerKey: Map<String, dynamic>.from(details),
+            };
+            isVirtualAccountLoading = false;
+          });
         }
         _showMessage(
           _extractMessage(
@@ -609,19 +667,71 @@ class _WalletScreenState extends State<WalletScreen> {
     return true;
   }
 
-  Future<void> _copyAccountNumber() async {
-    if (virtualAccountNumber.isEmpty) return;
+  Future<void> _copyAccountNumber([
+    String? accountNumberOverride,
+    String? providerLabel,
+  ]) async {
+    final String targetNumber =
+        (accountNumberOverride ?? virtualAccountNumber).trim();
+    if (targetNumber.isEmpty) return;
 
     await Clipboard.setData(
       ClipboardData(
-        text: virtualAccountNumber,
+        text: targetNumber,
       ),
     );
 
+    final String label = (providerLabel ?? '').trim();
     _showMessage(
-      'Account number copied.',
+      label.isNotEmpty
+          ? '$label account number copied.'
+          : 'Account number copied.',
       isError: false,
     );
+  }
+
+  List<Map<String, dynamic>> _activeVirtualAccounts() {
+    const List<String> order = <String>['SECUREWAVENG', 'PAYSTACK'];
+    final List<Map<String, dynamic>> active = <Map<String, dynamic>>[];
+
+    for (final String providerKey in order) {
+      final Map<String, dynamic>? raw = _accountsByProvider[providerKey];
+      if (raw == null) continue;
+      final String number = _stringValue(
+        raw['accountNumber'] ?? raw['account_number'],
+      );
+      final String rawStatus = _stringValue(raw['status']).toUpperCase();
+      final String effectiveStatus =
+          rawStatus.isEmpty && number.isNotEmpty ? 'ACTIVE' : rawStatus;
+      if (effectiveStatus == 'ACTIVE' && number.isNotEmpty) {
+        active.add(<String, dynamic>{
+          'provider': providerKey,
+          'accountNumber': number,
+          'accountName': _stringValue(
+            raw['accountName'] ?? raw['account_name'],
+          ),
+          'bankName': _stringValue(
+            raw['bankName'] ?? raw['bank_name'],
+          ),
+          'status': effectiveStatus,
+        });
+      }
+    }
+
+    if (active.isEmpty && hasVirtualAccount) {
+      final String fallbackProvider = virtualAccountProvider.isNotEmpty
+          ? virtualAccountProvider
+          : _selectedFundingProvider;
+      active.add(<String, dynamic>{
+        'provider': fallbackProvider,
+        'accountNumber': virtualAccountNumber,
+        'accountName': virtualAccountName,
+        'bankName': virtualAccountBank,
+        'status': virtualAccountStatus,
+      });
+    }
+
+    return active;
   }
 
   Future<void> _openTransactionsScreen() async {
@@ -925,9 +1035,29 @@ class _WalletScreenState extends State<WalletScreen> {
     }
     switch (virtualAccountStatus) {
       case 'PENDING':
+      case 'PROCESSING':
         return isPaystack
-            ? 'Your Paystack virtual account request is pending confirmation. Check its status before trying again.'
-            : 'Your virtual account request has not been confirmed yet. Check its status before trying again.';
+            ? 'Your Paystack virtual account request is being processed. Check its status before trying again.'
+            : 'Your virtual account request is being processed. Check its status before trying again.';
+
+      case 'CONSENT_REQUIRED':
+        return 'Tap Authorize Virtual Account once to automatically receive your dedicated Paystack (Wema Bank) funding account.';
+
+      case 'IDENTITY_VERIFICATION_REQUIRED':
+        return virtualAccountFailureReason.isNotEmpty
+            ? virtualAccountFailureReason
+            : 'Identity verification is required before Paystack can issue your virtual account.';
+
+      case 'MISSING_CUSTOMER_INFORMATION':
+        return virtualAccountFailureReason.isNotEmpty
+            ? virtualAccountFailureReason
+            : 'Please complete your profile name, email, and phone number to generate a virtual account.';
+
+      case 'PROVIDER_UNAVAILABLE':
+      case 'PROVIDER_LIMIT_REACHED':
+        return virtualAccountFailureReason.isNotEmpty
+            ? virtualAccountFailureReason
+            : 'This bank provider is temporarily unavailable. You can still fund your wallet using your other virtual account.';
 
       case 'FAILED':
         return virtualAccountFailureReason.isNotEmpty
@@ -1036,7 +1166,6 @@ class _WalletScreenState extends State<WalletScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               _buildWalletCard(),
-                              const MerchantFundingNotice(),
                               if (walletNotice.isNotEmpty) ...[
                                 const SizedBox(height: 12),
                                 _buildWalletNotice(),
@@ -1277,141 +1406,162 @@ class _WalletScreenState extends State<WalletScreen> {
       );
     }
 
-    if (hasVirtualAccount) {
-      final String activeProviderLabel = _fundingProviderDisplayName(
-        virtualAccountProvider.isNotEmpty
-            ? virtualAccountProvider
-            : _selectedFundingProvider,
-      );
+    final List<Map<String, dynamic>> activeAccounts = _activeVirtualAccounts();
+    final bool selectedProviderHasActiveAccount = activeAccounts.any(
+      (Map<String, dynamic> acc) =>
+          _stringValue(acc['provider']).toUpperCase() ==
+          _selectedFundingProvider,
+    );
+
+    if (activeAccounts.isNotEmpty) {
       return Container(
         width: double.infinity,
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(16),
         decoration: _whiteCardDecoration(),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _buildFundingProviderSelector(),
-            const SizedBox(height: 14),
             Row(
               children: [
+                const Expanded(
+                  child: Text(
+                    'Virtual Accounts',
+                    style: TextStyle(
+                      color: ServicePayColors.ink,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
                 Container(
-                  width: 46,
-                  height: 46,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: ServicePayColors.brandSoft,
-                    borderRadius: BorderRadius.circular(15),
+                    borderRadius: BorderRadius.circular(20),
                   ),
-                  child: const Icon(
-                    Icons.account_balance_rounded,
-                    color: ServicePayColors.accent,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Virtual Account',
-                        style: TextStyle(
-                          color: ServicePayColors.ink,
-                          fontSize: 17,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Provider: $activeProviderLabel',
-                        style: const TextStyle(
-                          color: ServicePayColors.accent,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                _statusBadge(
-                  virtualAccountStatus,
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Text(
-              virtualAccountBank.isEmpty
-                  ? '$activeProviderLabel Virtual Account'
-                  : virtualAccountBank,
-              style: const TextStyle(
-                color: ServicePayColors.ink,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 7),
-            Row(
-              children: [
-                Expanded(
                   child: Text(
-                    virtualAccountNumber,
+                    activeAccounts.length == 1
+                        ? '1 Active'
+                        : '${activeAccounts.length} Active',
                     style: const TextStyle(
-                      color: ServicePayColors.ink,
-                      fontSize: 27,
-                      letterSpacing: 1.2,
+                      color: ServicePayColors.accent,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Copy account number',
-                  onPressed: _copyAccountNumber,
-                  icon: const Icon(
-                    Icons.copy_rounded,
-                    color: ServicePayColors.accent,
-                  ),
-                ),
               ],
             ),
-            const Divider(height: 28),
-            const Text(
-              'Account Name',
-              style: TextStyle(
-                color: ServicePayColors.muted,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
+            const SizedBox(height: 10),
+            _buildFundingProviderSelector(),
+            if (!_vaConsentRecorded &&
+                !activeAccounts.any((a) =>
+                    _stringValue(a['provider']).toUpperCase() == 'PAYSTACK')) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: ServicePayColors.brandSoft,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: ServicePayColors.accent.withValues(alpha: 0.28),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Authorize Paystack (Wema Bank) Virtual Account',
+                      style: TextStyle(
+                        color: ServicePayColors.ink,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Authorize once to automatically generate your second dedicated bank transfer account for instant wallet funding.',
+                      style: TextStyle(
+                        color: ServicePayColors.muted,
+                        fontSize: 12.5,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        key: const Key('authorize_va_consent_button'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: ServicePayColors.accent,
+                          foregroundColor: ServicePayColors.onAccent,
+                        ),
+                        onPressed: _authorizingConsent
+                            ? null
+                            : _authorizeVirtualAccountConsent,
+                        icon: _authorizingConsent
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.verified_user_rounded, size: 18),
+                        label: Text(
+                          _authorizingConsent
+                              ? 'Authorizing & Generating...'
+                              : 'Authorize Virtual Account',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              virtualAccountName.isEmpty ? userName : virtualAccountName,
-              style: const TextStyle(
-                color: ServicePayColors.ink,
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 13),
+            ],
+            const SizedBox(height: 12),
+            ...List<Widget>.generate(activeAccounts.length, (int index) {
+              final Map<String, dynamic> acc = activeAccounts[index];
+              return Padding(
+                padding: EdgeInsets.only(
+                  bottom: index < activeAccounts.length - 1 ? 10 : 0,
+                ),
+                child: _buildCompactVirtualAccountCard(acc),
+              );
+            }),
+            if (!selectedProviderHasActiveAccount) ...[
+              const SizedBox(height: 12),
+              _buildSelectedProviderSetupBanner(),
+            ],
+            const SizedBox(height: 10),
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
               decoration: BoxDecoration(
                 color: ServicePayColors.brandSoft,
-                borderRadius: BorderRadius.circular(13),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: const Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
-                    Icons.info_outline_rounded,
-                    size: 18,
+                    Icons.bolt_rounded,
+                    size: 16,
                     color: ServicePayColors.accent,
                   ),
-                  SizedBox(width: 9),
+                  SizedBox(width: 7),
                   Expanded(
                     child: Text(
-                      'Money sent to this account will be credited to your ServicePay wallet automatically after confirmation.',
+                      'Transfers to any active account above credit your ServicePay wallet automatically.',
                       style: TextStyle(
                         color: ServicePayColors.accent,
-                        fontSize: 14,
-                        height: 1.4,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1.35,
                       ),
                     ),
                   ),
@@ -1425,65 +1575,348 @@ class _WalletScreenState extends State<WalletScreen> {
 
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       decoration: _whiteCardDecoration(),
       child: Column(
         children: [
-          _buildFundingProviderSelector(),
-          const SizedBox(height: 16),
-          Container(
-            width: 62,
-            height: 62,
-            decoration: BoxDecoration(
-              color: ServicePayColors.brandSoft,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: const Icon(
-              Icons.account_balance_rounded,
-              color: ServicePayColors.accent,
-              size: 30,
-            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _buildFundingProviderSelector(),
           ),
           const SizedBox(height: 14),
-          Text(
-            _selectedFundingProvider == 'PAYSTACK'
-                ? 'Paystack Dedicated Virtual Account'
-                : 'Dedicated Virtual Account',
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: ServicePayColors.ink,
-              fontSize: 17,
-              fontWeight: FontWeight.w700,
+          _buildSelectedProviderSetupBanner(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCompactVirtualAccountCard(Map<String, dynamic> account) {
+    final String providerKey =
+        _stringValue(account['provider']).toUpperCase();
+    final bool isPaystack = providerKey == 'PAYSTACK';
+    final String providerLabel = _fundingProviderDisplayName(providerKey);
+    final String bankName = _stringValue(account['bankName']).isNotEmpty
+        ? _stringValue(account['bankName'])
+        : '$providerLabel Virtual Account';
+    final String accountNumber = _stringValue(account['accountNumber']);
+    final String accountName = _stringValue(account['accountName']).isNotEmpty
+        ? _stringValue(account['accountName'])
+        : userName;
+    final String status = _stringValue(account['status']).isNotEmpty
+        ? _stringValue(account['status']).toUpperCase()
+        : 'ACTIVE';
+
+    final List<Color> cardGradient = isPaystack
+        ? const <Color>[Color(0xFF0E4429), Color(0xFF15803D)]
+        : const <Color>[Color(0xFF082F1E), Color(0xFF14532D)];
+
+    return Container(
+      key: Key('virtual_account_card_$providerKey'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: cardGradient,
+        ),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF22C55E).withValues(alpha: 0.38),
+          width: 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0B3D24).withValues(alpha: 0.16),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF22C55E).withValues(alpha: 0.2),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFF4ADE80).withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Icon(
+                  isPaystack
+                      ? Icons.layers_rounded
+                      : Icons.account_balance_rounded,
+                  size: 17,
+                  color: const Color(0xFF86EFAC),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      providerLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                    Text(
+                      'Provider: $providerLabel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.78),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF22C55E).withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: const Color(0xFF4ADE80).withValues(alpha: 0.75),
+                  ),
+                ),
+                child: Text(
+                  status,
+                  style: const TextStyle(
+                    color: Color(0xFFBBF7D0),
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 11),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      bankName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFFBBF7D0),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        accountNumber,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          letterSpacing: 1.4,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Material(
+                color: const Color(0xFF22C55E).withValues(alpha: 0.22),
+                borderRadius: BorderRadius.circular(11),
+                child: InkWell(
+                  key: Key('copy_account_number_$providerKey'),
+                  borderRadius: BorderRadius.circular(11),
+                  onTap: () =>
+                      _copyAccountNumber(accountNumber, providerLabel),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.copy_rounded,
+                          size: 15,
+                          color: Colors.white,
+                        ),
+                        SizedBox(width: 4),
+                        Text(
+                          'Copy',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.only(top: 7),
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                  color: Colors.white.withValues(alpha: 0.14),
+                ),
+              ),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  'Account Name: ',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.72),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    accountName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 7),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSelectedProviderSetupBanner() {
+    final bool isPaystack = _selectedFundingProvider == 'PAYSTACK';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: ServicePayColors.brandSoft,
+        borderRadius: BorderRadius.circular(15),
+        border: Border.all(
+          color: ServicePayColors.brand.withValues(alpha: 0.22),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: ServicePayColors.brand.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  isPaystack
+                      ? Icons.layers_rounded
+                      : Icons.account_balance_rounded,
+                  color: ServicePayColors.accent,
+                  size: 19,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  isPaystack
+                      ? 'Paystack Dedicated Virtual Account'
+                      : 'SecureWaveNG Dedicated Virtual Account',
+                  style: const TextStyle(
+                    color: ServicePayColors.ink,
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
           Text(
             _virtualAccountMessage(),
-            textAlign: TextAlign.center,
             style: const TextStyle(
               color: ServicePayColors.muted,
-              fontSize: 15,
-              height: 1.45,
+              fontSize: 13,
+              height: 1.4,
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 12),
           if ((_virtualAccountNeedsStatusCheck ||
-                  virtualAccountStatus == 'PENDING') &&
+                  virtualAccountStatus == 'PENDING' ||
+                  virtualAccountStatus == 'PROCESSING') &&
               !isCreatingVirtualAccount)
             OutlinedButton.icon(
               onPressed: isVirtualAccountLoading
                   ? null
                   : _checkVirtualAccountStatus,
-              icon: const Icon(Icons.refresh_rounded),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
               label: const Text('Check Account Status'),
             )
-          else if (const {'NOT_CREATED', 'FAILED'}
-              .contains(virtualAccountStatus))
+          else if (virtualAccountStatus == 'CONSENT_REQUIRED' ||
+              (isPaystack && !_vaConsentRecorded))
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                key: const Key('authorize_va_consent_empty_button'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: ServicePayColors.accent,
+                  foregroundColor: ServicePayColors.onAccent,
+                ),
+                onPressed: _authorizingConsent
+                    ? null
+                    : _authorizeVirtualAccountConsent,
+                icon: const Icon(Icons.verified_user_rounded, size: 18),
+                label: Text(
+                  _authorizingConsent
+                      ? 'Authorizing & Generating...'
+                      : 'Authorize Virtual Account',
+                ),
+              ),
+            )
+          else if (const {
+            'NOT_CREATED',
+            'FAILED',
+            'PROVIDER_UNAVAILABLE',
+            'PROVIDER_LIMIT_REACHED',
+          }.contains(virtualAccountStatus))
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
                 key: Key(
-                  _selectedFundingProvider == 'PAYSTACK'
+                  isPaystack
                       ? 'create_paystack_virtual_account_button'
                       : 'create_virtual_account_button',
                 ),
@@ -1493,15 +1926,15 @@ class _WalletScreenState extends State<WalletScreen> {
                 style: FilledButton.styleFrom(
                   backgroundColor: ServicePayColors.brand,
                   foregroundColor: Colors.white,
-                  minimumSize: const Size.fromHeight(50),
+                  minimumSize: const Size.fromHeight(44),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(12),
                   ),
                 ),
                 icon: isCreatingVirtualAccount
                     ? const SizedBox(
-                        width: 19,
-                        height: 19,
+                        width: 17,
+                        height: 17,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.2,
                           color: Colors.white,
@@ -1509,10 +1942,11 @@ class _WalletScreenState extends State<WalletScreen> {
                       )
                     : const Icon(
                         Icons.add_card_rounded,
+                        size: 18,
                       ),
                 label: Text(
                   isCreatingVirtualAccount
-                      ? (_selectedFundingProvider == 'PAYSTACK'
+                      ? (isPaystack
                           ? 'Creating Paystack Account...'
                           : 'Creating Account...')
                       : virtualAccountStatus == 'FAILED'

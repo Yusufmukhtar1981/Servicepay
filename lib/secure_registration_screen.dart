@@ -76,6 +76,7 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
   late final Future<void> _referralInitialization;
 
   bool acceptTerms = false;
+  bool acceptVirtualAccountConsent = false;
   ReferralAttribution? _appliedAttribution;
 
   static const Map<String, List<String>> nigeriaStateLgas = {
@@ -1020,16 +1021,19 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
       await _referralInitialization;
       final referralCode = _appliedAttribution?.code;
 
-      final payload = buildRegistrationPayload(
-        fullName: fullNameController.text.trim(),
-        phone: normalizeNigerianPhone(phoneController.text)!,
-        email: emailController.text.trim().toLowerCase(),
-        password: passwordController.text,
-        confirmPassword: confirmPasswordController.text,
-        state: stateController.text.trim(),
-        lga: lgaController.text.trim(),
-        referralCode: referralCode,
-      );
+      final payload = <String, dynamic>{
+        ...buildRegistrationPayload(
+          fullName: fullNameController.text.trim(),
+          phone: normalizeNigerianPhone(phoneController.text)!,
+          email: emailController.text.trim().toLowerCase(),
+          password: passwordController.text,
+          confirmPassword: confirmPasswordController.text,
+          state: stateController.text.trim(),
+          lga: lgaController.text.trim(),
+          referralCode: referralCode,
+        ),
+        'virtualAccountConsentAccepted': acceptVirtualAccountConsent,
+      };
 
       final response = await _client
           .post(
@@ -1265,6 +1269,18 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
             title: const Text(
               'I accept the ServicePay Terms & Conditions '
               'and Privacy Policy.',
+            ),
+            controlAffinity: ListTileControlAffinity.leading,
+          ),
+          CheckboxListTile(
+            key: const Key('reg-va-consent'),
+            contentPadding: EdgeInsets.zero,
+            value: acceptVirtualAccountConsent,
+            onChanged: (value) =>
+                setState(() => acceptVirtualAccountConsent = value ?? false),
+            title: const Text(
+              'Authorize ServicePay to automatically generate my dedicated bank transfer virtual accounts (Paystack Wema Bank & SecureWaveNG) for instant wallet funding.',
+              style: TextStyle(fontSize: 13.5),
             ),
             controlAffinity: ListTileControlAffinity.leading,
           ),
