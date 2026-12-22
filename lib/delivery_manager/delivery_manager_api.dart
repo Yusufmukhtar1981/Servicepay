@@ -119,22 +119,57 @@ class DeliveryManagerApi {
     String status = 'ALL',
     String source = 'ALL',
     String scope = 'ALL',
+    String paymentStatus = 'ALL',
     String search = '',
     String period = 'monthly',
     String? startDate,
     String? endDate,
+    int page = 1,
+    int limit = 15,
   }) async {
     final Map<String, String> q = <String, String>{
       'status': status,
       'source': source,
       'scope': scope,
+      'paymentStatus': paymentStatus,
       'period': period,
+      'page': '$page',
+      'limit': '$limit',
     };
     if (search.trim().isNotEmpty) q['search'] = search.trim();
     if (startDate != null && startDate.isNotEmpty) q['startDate'] = startDate;
     if (endDate != null && endDate.isNotEmpty) q['endDate'] = endDate;
     final http.Response res = await _client
         .get(_uri('/orders', q), headers: await _headers())
+        .timeout(requestTimeout);
+    return Map<String, dynamic>.from(_decode(res) as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> getCustomers({String search = ''}) async {
+    final Map<String, String> q = <String, String>{};
+    if (search.trim().isNotEmpty) q['search'] = search.trim();
+    final http.Response res = await _client
+        .get(_uri('/customers', q), headers: await _headers())
+        .timeout(requestTimeout);
+    final dynamic data = _decode(res);
+    return data is List
+        ? data.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+        : <Map<String, dynamic>>[];
+  }
+
+  Future<List<Map<String, dynamic>>> getEmployees() async {
+    final http.Response res = await _client
+        .get(_uri('/employees'), headers: await _headers())
+        .timeout(requestTimeout);
+    final dynamic data = _decode(res);
+    return data is List
+        ? data.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+        : <Map<String, dynamic>>[];
+  }
+
+  Future<Map<String, dynamic>> publicTrackOrder(String trackingNumber) async {
+    final http.Response res = await _client
+        .get(_uri('/public/track/${Uri.encodeComponent(trackingNumber.trim())}'))
         .timeout(requestTimeout);
     return Map<String, dynamic>.from(_decode(res) as Map);
   }
