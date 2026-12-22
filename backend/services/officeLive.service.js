@@ -11,13 +11,22 @@ const revenue = require("./revenueReport.pipeline");
 const MAX_TIME_MS = 7000;
 const REFRESH_MS = 25000;
 const safeService = value => Transaction.schema.path("serviceType").enumValues.includes(value) ? value : "OTHER";
-const safeStatus = value => ["SUCCESSFUL", "FAILED", "PENDING", "REFUNDED"].includes(value) ? value : "OTHER";
-const PROVIDERS = ["CLUBKONNECT", "NELLOBYTES", "TELECOM_ABODE", "SECUREWAVE", "SECUREWAVENG",
-  "SERVICEPAY", "PREMBLY", "MANUAL", "SYSTEM", "MARKETPLACE", "EDUPAY", "PAYSTACK", "FLUTTERWAVE"];
+const safeStatus = value => value === "SUCCESS" ? "SUCCESSFUL"
+  : ["SUCCESSFUL", "FAILED", "PENDING", "REFUNDED"].includes(value) ? value
+  : value === "REVERSED" ? "REFUNDED"
+  : ["INITIATED", "PROCESSING"].includes(value) ? "PENDING" : "OTHER";
+const PROVIDERS = ["VTUGATE", "TELECOM_ABODE", "CLUBKONNECT", "NELLOBYTES", "SECUREWAVE", "SECUREWAVENG",
+  "SERVICEPAY", "SERVICEPAY_LOGISTICS", "SERVICEPAY_WALLET", "SERVICEPAY_SOLAR", "SERVICEPAY_PHONE_FINANCING",
+  "PREMBLY", "MANUAL", "SYSTEM", "MARKETPLACE", "EDUPAY", "PAYSTACK", "FLUTTERWAVE"];
 const safeProvider = value => PROVIDERS.includes(value) ? value : "OTHER";
 const EXCLUDED = ["REFUND", "REFERRAL_BONUS", "REFERRAL_BONUS_REVERSAL",
   "PHONE_FINANCING_REFUND", "EMPOWERMENT_DISBURSEMENT"];
-const status = name => ({ $eq: ["$status", name] });
+const NON_REVENUE_PRINCIPAL_SERVICES = ["WALLET_FUNDING", "TRANSFER", "BANK_TRANSFER", "CASH_GIFT"];
+const isSuccessStatus = { $in: ["$status", ["SUCCESS", "SUCCESSFUL"]] };
+const isPendingStatus = { $in: ["$status", ["PENDING", "INITIATED", "PROCESSING"]] };
+const isFailedStatus = { $eq: ["$status", "FAILED"] };
+const isRefundedStatus = { $in: ["$status", ["REFUNDED", "REVERSED"]] };
+const isKnownStatus = { $in: ["$status", ["SUCCESS", "SUCCESSFUL", "FAILED", "PENDING", "INITIATED", "PROCESSING", "REFUNDED", "REVERSED"]] };
 const countIf = condition => ({ $sum: { $cond: [condition, 1, 0] } });
 const empty = path => ({ $in: [{ $ifNull: [path, ""] }, ["", null]] });
 const unreversed = { $and: [empty("$reversalReference"), empty("$reversalTransactionId"), empty("$reversedTransactionId")] };
@@ -29,10 +38,10 @@ const amountStage = { $set: {
   _minor: { $cond: [validAmount,
   { $floor: { $add: [{ $multiply: [{ $add: ["$amount", Number.EPSILON] }, 100] }, 0.5] } }, 0] } } };
 const stats = id => ({ $group: { _id: id, count: { $sum: 1 }, volumeMinor: { $sum: "$_minor" },
-  successful: countIf(status("SUCCESSFUL")), failed: countIf(status("FAILED")),
-  pending: countIf(status("PENDING")), refunded: countIf(status("REFUNDED")),
-  other: countIf({ $not: [{ $in: ["$status", ["SUCCESSFUL", "FAILED", "PENDING", "REFUNDED"]] }] }),
-  successfulMinor: { $sum: { $cond: [{ $and: [status("SUCCESSFUL"), unreversed] }, "$_minor", 0] } },
+  successful: countIf(isSuccessStatus), failed: countIf(isFailedStatus),
+  pending: countIf(isPendingStatus), refunded: countIf(isRefundedStatus),
+  other: countIf({ $not: [isKnownStatus] }),
+  successfulMinor: { $sum: { $cond: [{ $and: [isSuccessStatus, unreversed] }, "$_minor", 0] } },
   invalidAmounts: countIf({ $not: [validAmount] }),
 } });
 const day = value => new Date(+value + 3600000).toISOString().slice(0, 10);
@@ -66,7 +75,7 @@ function transactionPipeline(w) {
         startOfWeek: "monday", timezone: "Africa/Lagos" } }, format: "%Y-%m-%d", timezone: "Africa/Lagos" } })],
     monthly: [stats(dateLabel("%Y-%m"))],
     services: [{ $match: { createdAt: { $gte: w.today } } }, stats("$_service")],
-    active: [{ $match: { createdAt: { $gte: w.active }, status: "SUCCESSFUL",
+    active: [{ $match: { createdAt: { $gte: w.active }, status: { $in: ["SUCCESS", "SUCCESSFUL"] },
       reversalTransactionId: null, reversalReference: { $in: ["", null] } } },
       { $group: { _id: "$customerId" } },
       { $lookup: { from: User.collection.name, localField: "_id", foreignField: "_id",
@@ -76,15 +85,26 @@ function transactionPipeline(w) {
       { $set: { _actors: { $setUnion: [["$agentId", "$stateManagerId", "$zonalManagerId"], []] } } },
       { $unwind: "$_actors" }, { $match: { _actors: { $type: "objectId" } } },
       { $group: { _id: "$_actors", attempts: { $sum: 1 },
-        transactions: { $sum: { $cond: [{ $and: [status("SUCCESSFUL"), unreversed] }, 1, 0] } },
-        volumeMinor: { $sum: { $cond: [{ $and: [status("SUCCESSFUL"), unreversed] }, "$_minor", 0] } } } },
+        transactions: { $sum: { $cond: [{ $and: [isSuccessStatus, unreversed] }, 1, 0] } },
+        volumeMinor: { $sum: { $cond: [{ $and: [isSuccessStatus, unreversed] }, "$_minor", 0] } } } },
       { $sort: { transactions: -1, volumeMinor: -1, _id: 1 } }, { $limit: 30 }],
     providers: [{ $match: { createdAt: { $gte: new Date(+w.now - 86400000) } } },
-      { $group: { _id: "$_provider", successful: countIf(status("SUCCESSFUL")),
-        failed: countIf(status("FAILED")), pending: countIf(status("PENDING")), at: { $max: "$createdAt" } } }],
+      { $group: { _id: "$_provider",
+        count: { $sum: 1 },
+        volumeMinor: { $sum: "$_minor" },
+        successful: countIf(isSuccessStatus),
+        failed: countIf(isFailedStatus),
+        pending: countIf(isPendingStatus),
+        refunded: countIf(isRefundedStatus),
+        other: countIf({ $not: [isKnownStatus] }),
+        at: { $max: "$createdAt" } } }],
     recent: [{ $match: { createdAt: { $gte: new Date(+w.now - 86400000) } } },
-      { $group: { _id: { service: "$_service", status: { $cond: [
-        { $in: ["$status", ["SUCCESSFUL", "FAILED", "PENDING", "REFUNDED"]] }, "$status", "OTHER"] },
+      { $group: { _id: { service: "$_service", status: { $switch: { branches: [
+          { case: isSuccessStatus, then: "SUCCESSFUL" },
+          { case: isFailedStatus, then: "FAILED" },
+          { case: isPendingStatus, then: "PENDING" },
+          { case: isRefundedStatus, then: "REFUNDED" },
+        ], default: "OTHER" } },
         at: { $dateTrunc: { date: "$createdAt", unit: "hour", timezone: "Africa/Lagos" } } },
         count: { $sum: 1 }, volumeMinor: { $sum: "$_minor" } } },
       { $sort: { "_id.at": -1, "_id.service": 1, "_id.status": 1 } }, { $limit: 12 }],
@@ -141,13 +161,43 @@ async function measuredTargets(actor, configured, w) {
 let cached, pending, failedUntil = 0, revenueCache;
 async function revenueSnapshot(w) {
   if (revenueCache && +w.now - revenueCache.time < 60000 && revenueCache.day === w.dayKey) return revenueCache.value;
-  const [row] = await execute(Transaction, [{ $match: { ...canonical(w.today, w.now),
-    serviceType: { $in: revenue.SERVICES.filter(s => !["WALLET_FUNDING", "TRANSFER", "BANK_TRANSFER"].includes(s)) } } },
-    ...revenue.accounting(), revenue.group()]);
-  const totals = revenue.totals(row);
-  const value = { knownAmount: totals.companyRevenue, complete: totals.companyRevenueComplete,
-    knownTransactions: totals.companyRevenueTransactions, confirmedTransactions: totals.successfulTransactions,
-    unverifiedTransactions: totals.unverifiedTransactions, asOf: w.now.toISOString() };
+  const revenueServices = revenue.SERVICES.filter(s => !NON_REVENUE_PRINCIPAL_SERVICES.includes(s));
+  const [res = {}] = await execute(Transaction, [
+    { $match: { ...canonical(w.today, w.now), serviceType: { $in: revenueServices } } },
+    ...revenue.accounting(),
+    { $facet: {
+      totals: [revenue.group()],
+      byProvider: [revenue.group({ $ifNull: ["$provider", "OTHER"] })],
+    } },
+  ]);
+  const totals = revenue.totals(res.totals?.[0]);
+  const byProvider = {};
+  for (const row of res.byProvider || []) {
+    const key = safeProvider(row._id);
+    const pt = revenue.totals(row);
+    byProvider[key] = {
+      customerCharge: pt.grossRevenue,
+      supplierCost: pt.providerCosts,
+      verifiedRevenue: pt.companyRevenue,
+      grossProfit: pt.grossProfit,
+      verifiedTransactions: pt.companyRevenueTransactions,
+      unverifiedTransactions: (pt.unverifiedTransactions || 0) + (pt.uncostedTransactions || 0),
+    };
+  }
+  const value = {
+    knownAmount: totals.companyRevenue,
+    customerCharge: totals.grossRevenue,
+    supplierCost: totals.providerCosts,
+    grossProfit: totals.grossProfit,
+    telecomAbodeRevenue: byProvider.TELECOM_ABODE?.verifiedRevenue ?? 0,
+    vtugateRevenue: byProvider.VTUGATE?.verifiedRevenue ?? 0,
+    byProvider,
+    complete: totals.companyRevenueComplete,
+    knownTransactions: totals.companyRevenueTransactions,
+    confirmedTransactions: totals.successfulTransactions,
+    unverifiedTransactions: (totals.unverifiedTransactions || 0) + (totals.uncostedTransactions || 0),
+    asOf: w.now.toISOString(),
+  };
   revenueCache = { value, time: +w.now, day: w.dayKey };
   return value;
 }
@@ -163,11 +213,11 @@ async function buildSnapshot(now) {
     require("./commissionQueueSnapshot.service").commissionQueueSnapshot({ start: w.start, now }),
   ]);
   const today = tx.today?.[0] || {}, customer = users.totals?.[0] || {};
-  // Pass-through principal is never revenue. Missing fee evidence for those
-  // services must not silently turn a verified purchase subtotal into a claim
-  // that all company revenue has been measured.
-  const revenueServices = revenue.SERVICES.filter(s => !["WALLET_FUNDING", "TRANSFER", "BANK_TRANSFER"].includes(s));
-  const outsideRevenueScope = (tx.services || []).filter(row => !revenueServices.includes(row._id))
+  // Wallet funding, transfers, and cash gifts are customer principal — never earned revenue.
+  // Only genuine revenue-generating services outside the accounting scope trigger an outside-scope warning.
+  const revenueServices = revenue.SERVICES.filter(s => !NON_REVENUE_PRINCIPAL_SERVICES.includes(s));
+  const outsideRevenueScope = (tx.services || [])
+    .filter(row => !NON_REVENUE_PRINCIPAL_SERVICES.includes(row._id) && !revenueServices.includes(row._id))
     .reduce((sum, row) => sum + (row.successful || 0), 0);
   const reportedEarnings = { ...earnings, complete: earnings.complete && outsideRevenueScope === 0,
     confirmedTransactions: earnings.confirmedTransactions + outsideRevenueScope,
@@ -197,12 +247,49 @@ async function buildSnapshot(now) {
       volume: major(row.volumeMinor), registrations: row.registrations || 0,
       targets: await measuredTargets(actor, configured, w) };
   }));
-  const providers = new Map((tx.providers || []).filter(r => r._id).map(row => [safeProvider(row._id),
-    { name: safeProvider(row._id), status: "NOT_PROBED", lastActivityAt: iso(row.at),
-      successful: row.successful || 0, failed: row.failed || 0, pending: row.pending || 0 }]));
+  const providers = new Map();
+  for (const row of (tx.providers || []).filter(r => r._id)) {
+    const key = safeProvider(row._id);
+    const total = row.count || 0;
+    const successful = row.successful || 0;
+    const revEntry = reportedEarnings.byProvider?.[key];
+    providers.set(key, {
+      name: key,
+      status: "NOT_PROBED",
+      lastActivityAt: iso(row.at),
+      total,
+      successful,
+      failed: row.failed || 0,
+      pending: row.pending || 0,
+      refunded: row.refunded || 0,
+      other: row.other || 0,
+      volume: major(row.volumeMinor),
+      verifiedRevenue: revEntry?.verifiedRevenue ?? null,
+      successRate: total > 0 ? (successful / total) * 100 : null,
+    });
+  }
+  for (const ensured of ["VTUGATE", "TELECOM_ABODE"]) {
+    if (!providers.has(ensured)) {
+      const revEntry = reportedEarnings.byProvider?.[ensured];
+      providers.set(ensured, {
+        name: ensured,
+        status: "NOT_PROBED",
+        lastActivityAt: null,
+        total: 0,
+        successful: 0,
+        failed: 0,
+        pending: 0,
+        refunded: 0,
+        other: 0,
+        volume: 0,
+        verifiedRevenue: revEntry?.verifiedRevenue ?? null,
+        successRate: null,
+      });
+    }
+  }
   for (const config of configs) for (const entry of config.providerStates || []) {
     if (!providers.has(entry.provider)) providers.set(entry.provider,
-      { name: entry.provider, status: "NOT_PROBED", lastActivityAt: null, successful: 0, failed: 0, pending: 0 });
+      { name: entry.provider, status: "NOT_PROBED", lastActivityAt: null, total: 0, successful: 0, failed: 0, pending: 0, refunded: 0, other: 0, volume: 0, verifiedRevenue: null, successRate: null });
     const row = providers.get(entry.provider);
     if (!row.configuredServices) row.configuredServices = [];
     row.configuredServices.push({ service: config.service, enabled: entry.enabled === true,
@@ -212,7 +299,7 @@ async function buildSnapshot(now) {
   if (today.failed) alerts.push({ severity: "WARNING", title: "Failed transactions today", detail: `${today.failed} recorded failed transactions. No automatic retry is performed by this display.` });
   if (today.other || today.invalidAmounts) alerts.push({ severity: "WARNING", title: "Reporting exceptions",
     detail: `${today.other || 0} unclassified statuses; ${today.invalidAmounts || 0} invalid amounts excluded from volume.` });
-  if (!reportedEarnings.complete) alerts.push({ severity: "WARNING", title: "Revenue coverage incomplete", detail: "Only verified Revenue Account purchase earnings are included. Missing funding/transfer fee evidence is not zero revenue; principal is never revenue." });
+  if (!reportedEarnings.complete) alerts.push({ severity: "WARNING", title: "Revenue reconciliation incomplete", detail: `${reportedEarnings.unverifiedTransactions} revenue-generating transaction(s) today lack verified supplier cost or provider evidence. Missing supplier cost is never assumed to be zero.` });
   if (security.count) alerts.push({ severity: "CRITICAL", title: "Open security alerts", detail: `${security.count} recorded high/critical events in the last 24 hours require authorized investigation.` });
   if (errors) alerts.push({ severity: "CRITICAL", title: "Recorded server errors", detail: `${errors} recorded Admin HTTP 5xx responses in the last 15 minutes.` });
   const monthlyLabels = Array.from({ length: 6 }, (_, i) => {
@@ -225,15 +312,15 @@ async function buildSnapshot(now) {
   return {
     asOf: now.toISOString(), timezone: "Africa/Lagos", refreshAfterSeconds: 25,
     coverage: { start: w.start.toISOString(), end: now.toISOString(),
-      transactionBasis: "Canonical transaction records; excludes refund/reward derivatives, empowerment disbursements and mirrored transfer credits. Volume is not revenue. Staff hierarchy attribution is non-additive and requires captured history.",
+      transactionBasis: "Canonical transaction records; excludes refund/reward derivatives, empowerment disbursements and mirrored transfer credits. Volume is not revenue. Success rate divides successful by total canonical transactions (including failed, pending, refunded, and unknown statuses).",
       invalidAmounts: today.invalidAmounts || 0,
       staffBasis: "Today: captured hierarchy attribution and recorded staff-created registrations; not proof of direct handling. Customer-role network actors are not ranked without verified staff identity.",
-      revenueBasis: "Today: existing Revenue Account verification rules; missing provider/cost evidence is not zero cost.",
+      revenueBasis: "Today: verified supplier-cost revenue rules across Telecom Abode, VTUGATE, and approved services; wallet funding/transfers are principal, never revenue; missing supplier cost is never assumed to be zero.",
       alertsBasis: "Recorded Admin access errors and security events only; not a complete infrastructure log feed." },
     kpis: { todayTransactions: today.count || 0, volume: major(today.volumeMinor),
       successfulVolume: major(today.successfulMinor), successful: today.successful || 0, failed: today.failed || 0,
       pending: today.pending || 0, refunded: today.refunded || 0, other: today.other || 0,
-      successRate: today.successful + today.failed > 0 ? today.successful / (today.successful + today.failed) * 100 : null,
+      successRate: (today.count || 0) > 0 ? (today.successful || 0) / today.count * 100 : null,
       registeredCustomers: customer.registered || 0, activeCustomers30d: tx.active?.[0]?.count || 0, newCustomersToday: customer.today || 0 },
     revenue: reportedEarnings,
     trends: { hourly: fill(tx.hourly || [], Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`)),

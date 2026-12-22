@@ -12,15 +12,39 @@ const projection = {
   reversalReference: 1, reversalTransactionId: 1, reversedTransactionId: 1,
   providerRequestId: 1, providerEvidenceCorrelated: 1, providerEvidenceOutcome: 1,
   "providerResponse.financialAccounting": 1, "providerResponse.providerPrice": 1,
+  "providerResponse.providerCost": 1, "providerResponse.providerCommission": 1,
+  "providerResponse.outcome": 1, "providerResponse.reconciliationState": 1,
+  "providerResponse.clientReference": 1,
   "providerResponse.telecomAbodeSettlement": 1, "providerResponse.airtimeLifecycle.reasonCode": 1,
   "providerResponse.electricityLifecycle.reasonCode": 1,
   "providerResponse.response.requestId": 1, "providerResponse.response.request_id": 1,
   "providerResponse.response.request-id": 1, "providerResponse.response.status": 1, "providerResponse.response.Status": 1,
 };
 const fail = (message, code = 400) => Object.assign(new Error(message), { statusCode: code });
+function resolvePresetBounds(preset, now = new Date()) {
+  const b = reports.periods(now);
+  const toYmd = d => new Date(d.getTime() + 3600000).toISOString().slice(0, 10);
+  const todayStr = toYmd(b.today);
+  if (preset === "today") return { from: todayStr, to: todayStr };
+  if (preset === "yesterday") { const y = toYmd(b.yesterday); return { from: y, to: y }; }
+  if (preset === "week" || preset === "weekly") return { from: toYmd(b.week), to: todayStr };
+  if (preset === "month" || preset === "monthly") return { from: toYmd(b.month), to: todayStr };
+  if (preset === "year" || preset === "yearly") return { from: toYmd(b.year), to: todayStr };
+  return null;
+}
 function filters(query = {}) {
-  const result = { service: String(query.service || ""), status: String(query.status || ""),
-    q: String(query.q || "").trim(), from: query.from || "", to: query.to || "" };
+  const preset = String(query.preset || "").trim().toLowerCase();
+  const presetRange = preset && preset !== "custom" ? resolvePresetBounds(preset) : null;
+  if (preset && preset !== "custom" && !presetRange) throw fail("Invalid date preset.");
+  const result = {
+    service: String(query.service || ""),
+    provider: String(query.provider || "").trim().toUpperCase(),
+    status: String(query.status || ""),
+    q: String(query.q || "").trim(),
+    from: query.from || (presetRange ? presetRange.from : ""),
+    to: query.to || (presetRange ? presetRange.to : ""),
+    preset: preset || "",
+  };
   if (result.service && !reportPipeline.SERVICES.includes(result.service)) throw fail("Invalid revenue service.");
   if (result.status && !["INITIATED","PROCESSING","SUCCESS","SUCCESSFUL","PENDING","FAILED","REFUNDED","REVERSED","REVERSAL_PENDING","UNDER_REVIEW"].includes(result.status)) throw fail("Invalid status.");
   if (result.q.length > 120) throw fail("Search is limited to 120 characters.");
@@ -34,6 +58,7 @@ function filters(query = {}) {
 }
 function sourceFilter(f) {
   const match = { serviceType: f.service || { $in: reportPipeline.SERVICES } };
+  if (f.provider) match.provider = f.provider;
   if (f.status) match.status = f.status;
   if (f.from || f.to) {
     match.createdAt = {};

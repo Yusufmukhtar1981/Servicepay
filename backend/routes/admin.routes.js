@@ -87,6 +87,8 @@ router.get("/users/:id/virtual-account", protect, loadStaffRole, requirePermissi
 router.use("/virtual-account-management", protect, loadStaffRole,
   require("../routes/operationsVirtualAccountJobs.routes"));
 router.post("/users/:id/virtual-account", protect, loadStaffRole, requirePermission(P.OPERATIONS_VIRTUAL_ACCOUNTS_GENERATE), adminVirtualAccount.generate);
+router.post("/users/:id/virtual-account/paystack", protect, loadStaffRole, requirePermission(P.OPERATIONS_VIRTUAL_ACCOUNTS_GENERATE), adminVirtualAccount.generatePaystack);
+router.post("/users/:id/virtual-account/paystack/check-status", protect, loadStaffRole, requirePermission(P.OPERATIONS_VIRTUAL_ACCOUNTS_VIEW), adminVirtualAccount.checkPaystackStatus);
 router.get("/users/:id/profile/contact-proposal", protect, loadStaffRole, requirePermission(P.USERS_VIEW), contactProposal.get);
 router.put("/users/:id/profile/contact-proposal", protect, loadStaffRole, requirePermission(P.USERS_UPDATE), contactProposal.put);
 router.delete("/users/:id/profile/contact-proposal", protect, loadStaffRole, requirePermission(P.USERS_UPDATE), contactProposal.withdraw);

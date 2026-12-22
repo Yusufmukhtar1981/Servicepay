@@ -15,6 +15,14 @@ function providerConfirmed(t) {
   const p = t.providerResponse || {};
   if (t.providerEvidenceCorrelated === true && t.providerEvidenceOutcome === "SUCCESS") return true;
   if (p.telecomAbodeSettlement?.outcome === "SUCCESS" && p.telecomAbodeSettlement.requestIdMatches === true) return true;
+  if (
+    String(t.provider || "").toUpperCase() === "VTUGATE" &&
+    String(p.outcome || "").toUpperCase() === "SUCCESS" &&
+    String(p.reconciliationState || "").toUpperCase() === "SETTLED" &&
+    Boolean(text(t.providerRequestId) && text(p.clientReference) === text(t.providerRequestId))
+  ) {
+    return true;
+  }
   for (const lifecycle of [p.airtimeLifecycle, p.electricityLifecycle]) {
     if (["CORRELATED_PROVIDER_SUCCESS", "CORRELATED_SUCCESS"].includes(lifecycle?.reasonCode)) return true;
   }
@@ -29,6 +37,13 @@ function costSnapshot(t) {
   const cost = positive(invoice.providerCost);
   if (cost !== null && !["AWAITING_FULFILLMENT", "PROVIDER_COST_UNCONFIRMED", "AWAITING_PROVIDER_COST"].includes(invoice.status)) {
     return { cost, source: "RECORDED_PROVIDER_INVOICE" };
+  }
+  if (t.serviceType === "DATA" && String(t.provider || "").toUpperCase() === "VTUGATE") {
+    const vtuRawCost = positive(p.providerCost);
+    const vtuComm = positive(p.providerCommission) || 0;
+    if (vtuRawCost !== null && vtuRawCost > 0) {
+      return { cost: Math.max(0, vtuRawCost - vtuComm), source: "VTUGATE_SETTLEMENT_COST" };
+    }
   }
   // This is the immutable, admitted DATA plan's provider cost, not today's catalogue.
   const dataPrice = positive(p.providerPrice);
