@@ -344,12 +344,37 @@ router.use("/portal", p);
 const ho = express.Router();
 ho.use(protect, loadStaffRole, requireHeadOfficeOnly);
 
+// Lightweight in-memory rate limiter for Head Office security/password actions (max 20 per 10 mins per admin)
+const hoSecurityRateBuckets = new Map();
+function rateLimitHoSecurity(req, res, next) {
+  const key = `${req.user?._id || req.ip || "anon"}:${req.path}`;
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const maxReqs = 20;
+  const arr = (hoSecurityRateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (arr.length >= maxReqs) {
+    return res.status(429).json({
+      success: false,
+      message: "Too many password/security actions in a short window. Please wait a few minutes and try again.",
+    });
+  }
+  arr.push(now);
+  hoSecurityRateBuckets.set(key, arr);
+  return next();
+}
+
 ho.get("/overview", wrap(lpn.getHeadOfficeOverview));
+ho.get("/pending-count", wrap(lpn.getHeadOfficePendingCount));
 ho.patch("/settings", wrap(lpn.updatePlatformSettings));
 ho.get("/rankings", wrap(lpn.getPartnerPerformanceRankings));
 ho.post("/partners", wrap(lpn.headOfficeCreatePartner));
+ho.patch("/partners/:partnerId", wrap(lpn.headOfficeEditPartnerDetails));
 ho.patch("/partners/:partnerId/status", wrap(lpn.headOfficeUpdatePartnerStatus));
-ho.post("/partners/:partnerId/reset-password", wrap(lpn.headOfficeResetPartnerPassword));
+ho.post("/partners/:partnerId/request-info", wrap(lpn.headOfficeRequestAdditionalInfo));
+ho.post("/partners/:partnerId/reset-password", rateLimitHoSecurity, wrap(lpn.headOfficeResetPartnerPassword));
+ho.post("/partners/:partnerId/force-password-change", rateLimitHoSecurity, wrap(lpn.headOfficeForcePasswordChange));
+ho.post("/partners/:partnerId/revoke-sessions", rateLimitHoSecurity, wrap(lpn.headOfficeRevokePartnerSessions));
+ho.post("/partners/:partnerId/notify", wrap(lpn.headOfficeSendPartnerNotification));
 ho.get("/interstate", wrap(() => PartnerCollaboration.find().sort({ createdAt: -1 }).limit(150).lean()));
 ho.post("/partners/:partnerId/credits", wrap((req) => lpn.creditPartnerServiceCredits({
   partnerId: req.params.partnerId,
@@ -369,21 +394,21 @@ ho.patch("/partners/:partnerId/billing", wrap(async (req) => {
   await writeAudit({ partnerId: String(req.params.partnerId).toUpperCase(), actor: req.user, action: "BILLING_CONFIG_UPDATED", summary: "Head Office updated partner billing configuration" });
   return cfg;
 }));
-ho.get("/partners/:partnerId/details", wrap(async (req) => {
-  const partnerId = String(req.params.partnerId).toUpperCase();
-  const [partner, branches, staff, riders, orders, billing, ledger, complaints] = await Promise.all([
-    LogisticsPartner.findOne({ partnerId }).lean(),
-    PartnerBranch.find({ partnerId }).lean(),
-    PartnerMembership.find({ partnerId }).select("-passwordHash").lean(),
-    PartnerRider.find({ partnerId }).lean(),
-    PartnerDeliveryOrder.find({ partnerId }).sort({ createdAt: -1 }).limit(100).lean(),
-    PartnerBillingConfiguration.findOne({ partnerId }).lean(),
-    PartnerServiceCreditLedger.find({ partnerId }).sort({ createdAt: -1 }).limit(50).lean(),
-    PartnerComplaint.find({ partnerId }).sort({ createdAt: -1 }).limit(50).lean(),
-  ]);
-  if (!partner) { const e = new Error("Partner not found."); e.status = 404; throw e; }
-  return { partner, branches, staff, riders, orders, billing, ledger, complaints };
-}));
+ho.get("/partners/:partnerId/details", wrap(lpn.getHeadOfficePartnerFullDetails));
+ho.get("/partners/:partnerId/documents/:docIndex", async (req, res) => {
+  try {
+    const doc = await lpn.getHeadOfficePartnerDocument({ params: req.params, user: req.user });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Type", doc.mimeType || "application/octet-stream");
+    const safeName = String(doc.fileName || "document").replace(/[^a-zA-Z0-9._-]/g, "_");
+    const disposition = req.query.download === "1" ? "attachment" : "inline";
+    res.setHeader("Content-Disposition", `${disposition}; filename="${safeName}"`);
+    return res.send(doc.buffer);
+  } catch (err) {
+    return res.status(err.status || 500).json({ success: false, message: err.message || "Unable to load document." });
+  }
+});
 ho.get("/complaints", wrap(() => PartnerComplaint.find().sort({ createdAt: -1 }).limit(150).lean()));
 ho.get("/audit-logs", wrap(() => PartnerAuditLog.find().sort({ createdAt: -1 }).limit(150).lean()));
 
