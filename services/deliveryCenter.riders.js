@@ -151,15 +151,15 @@ function assertRiderInOfficeScope(req, rider) {
       403
     );
   }
-  const riderOfficeId = rider.deliveryOfficeId ? String(rider.deliveryOfficeId) : "";
-  if (riderOfficeId) {
-    if (riderOfficeId !== ctx.assignedOfficeId) {
-      throw fail("You are not authorized to manage riders belonging to another delivery office.", 403);
-    }
-    return true;
+  const riderOfficeId = rider.deliveryOfficeId
+    ? String(rider.deliveryOfficeId._id || rider.deliveryOfficeId)
+    : "";
+  // STRICT OFFICE-LEVEL ISOLATION: A Delivery Manager may ONLY access riders explicitly
+  // assigned, registered under, or transferred to their verified office. Being in the same
+  // state, LGA, or branch NEVER grants access to unassigned or another office's riders.
+  if (!riderOfficeId || riderOfficeId !== ctx.assignedOfficeId) {
+    throw fail("You are not authorized to view or manage riders belonging to another delivery office.", 403);
   }
-  // Legacy riders without deliveryOfficeId fall back to territory check
-  assertBranchOrStateInTerritory(req, { branchId: rider.branchId, state: rider.riderState || rider.state });
   return true;
 }
 
@@ -175,26 +175,8 @@ function buildRiderScopeFilter(req) {
   if (!ctx.assignedOfficeId || !mongoose.isValidObjectId(ctx.assignedOfficeId)) {
     return { _id: { $in: [] } };
   }
-  const officeObjId = new mongoose.Types.ObjectId(ctx.assignedOfficeId);
-  const orClauses = [{ deliveryOfficeId: officeObjId }];
-  // Include legacy riders in the manager's branch/state ONLY if they are not assigned to another office
-  if (ctx.branchIds.length > 0) {
-    orClauses.push({
-      $and: [
-        { branchId: { $in: ctx.branchIds.map((id) => new mongoose.Types.ObjectId(id)) } },
-        { $or: [{ deliveryOfficeId: null }, { deliveryOfficeId: { $exists: false } }] },
-      ],
-    });
-  }
-  if (ctx.states.length > 0) {
-    orClauses.push({
-      $and: [
-        { $or: [{ state: { $in: ctx.states } }, { riderState: { $in: ctx.states } }] },
-        { $or: [{ deliveryOfficeId: null }, { deliveryOfficeId: { $exists: false } }] },
-      ],
-    });
-  }
-  filter.$or = orClauses;
+  // STRICT OFFICE-LEVEL ISOLATION: exact verified deliveryOfficeId match ONLY.
+  filter.deliveryOfficeId = new mongoose.Types.ObjectId(ctx.assignedOfficeId);
   return filter;
 }
 
@@ -320,11 +302,20 @@ function formatRiderSummary(r, statMap, periodStatMap, windowMaps, rangePeriod) 
 }
 
 async function listRiders(req) {
+  const ctx = getTerritoryContext(req);
   const filter = buildRiderScopeFilter(req);
   const search = cleanText(req.query?.search, 100);
   if (search) {
     const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    const searchOr = [{ fullName: rx }, { phone: rx }, { email: rx }, { riderId: rx }, { plateNumber: rx }];
+    const searchOr = [
+      { fullName: rx },
+      { name: rx },
+      { phone: rx },
+      { email: rx },
+      { riderId: rx },
+      { plateNumber: rx },
+      { "riderProfile.motorcyclePlate": rx },
+    ];
     if (filter.$or) {
       filter.$and = [{ $or: filter.$or }, { $or: searchOr }];
       delete filter.$or;
@@ -339,7 +330,7 @@ async function listRiders(req) {
       "_id riderId fullName name email phone profilePhotoUrl state lga riderState riderLga riderAddress riderOperationalLocation vehicleType plateNumber riderEmergencyContactName riderEmergencyContactPhone ninNumberMasked ninVerificationStatus branchId deliveryOfficeId status availabilityStatus isAvailable isOnline currentLocation riderCurrentLocation riderLastOnlineAt riderVerificationStatus riderVerificationNote riderVerifiedAt riderProfile riderOfficeHistory riderWalletBalance totalRiderEarnings pendingRiderSettlement settledRiderEarnings createdAt updatedAt"
     )
     .populate("branchId", "name state code")
-    .populate("deliveryOfficeId", "officeCode name state lga address contactPhone")
+    .populate("deliveryOfficeId", "officeCode name state lga address contactPhone status")
     .sort({ createdAt: -1 })
     .lean();
 
@@ -354,11 +345,20 @@ async function listRiders(req) {
   const yearStart = new Date(dayStart);
   yearStart.setFullYear(yearStart.getFullYear() - 1);
 
+  // Scope rider delivery stats strictly to the manager's office so transferred riders
+  // never expose historical delivery/financial records from their previous office.
+  const officeMatch = !ctx.isHeadOffice && ctx.assignedOfficeId && mongoose.isValidObjectId(ctx.assignedOfficeId)
+    ? { officeId: new mongoose.Types.ObjectId(ctx.assignedOfficeId) }
+    : ctx.isHeadOffice && ctx.officeId && mongoose.isValidObjectId(ctx.officeId)
+    ? { officeId: new mongoose.Types.ObjectId(ctx.officeId) }
+    : {};
+
   const aggForRange = (startDate) =>
     Delivery.aggregate([
       {
         $match: {
           assignedRiderId: { $in: riderIds },
+          ...officeMatch,
           ...(startDate ? { createdAt: { $gte: startDate, $lte: range.end } } : {}),
         },
       },
@@ -1012,12 +1012,36 @@ async function transferRiderBetweenOffices(req) {
   );
 }
 
+async function getRiderById(req) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid rider ID.", 400);
+  const rider = await User.findOne({ _id: id, role: "DELIVERY_RIDER" })
+    .select(
+      "_id riderId fullName name email phone profilePhotoUrl state lga riderState riderLga riderAddress riderOperationalLocation vehicleType plateNumber riderEmergencyContactName riderEmergencyContactPhone ninNumberMasked ninVerificationStatus branchId deliveryOfficeId status availabilityStatus isAvailable isOnline currentLocation riderCurrentLocation riderLastOnlineAt riderVerificationStatus riderVerificationNote riderVerifiedAt riderProfile riderOfficeHistory riderWalletBalance totalRiderEarnings pendingRiderSettlement settledRiderEarnings createdAt updatedAt"
+    )
+    .populate("branchId", "name state code")
+    .populate("deliveryOfficeId", "officeCode name state lga address contactPhone status")
+    .lean();
+  if (!rider) throw fail("Rider not found.", 404);
+  assertRiderInOfficeScope(req, rider);
+
+  const emptyMap = new Map();
+  return formatRiderSummary(
+    rider,
+    emptyMap,
+    emptyMap,
+    { daily: emptyMap, weekly: emptyMap, monthly: emptyMap, yearly: emptyMap },
+    "monthly"
+  );
+}
+
 module.exports = {
   ALLOWED_VEHICLE_TYPES,
   ALLOWED_DOC_TYPES,
   buildRiderScopeFilter,
   assertRiderInOfficeScope,
   listRiders,
+  getRiderById,
   createRider,
   linkExistingAccountAsRider,
   updateRiderProfile,
