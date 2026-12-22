@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Partner Portal — ServicePay Logistics Partner Network</title>
+<style>
+:root{--sp-dark:#073B2A;--sp-green:#0B6E4F;--sp-soft:#EBF5F0;--sp-border:#D2E4DA;--sp-ink:#102A1F;--sp-muted:#4A6357;}
+*{box-sizing:border-box;} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#F4F8F6;color:var(--sp-ink);}
+header{background:var(--sp-dark);color:#fff;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+header h1{margin:0;font-size:18px;} .tag{font-size:12px;color:#B7E4C7;}
+.wrap{max-width:1160px;margin:20px auto;padding:0 16px 40px;}
+.card{background:#fff;border:1px solid var(--sp-border);border-radius:12px;padding:18px;margin-bottom:16px;box-shadow:0 2px 8px rgba(7,59,42,.04);}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;}
+.kpi{background:#fff;border:1px solid var(--sp-border);border-radius:10px;padding:13px;}
+.kpi .val{font-size:19px;font-weight:800;color:var(--sp-green);} .kpi .lbl{font-size:11.5px;color:var(--sp-muted);margin-top:3px;}
+.btn{background:var(--sp-green);color:#fff;border:none;border-radius:8px;padding:8px 13px;font-weight:600;cursor:pointer;font-size:12.5px;text-decoration:none;display:inline-block;}
+.btn-alt{background:#1F4F3C;} .btn-out{background:#fff;color:var(--sp-green);border:1px solid var(--sp-green);}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--sp-border);border-radius:8px;font-size:13.5px;margin-top:4px;margin-bottom:10px;background:#fff;}
+label{font-size:12px;font-weight:600;color:var(--sp-muted);display:block;}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;}
+.badge{display:inline-block;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:700;background:var(--sp-soft);color:var(--sp-green);}
+.err{background:#FEE2E2;color:#991B1B;padding:10px 12px;border-radius:8px;margin-bottom:10px;font-size:13px;}
+.ok{background:#DCFCE7;color:#166534;padding:10px 12px;border-radius:8px;margin-bottom:10px;font-size:13px;}
+table{width:100%;border-collapse:collapse;font-size:12.5px;} th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--sp-border);}
+.nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;}
+.nav button{background:#fff;border:1px solid var(--sp-border);color:var(--sp-ink);border-radius:8px;padding:7px 11px;font-size:12px;font-weight:600;cursor:pointer;}
+.nav button.active{background:var(--sp-green);color:#fff;border-color:var(--sp-green);}
+</style>
+</head>
+<body>
+<header>
+  <div><h1 id="hdrTitle">ServicePay Logistics Partner Portal</h1><div class="tag" id="hdrSub">Your Business. Our Technology.</div></div>
+  <div id="hdrActions" style="display:flex;gap:8px;flex-wrap:wrap;"><a class="btn btn-alt" href="/">ServicePay Home</a><a class="btn btn-alt" href="/track">Public Tracking</a></div>
+</header>
+<div class="wrap">
+  <div id="loginView" class="card" style="max-width:440px;margin:36px auto;">
+    <h2 style="margin-top:0;color:#073B2A;">Partner Portal Sign In</h2>
+    <label>Email or Login Identifier</label><input id="lEmail" type="text" placeholder="owner@company.ng"/>
+    <label>Password</label><input id="lPass" type="password"/>
+    <div id="lMsg"></div>
+    <button class="btn" style="width:100%;padding:10px;" onclick="doLogin()">Sign In</button>
+    <div style="display:flex;justify-content:space-between;margin-top:12px;font-size:12px;">
+      <a href="/become-a-logistics-partner">Become a Logistics Partner</a>
+      <a href="#" onclick="forgotPass();return false;">Forgot Password?</a>
+    </div>
+  </div>
+
+  <div id="forcePassView" class="card" style="display:none;max-width:460px;margin:36px auto;">
+    <h2 style="margin-top:0;color:#073B2A;">Change Temporary Password Required</h2>
+    <p style="font-size:13px;color:#4A6357;">For your account security, you must set a new password (different from your temporary password) before accessing your Partner Dashboard.</p>
+    <label>Current Temporary Password *</label><input id="cpCurr" type="password"/>
+    <label>New Password (min 8 chars) *</label><input id="cpNew" type="password"/>
+    <label>Confirm New Password *</label><input id="cpConf" type="password"/>
+    <div id="cpMsg"></div>
+    <button class="btn" style="width:100%;padding:10px;" onclick="doChangePassword()">Update Password &amp; Enter Dashboard</button>
+  </div>
+
+  <div id="portalView" style="display:none;">
+    <div class="nav" id="navBar"></div>
+    <div id="offlineBar"></div>
+    <div id="content"></div>
+  </div>
+</div>
+
+<script>
+const API_ROOT = 'https://api.servicepay.ng/api/logistics-partners';
+const MODULES = ['Dashboard','New Delivery','All Orders','Interstate Network','Live Tracking','Riders','Branches','Employees','Customers','Receipts','Printer Settings','Pricing','Financial Reports','Expenses','Service Credits','Complaints','Notifications','Company Settings','Support'];
+const DRAFT_KEY = 'sp_lpn_offline_drafts';
+const PRINTER_KEY = 'sp_lpn_printer_prefs';
+let TOKEN = localStorage.getItem('sp_lpn_token') || '';
+let SESSION = null;
+let ACTIVE = 'Dashboard';
+
+function getPrinterPrefs() {
+  try { return JSON.parse(localStorage.getItem(PRINTER_KEY) || '{}'); } catch { return {}; }
+}
+
+function api(path, opts = {}) {
+  return fetch(API_ROOT + '/portal' + path, {
+    ...opts,
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN, ...(opts.headers || {}) }
+  }).then(async r => {
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 403 && j.code === 'PASSWORD_CHANGE_REQUIRED') { showForcePasswordChange(); throw new Error(j.message); }
+    if (!r.ok) throw new Error(j.message || 'Request failed');
+    return j.data;
+  });
+}
+
+async function doLogin() {
+  lMsg.innerHTML = '';
+  try {
+    const r = await fetch(API_ROOT + '/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loginIdentifier: lEmail.value.trim(), password: lPass.value })
+    });
+    const j = await r.json();
+    if (!r.ok || !j.success) throw new Error(j.message || 'Login failed');
+    TOKEN = j.data.token;
+    localStorage.setItem('sp_lpn_token', TOKEN);
+    SESSION = j.data;
+    if (j.data.mustChangePassword) {
+      cpCurr.value = lPass.value;
+      showForcePasswordChange();
+      return;
+    }
+    bootPortal();
+  } catch (e) { lMsg.innerHTML = '<div class="err">' + e.message + '</div>'; }
+}
+
+function showForcePasswordChange() {
+  loginView.style.display = 'none';
+  portalView.style.display = 'none';
+  forcePassView.style.display = 'block';
+}
+
+async function doChangePassword() {
+  cpMsg.innerHTML = '';
+  if (cpNew.value.length < 8 || cpNew.value !== cpConf.value) {
+    cpMsg.innerHTML = '<div class="err">New passwords must match and be at least 8 characters.</div>';
+    return;
+  }
+  try {
+    const res = await api('/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: cpCurr.value, newPassword: cpNew.value }) });
+    TOKEN = res.token;
+    localStorage.setItem('sp_lpn_token', TOKEN);
+    SESSION = null;
+    forcePassView.style.display = 'none';
+    bootPortal();
+  } catch (e) { cpMsg.innerHTML = '<div class="err">' + e.message + '</div>'; }
+}
+
+async function forgotPass() {
+  const email = prompt('Enter your partner login email:');
+  if (!email) return;
+  const r = await fetch(API_ROOT + '/auth/forgot-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+  const j = await r.json();
+  alert(j.data?.message || j.message || 'Password reset requested.');
+}
+
+function logout() { localStorage.removeItem('sp_lpn_token'); TOKEN = ''; location.reload(); }
+
+async function bootPortal() {
+  if (!TOKEN) return;
+  try {
+    if (!SESSION) SESSION = await api('/me');
+    if (SESSION.mustChangePassword || SESSION.member?.mustChangePassword) { showForcePasswordChange(); return; }
+    loginView.style.display = 'none';
+    forcePassView.style.display = 'none';
+    portalView.style.display = 'block';
+    hdrTitle.innerText = SESSION.partner.companyName + ' (' + SESSION.partner.partnerId + ')';
+    hdrSub.innerText = (SESSION.member.branchName || SESSION.partner.officeAddress) + ' • ' + SESSION.member.fullName + ' (' + SESSION.member.role + ')';
+    hdrActions.innerHTML = '<a class="btn btn-alt" target="_blank" href="/logistics/' + SESSION.partner.slug + '">Public Booking Link</a> <button class="btn btn-out" onclick="logout()">Sign Out</button>';
+    renderNav();
+    renderOfflineBar();
+    openModule(ACTIVE);
+  } catch (e) { logout(); }
+}
+
+function renderNav() {
+  navBar.innerHTML = MODULES.map(m => '<button class="' + (m === ACTIVE ? 'active' : '') + '" onclick="openModule(\'' + m + '\')">' + m + '</button>').join('');
+}
+
+function renderOfflineBar() {
+  const drafts = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
+  offlineBar.innerHTML = drafts.length
+    ? '<div class="card" style="background:#FFFBEB;border-color:#F59E0B;"><strong>' + drafts.length + ' Offline Order Draft(s) Saved</strong> <button class="btn" style="margin-left:10px;" onclick="syncDrafts()">Sync Now</button></div>'
+    : '';
+}
+
+async function syncDrafts() {
+  const drafts = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
+  if (!drafts.length) return;
+  const res = await api('/orders/sync-drafts', { method: 'POST', body: JSON.stringify({ drafts }) });
+  localStorage.setItem(DRAFT_KEY, '[]');
+  renderOfflineBar();
+  alert('Synced ' + res.syncedCount + ' draft(s).');
+  openModule('All Orders');
+}
+
+function kpi(l, v) { return '<div class="kpi"><div class="val">' + v + '</div><div class="lbl">' + l + '</div></div>'; }
+
+async function openModule(mod) {
+  ACTIVE = mod;
+  renderNav();
+  content.innerHTML = '<div class="card">Loading ' + mod + '...</div>';
+  try {
+    if (mod === 'Dashboard' || mod === 'Financial Reports') {
+      const d = await api('/dashboard?range=month');
+      const k = d.kpis;
+      content.innerHTML = '<div class="grid">' +
+        kpi('Today Orders', k.todayTotalOrders) + kpi('Today Completed', k.todayCompletedDeliveries) +
+        kpi('Pending', k.pendingDeliveries) + kpi('Assigned', k.assignedDeliveries) +
+        kpi('In Transit', k.inTransitDeliveries) + kpi('Failed / Returned', k.failedDeliveries + ' / ' + k.returnedPackages) +
+        kpi('Customers', k.totalCustomers) + kpi('Active / Avail Riders', k.activeRiders + ' / ' + k.availableRiders) +
+        kpi('Branches / Staff', k.totalBranches + ' / ' + k.activeEmployees) +
+        kpi('Delivery Revenue', '₦' + k.totalDeliveryRevenue) + kpi('Collected', '₦' + k.totalCollectedPayments) +
+        kpi('Outstanding', '₦' + k.outstandingCustomerPayments) + kpi('Expenses', '₦' + k.operatingExpenses) +
+        kpi('Platform Fees', '₦' + k.servicePayPlatformFees) + kpi('Est. Profit', '₦' + k.estimatedBusinessProfit) +
+        kpi('Service Credits', '₦' + k.availableServiceCreditBalance) +
+      '</div>';
+    } else if (mod === 'New Delivery') {
+      content.innerHTML = '<div class="card"><h3>Create Delivery Order (Walk-in / Online / Offline Draft)</h3><div class="row">' +
+        '<div><label>Sender Name *</label><input id="oSN"/></div><div><label>Sender Phone *</label><input id="oSP"/></div>' +
+        '<div><label>Sender Address *</label><input id="oSA"/></div><div><label>Pickup State *</label><input id="oPS" value="' + SESSION.partner.state + '"/></div>' +
+        '<div><label>Receiver Name *</label><input id="oRN"/></div><div><label>Receiver Phone *</label><input id="oRP"/></div>' +
+        '<div><label>Receiver Address *</label><input id="oRA"/></div><div><label>Destination State *</label><input id="oDS" value="' + SESSION.partner.state + '"/></div>' +
+        '<div><label>Package Description *</label><input id="oPD"/></div><div><label>Delivery Fee (₦)</label><input id="oPR" type="number" value="2500"/></div>' +
+        '<div><label>Payment Method</label><select id="oPM"><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank Transfer</option><option value="POS">POS</option><option value="CASH_ON_DELIVERY">Cash on Delivery</option></select></div>' +
+        '<div><label>Payment Status</label><select id="oPST"><option value="PAID">Paid</option><option value="UNPAID">Unpaid (Invoice)</option><option value="PART_PAYMENT">Part Payment</option></select></div>' +
+      '</div><button class="btn" onclick="createOrder(false)">Create Confirmed Order</button> <button class="btn btn-out" onclick="createOrder(true)">Save Offline Draft</button></div>';
+    } else if (mod === 'All Orders' || mod === 'Receipts') {
+      const orders = await api('/orders');
+      const pref = getPrinterPrefs();
+      const fmt = pref.paperSize || '80mm';
+      content.innerHTML = '<div class="card"><h3>' + mod + ' (' + orders.length + ') — Default Print Format: ' + fmt.toUpperCase() + '</h3><table><tr><th>Tracking</th><th>Route</th><th>Receiver</th><th>Total / Payment</th><th>Status</th><th>Receipt &amp; Print Actions</th></tr>' +
+        orders.map(o => '<tr><td><strong>' + o.trackingNumber + '</strong></td><td>' + o.pickupState + ' &rarr; ' + o.destinationState + '</td><td>' + o.receiverName + '</td><td>₦' + o.totalAmount + ' (' + o.paymentStatus + ')</td><td><span class="badge">' + o.status + '</span></td><td style="white-space:nowrap;">' +
+          '<button class="btn" onclick="openReceipt(\'' + o._id + '\',\'html\',\'' + fmt + '\')">Print</button> ' +
+          '<button class="btn btn-out" onclick="openReceipt(\'' + o._id + '\',\'pdf\',\'' + fmt + '\')">PDF</button> ' +
+          '<button class="btn btn-out" onclick="openReceipt(\'' + o._id + '\',\'png\',\'' + fmt + '\')">PNG</button> ' +
+          '<button class="btn btn-out" onclick="shareWa(\'' + o.trackingNumber + '\',' + o.totalAmount + ',\'' + o.status + '\')">WhatsApp</button> ' +
+          '<button class="btn btn-out" onclick="copyTrack(\'' + o.trackingNumber + '\')">Copy Link</button>' +
+        '</td></tr>').join('') +
+      '</table></div>';
+    } else if (mod === 'Interstate Network') {
+      const [partners, collabs] = await Promise.all([api('/interstate/discover'), api('/interstate/collaborations')]);
+      content.innerHTML = '<div class="card"><h3>Discover Approved Interstate Logistics Partners (' + partners.length + ')</h3>' +
+        (partners.length ? partners.map(p => '<p><strong>' + p.companyName + '</strong> (' + p.partnerId + ') — ' + p.state + ' / ' + p.lga + ' • Support: ' + p.supportPhone + '</p>').join('') : '<p>No other approved partners available in your search yet.</p>') +
+        '</div><div class="card"><h3>Interstate Collaborations (' + collabs.length + ')</h3>' +
+        (collabs.length ? collabs.map(c => '<p><strong>' + c.collaborationRef + '</strong> • Tracking: ' + c.trackingNumber + ' (' + c.originState + ' &rarr; ' + c.destinationState + ') • Charge: ₦' + c.agreedServiceChargeNgn + ' • <span class="badge">' + c.status + '</span></p>').join('') : '<p>No interstate collaborations yet.</p>') +
+        '</div>';
+    } else if (mod === 'Printer Settings') {
+      const p = getPrinterPrefs();
+      content.innerHTML = '<div class="card"><h3>Physical Receipt Printer Settings</h3>' +
+        '<p style="font-size:13px;color:#4A6357;">Configure thermal (58mm / 80mm) or A4 printing. Supports desktop browser printing, Android System Print (Wi-Fi/USB/Bluetooth print services), and direct PDF/PNG thermal print apps.</p>' +
+        '<div class="row">' +
+          '<div><label>Printer Type</label><select id="prType"><option value="THERMAL_BLUETOOTH"' + (p.printerType==='THERMAL_BLUETOOTH'?' selected':'') + '>Bluetooth Thermal Printer (via Android Print Service)</option><option value="THERMAL_USB"' + (p.printerType==='THERMAL_USB'?' selected':'') + '>USB Thermal Printer</option><option value="WIFI_PRINTER"' + (p.printerType==='WIFI_PRINTER'?' selected':'') + '>Wi-Fi / Network Printer</option><option value="A4_OFFICE"' + (p.printerType==='A4_OFFICE'?' selected':'') + '>A4 Laser / Inkjet Office Printer</option></select></div>' +
+          '<div><label>Paper Size / Receipt Format</label><select id="prSize"><option value="58mm"' + (p.paperSize==='58mm'?' selected':'') + '>58mm Thermal Roll</option><option value="80mm"' + (p.paperSize==='80mm'||!p.paperSize?' selected':'') + '>80mm Thermal Roll</option><option value="a4"' + (p.paperSize==='a4'?' selected':'') + '>A4 Full Page</option></select></div>' +
+          '<div><label>Number of Copies</label><input id="prCopies" type="number" min="1" max="5" value="' + (p.copies || 1) + '"/></div>' +
+          '<div><label>Default Printer Name (Reference)</label><input id="prName" value="' + (p.defaultPrinter || '') + '" placeholder="e.g. Xprinter XP-80C / Sunmi V2"/></div>' +
+        '</div>' +
+        '<button class="btn" onclick="savePrinterPrefs()">Save Printer Settings</button> ' +
+        '<button class="btn btn-alt" onclick="runTestPrint()">Test Print Receipt</button>' +
+      '</div>';
+    } else if (mod === 'Branches') {
+      const rows = await api('/branches');
+      content.innerHTML = '<div class="card"><h3>Branches (' + rows.length + ')</h3>' + rows.map(b => '<p><strong>' + b.branchName + '</strong> (' + b.branchCode + ') — ' + b.address + ', ' + b.lga + ', ' + b.state + ' • Manager: ' + b.managerName + '</p>').join('') + '</div>';
+    } else if (mod === 'Riders') {
+      const rows = await api('/riders');
+      content.innerHTML = '<div class="card"><h3>Riders (' + rows.length + ')</h3>' + rows.map(r => '<p><strong>' + r.fullName + '</strong> (' + r.riderCode + ') — ' + r.phone + ' • ' + r.vehicleType + ' • <span class="badge">' + r.status + '</span></p>').join('') + '</div>';
+    } else if (mod === 'Employees') {
+      const rows = await api('/staff');
+      content.innerHTML = '<div class="card"><h3>Employees (' + rows.length + ')</h3>' + rows.map(s => '<p><strong>' + s.fullName + '</strong> (' + s.email + ') — <span class="badge">' + s.role + '</span></p>').join('') + '</div>';
+    } else if (mod === 'Customers') {
+      const rows = await api('/customers');
+      content.innerHTML = '<div class="card"><h3>Partner Customers (' + rows.length + ')</h3>' + rows.map(c => '<p><strong>' + c.fullName + '</strong> (' + c.phone + ') — Orders: ' + c.totalOrders + ' • Completed: ' + c.completedOrders + ' • Outstanding: ₦' + c.outstandingBalance + '</p>').join('') + '</div>';
+    } else if (mod === 'Pricing') {
+      const rows = await api('/pricing');
+      content.innerHTML = '<div class="card"><h3>Custom Delivery Pricing (' + rows.length + ')</h3>' + (rows.length ? rows.map(p => '<p><strong>' + p.ruleName + '</strong> (' + p.pricingType + ') — Base ₦' + p.basePriceNgn + '</p>').join('') : '<p>No custom pricing rules configured yet.</p>') + '</div>';
+    } else if (mod === 'Expenses') {
+      const rows = await api('/expenses');
+      content.innerHTML = '<div class="card"><h3>Operating Expenses (' + rows.length + ')</h3>' + (rows.length ? rows.map(e => '<p><strong>' + e.title + '</strong> (' + e.category + ') — ₦' + e.amountNgn + '</p>').join('') : '<p>No expenses recorded yet.</p>') + '</div>';
+    } else if (mod === 'Service Credits') {
+      const b = await api('/billing');
+      content.innerHTML = '<div class="card"><h3>ServicePay Platform Service Credits</h3><p>Available Balance: <strong>₦' + b.availableServiceCreditBalance + '</strong> • Outstanding Fees: <strong>₦' + b.outstandingPlatformFees + '</strong> • Trial Ends: <strong>' + (b.trialEndsAt ? new Date(b.trialEndsAt).toDateString() : 'N/A') + '</strong></p></div>';
+    } else if (mod === 'Complaints') {
+      const rows = await api('/complaints');
+      content.innerHTML = '<div class="card"><h3>Complaints (' + rows.length + ')</h3>' + (rows.length ? rows.map(c => '<p><strong>' + c.complaintReference + '</strong> — ' + c.category + ' • ' + c.customerName + ' (<span class="badge">' + c.status + '</span>)</p>').join('') : '<p>No open complaints.</p>') + '</div>';
+    } else if (mod === 'Notifications') {
+      const rows = await api('/notifications');
+      content.innerHTML = '<div class="card"><h3>Notifications (' + rows.length + ')</h3>' + rows.map(n => '<p><strong>' + n.title + '</strong> — ' + n.message + '</p>').join('') + '</div>';
+    } else if (mod === 'Live Tracking') {
+      content.innerHTML = '<div class="card"><h3>Public Tracking URL</h3><p>Share <a target="_blank" href="/track">https://servicepay.ng/track</a> or let customers scan the QR code on their printed receipt.</p></div>';
+    } else if (mod === 'Company Settings') {
+      content.innerHTML = '<div class="card"><h3>Company Profile &amp; Security</h3><p><strong>' + SESSION.partner.companyName + '</strong> • Partner ID: ' + SESSION.partner.partnerId + '<br/>Public Booking URL: <a target="_blank" href="/logistics/' + SESSION.partner.slug + '">https://servicepay.ng/logistics/' + SESSION.partner.slug + '</a></p><button class="btn btn-out" onclick="showForcePasswordChange()">Change My Password</button></div>';
+    } else {
+      content.innerHTML = '<div class="card"><h3>ServicePay Partner Support</h3><p>Contact ServicePay Head Office Support for billing adjustments, credit top-ups, branch limits, or printer setup assistance.</p></div>';
+    }
+  } catch (e) { content.innerHTML = '<div class="err">' + e.message + '</div>'; }
+}
+
+function savePrinterPrefs() {
+  const prefs = { printerType: prType.value, paperSize: prSize.value, copies: Number(prCopies.value || 1), defaultPrinter: prName.value.trim() };
+  localStorage.setItem(PRINTER_KEY, JSON.stringify(prefs));
+  alert('Printer settings saved (' + prefs.paperSize.toUpperCase() + ', ' + prefs.copies + ' copy/copies).');
+}
+
+function runTestPrint() {
+  const p = getPrinterPrefs();
+  const w = window.open('', '_blank', 'width=420,height=600');
+  w.document.write('<html><head><title>Test Print</title><style>@page{size:' + (p.paperSize==='a4'?'A4':(p.paperSize||'80mm')+' auto') + ';margin:2mm;}body{font-family:monospace;color:#000;background:#fff;padding:6px;}</style></head><body><h3>' + SESSION.partner.companyName + '</h3><div>ServicePay Logistics Partner Network</div><hr/><div>TEST PRINT OK</div><div>Format: ' + (p.paperSize || '80mm').toUpperCase() + '</div><div>Printer: ' + (p.defaultPrinter || p.printerType || 'System Print') + '</div><div>Date: ' + new Date().toLocaleString() + '</div><hr/><div>Powered by ServicePay Technology</div><script>window.onload=function(){window.print();};<\/script></body></html>');
+  w.document.close();
+}
+
+async function createOrder(asDraft) {
+  const payload = {
+    senderName: oSN.value, senderPhone: oSP.value, senderAddress: oSA.value, pickupState: oPS.value,
+    receiverName: oRN.value, receiverPhone: oRP.value, receiverAddress: oRA.value, destinationState: oDS.value,
+    packageDescription: oPD.value, deliveryPrice: Number(oPR.value || 0), paymentMethod: oPM.value, paymentStatus: oPST.value,
+    clientDraftId: 'dft-' + Date.now()
+  };
+  if (asDraft || !navigator.onLine) {
+    const drafts = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
+    drafts.push(payload);
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(drafts));
+    renderOfflineBar();
+    alert('Saved locally as an offline draft.');
+    return;
+  }
+  const res = await api('/orders', { method: 'POST', body: JSON.stringify(payload) });
+  alert('Order confirmed! Tracking: ' + res.order.trackingNumber + ' | Delivery OTP: ' + (res.deliveryOtp || 'N/A'));
+  openModule('All Orders');
+}
+
+async function openReceipt(id, kind, fmt) {
+  const p = getPrinterPrefs();
+  const r = await fetch(API_ROOT + '/portal/orders/' + id + '/receipt.' + kind + '?format=' + encodeURIComponent(fmt || p.paperSize || '80mm') + '&copies=' + (p.copies || 1), { headers: { Authorization: 'Bearer ' + TOKEN } });
+  const blob = await r.blob();
+  const url = URL.createObjectURL(blob);
+  window.open(url, '_blank');
+}
+
+function shareWa(code, amount, status) {
+  const txt = encodeURIComponent(SESSION.partner.companyName + '\nTracking: ' + code + '\nStatus: ' + status + '\nAmount: NGN ' + amount + '\nTrack: https://servicepay.ng/track?code=' + encodeURIComponent(code) + '\nPowered by ServicePay Technology');
+  window.open('https://wa.me/?text=' + txt, '_blank');
+}
+
+function copyTrack(code) {
+  const u = 'https://servicepay.ng/track?code=' + encodeURIComponent(code);
+  navigator.clipboard && navigator.clipboard.writeText(u).then(() => alert('Tracking link copied: ' + u));
+}
+
+if (TOKEN) bootPortal();
+</script>
+</body>
+</html>

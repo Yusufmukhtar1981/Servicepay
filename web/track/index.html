@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Track Delivery — ServicePay Logistics Partner Network</title>
+<style>
+:root{--sp-dark:#073B2A;--sp-green:#0B6E4F;--sp-soft:#EBF5F0;--sp-border:#D2E4DA;--sp-ink:#102A1F;--sp-muted:#4A6357;}
+*{box-sizing:border-box;} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#F4F8F6;color:var(--sp-ink);}
+header{background:var(--sp-dark);color:#fff;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+header h1{margin:0;font-size:18px;} .tag{font-size:12px;color:#B7E4C7;}
+.wrap{max-width:920px;margin:24px auto;padding:0 16px 40px;}
+.card{background:#fff;border:1px solid var(--sp-border);border-radius:12px;padding:18px;margin-bottom:16px;box-shadow:0 2px 8px rgba(7,59,42,.04);}
+.btn{background:var(--sp-green);color:#fff;border:none;border-radius:8px;padding:10px 16px;font-weight:600;cursor:pointer;font-size:13.5px;text-decoration:none;display:inline-block;}
+.btn-alt{background:#1F4F3C;} input{width:100%;padding:10px;border:1px solid var(--sp-border);border-radius:8px;font-size:14px;}
+.badge{display:inline-block;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:var(--sp-soft);color:var(--sp-green);}
+.err{background:#FEE2E2;color:#991B1B;padding:12px;border-radius:8px;font-size:13px;}
+.timeline{border-left:3px solid var(--sp-green);padding-left:14px;margin:14px 0;} .step{margin-bottom:12px;}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>ServicePay Public Delivery Tracking</h1><div class="tag">ServicePay Logistics Partner Network • Your Business. Our Technology.</div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;"><a class="btn btn-alt" href="/">ServicePay Home</a><a class="btn btn-alt" href="/partners">Partner Login</a><a class="btn" href="/become-a-logistics-partner">Become a Partner</a></div>
+</header>
+<div class="wrap">
+  <div class="card">
+    <label for="code" style="font-size:13px;font-weight:600;color:#4A6357;display:block;margin-bottom:6px;">Enter Tracking Number (or scan the QR code on your receipt)</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <input id="code" style="flex:1;min-width:220px;" placeholder="e.g. SPL-..." />
+      <button class="btn" onclick="lookup()">Track Package</button>
+    </div>
+  </div>
+  <div id="out"></div>
+</div>
+<script>
+const API = 'https://api.servicepay.ng/api/logistics-partners';
+const params = new URLSearchParams(location.search);
+if (params.get('code')) { document.getElementById('code').value = params.get('code'); setTimeout(lookup, 80); }
+async function lookup() {
+  const code = document.getElementById('code').value.trim();
+  const out = document.getElementById('out');
+  if (!code) return;
+  out.innerHTML = '<div class="card">Searching shipment...</div>';
+  try {
+    const r = await fetch(API + '/public/track/' + encodeURIComponent(code));
+    const j = await r.json();
+    if (!r.ok || !j.success) { out.innerHTML = '<div class="err">' + (j.message || 'Tracking number not found.') + '</div>'; return; }
+    const d = j.data;
+    out.innerHTML = '<div class="card">' +
+      '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">' +
+        '<div><h2 style="margin:0;color:#073B2A;">' + d.partnerCompanyName + '</h2><div style="font-size:13px;color:#4A6357;">Tracking: <strong>' + d.trackingNumber + '</strong> • Support: ' + (d.partnerSupportPhone || 'N/A') + '</div></div>' +
+        '<span class="badge">' + d.currentStatus + '</span>' +
+      '</div>' +
+      '<p style="font-size:13.5px;">Route: <strong>' + d.originState + ' &rarr; ' + d.destinationState + '</strong> • Type: ' + d.deliveryType + ' • Proof of Delivery: <strong>' + d.proofOfDeliveryStatus + '</strong></p>' +
+      '<div class="timeline">' + (d.timeline || []).map(t => '<div class="step"><strong>' + t.status + '</strong><div style="font-size:12px;color:#4A6357;">' + new Date(t.timestamp).toLocaleString() + (t.note ? ' — ' + t.note : '') + '</div></div>').join('') + '</div>' +
+      '<div style="font-size:12px;color:#4A6357;margin-top:8px;">Customer Privacy Protected • ' + d.poweredBy + '</div>' +
+    '</div>';
+  } catch (e) { out.innerHTML = '<div class="err">Unable to reach tracking server. Please try again.</div>'; }
+}
+</script>
+</body>
+</html>

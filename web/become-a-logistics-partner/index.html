@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Become a Logistics Partner — ServicePay</title>
+<style>
+:root{--sp-dark:#073B2A;--sp-green:#0B6E4F;--sp-border:#D2E4DA;--sp-ink:#102A1F;--sp-muted:#4A6357;}
+*{box-sizing:border-box;} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#F4F8F6;color:var(--sp-ink);}
+header{background:var(--sp-dark);color:#fff;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
+header h1{margin:0;font-size:18px;} .tag{font-size:12px;color:#B7E4C7;}
+.wrap{max-width:980px;margin:24px auto;padding:0 16px 40px;}
+.card{background:#fff;border:1px solid var(--sp-border);border-radius:12px;padding:20px;margin-bottom:16px;box-shadow:0 2px 8px rgba(7,59,42,.04);}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;}
+label{font-size:12.5px;font-weight:600;color:var(--sp-muted);display:block;}
+input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--sp-border);border-radius:8px;font-size:13.5px;margin-top:4px;margin-bottom:10px;}
+.btn{background:var(--sp-green);color:#fff;border:none;border-radius:8px;padding:10px 18px;font-weight:600;cursor:pointer;font-size:14px;text-decoration:none;display:inline-block;}
+.btn:disabled{opacity:.55;cursor:not-allowed;} .btn-alt{background:#1F4F3C;}
+.err{background:#FEE2E2;color:#991B1B;padding:12px;border-radius:8px;margin-bottom:12px;font-size:13px;}
+.ok{background:#DCFCE7;color:#166534;padding:12px;border-radius:8px;margin-bottom:12px;font-size:13px;}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Become a Logistics Partner</h1><div class="tag">ServicePay Logistics Partner Network • Your Business. Our Technology.</div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;"><a class="btn btn-alt" href="/">ServicePay Home</a><a class="btn btn-alt" href="/track">Track Delivery</a><a class="btn" href="/partners">Partner Login</a></div>
+</header>
+<div class="wrap">
+  <div id="statusBanner"></div>
+  <div class="card">
+    <h2 style="margin-top:0;color:#073B2A;">Logistics Company Application</h2>
+    <p style="font-size:13px;color:#4A6357;">Run your courier or delivery business with your own company identity, branches, riders, customers, and delivery pricing powered by ServicePay technology. Independent partners remain responsible for their own delivery operations and applicable regulatory licences. Head Office approval is required for public applications.</p>
+    <div class="row">
+      <div><label>Company Name *</label><input id="companyName" required/></div>
+      <div><label>CAC Registration Number</label><input id="cacRegistrationNumber"/></div>
+      <div><label>Courier / Logistics Licence Details</label><input id="courierLicenceDetails"/></div>
+      <div><label>Company Logo (PNG/JPG)</label><input id="logoFile" type="file" accept="image/*"/></div>
+      <div><label>Business Registration Document (PDF/JPG/PNG)</label><input id="docFile" type="file" accept=".pdf,image/*"/></div>
+      <div><label>Owner Full Name *</label><input id="ownerFullName" required/></div>
+      <div><label>Owner Phone Number *</label><input id="ownerPhone" required/></div>
+      <div><label>Company Email Address *</label><input id="email" type="email" required/></div>
+      <div><label>Company Support Phone *</label><input id="supportPhone"/></div>
+      <div><label>Office Address *</label><input id="officeAddress" required/></div>
+      <div><label>State *</label><input id="state" placeholder="e.g. Lagos, Kano, FCT" required/></div>
+      <div><label>Local Government Area (LGA) *</label><input id="lga" required/></div>
+      <div><label>Business Coverage Areas (comma separated)</label><input id="coverageAreas" placeholder="Lagos, Ogun, Oyo"/></div>
+      <div><label>Number of Branches</label><input id="declaredBranchCount" type="number" value="1" min="1"/></div>
+      <div><label>Number of Riders</label><input id="declaredRiderCount" type="number" value="2" min="0"/></div>
+      <div><label>Bank Name</label><input id="bankName"/></div>
+      <div><label>Account Number</label><input id="accountNumber"/></div>
+      <div><label>Account Name</label><input id="accountName"/></div>
+    </div>
+    <div class="card" style="background:#F8FBF9;font-size:12px;white-space:pre-wrap;" id="agreementBox">Loading partnership agreement & privacy notice...</div>
+    <label style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
+      <input id="agree" type="checkbox" style="width:auto;margin:0;"/>
+      I accept the ServicePay Logistics Partner Agreement and Privacy Notice, and confirm our company maintains applicable business and courier authorizations.
+    </label>
+    <div id="msg"></div>
+    <button class="btn" id="submitBtn" onclick="submitApp()">Submit Partner Application</button>
+  </div>
+</div>
+<script>
+const API = 'https://api.servicepay.ng/api/logistics-partners';
+let logoDataUrl = '', docData = null;
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || ''));
+    r.onerror = reject;
+    r.readAsDataURL(file);
+  });
+}
+
+document.getElementById('logoFile').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (f && f.size <= 1024 * 1024) logoDataUrl = await readFileAsDataUrl(f);
+});
+document.getElementById('docFile').addEventListener('change', async (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (f && f.size <= 2 * 1024 * 1024) docData = { docType: 'BUSINESS_REGISTRATION', fileName: f.name, url: await readFileAsDataUrl(f) };
+});
+
+fetch(API + '/public/config').then(r => r.json()).then(j => {
+  const c = j.data || {};
+  document.getElementById('agreementBox').innerText = (c.partnershipAgreementTemplate || '') + '\n\n' + (c.privacyNoticeTemplate || '');
+  if (!c.publicOnboardingEnabled) {
+    document.getElementById('statusBanner').innerHTML = '<div class="err">Public partner registration is currently paused by ServicePay Head Office.</div>';
+    document.getElementById('submitBtn').disabled = true;
+  }
+}).catch(() => {});
+
+async function submitApp() {
+  const msg = document.getElementById('msg');
+  msg.innerHTML = '';
+  const btn = document.getElementById('submitBtn');
+  btn.disabled = true;
+  try {
+    const payload = {
+      companyName: companyName.value.trim(),
+      cacRegistrationNumber: cacRegistrationNumber.value.trim(),
+      courierLicenceDetails: courierLicenceDetails.value.trim(),
+      companyLogoUrl: logoDataUrl,
+      registrationDocuments: docData ? [docData] : [],
+      ownerFullName: ownerFullName.value.trim(),
+      ownerPhone: ownerPhone.value.trim(),
+      email: email.value.trim(),
+      supportPhone: supportPhone.value.trim() || ownerPhone.value.trim(),
+      officeAddress: officeAddress.value.trim(),
+      state: state.value.trim(),
+      lga: lga.value.trim(),
+      coverageAreas: coverageAreas.value.trim(),
+      declaredBranchCount: Number(declaredBranchCount.value || 1),
+      declaredRiderCount: Number(declaredRiderCount.value || 0),
+      bankAccount: { bankName: bankName.value.trim(), accountNumber: accountNumber.value.trim(), accountName: accountName.value.trim() },
+      partnershipAgreementAccepted: agree.checked,
+      privacyConsentAccepted: agree.checked,
+    };
+    const r = await fetch(API + '/public/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const j = await r.json();
+    if (!r.ok || !j.success) { msg.innerHTML = '<div class="err">' + (j.message || 'Application failed.') + '</div>'; btn.disabled = false; return; }
+    msg.innerHTML = '<div class="ok">Application submitted successfully! Your Partner ID is <strong>' + j.data.partner.partnerId + '</strong> (Status: <strong>PENDING_REVIEW</strong>). ServicePay Head Office will review and issue your temporary login credentials upon approval.</div>';
+  } catch (e) {
+    msg.innerHTML = '<div class="err">Network error submitting application. Please retry.</div>';
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
