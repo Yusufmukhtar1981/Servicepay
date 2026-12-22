@@ -786,7 +786,7 @@ class _LoginScreenState extends State<LoginScreen> {
               Icon(
                 Icons.hub_rounded,
                 size: 16,
-                color: ServicePayColors.brand,
+                color: ServicePayColors.accent,
               ),
               SizedBox(width: 6),
               Flexible(
@@ -847,11 +847,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       'Partner Login',
                     ),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: ServicePayColors.brand,
+                      foregroundColor: ServicePayColors.accent,
                       backgroundColor: ServicePayColors.surface,
                       side: const BorderSide(
                         color: ServicePayColors.brand,
-                        width: 1.25,
+                        width: 1.4,
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       shape: RoundedRectangleBorder(
@@ -883,11 +883,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       'Track Delivery',
                     ),
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: ServicePayColors.brand,
+                      foregroundColor: ServicePayColors.accent,
                       backgroundColor: ServicePayColors.surface,
                       side: const BorderSide(
                         color: ServicePayColors.brand,
-                        width: 1.25,
+                        width: 1.4,
                       ),
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       shape: RoundedRectangleBorder(
