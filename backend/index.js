@@ -331,6 +331,8 @@ app.use(
 app.use("/api/delivery-center", deliveryCenterRoutes);
 app.use("/api/sdde", require("./routes/sdde.routes"));
 app.use("/api/v1/sdde", require("./routes/sddeReseller.routes"));
+app.use("/api/logistics-partners", require("./routes/logisticsPartner.routes"));
+app.use("/", require("./routes/logisticsPartnerPages.routes"));
 
 app.use(
   "/api/notifications",
