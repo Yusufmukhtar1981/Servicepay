@@ -10,7 +10,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'forgot_password_screen.dart';
 import 'login_routing.dart';
-import 'email_security_code_dialog.dart';
 import 'register_screen.dart';
 import 'servicepay_theme.dart';
 import 'services/biometric_auth_service.dart';
@@ -18,7 +17,6 @@ import 'services/api_service.dart';
 import 'services/session_store.dart';
 import 'services/login_identifier.dart';
 import 'services/transaction_authorization_service.dart';
-import 'services/progressive_login_validation.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -26,13 +24,11 @@ class LoginScreen extends StatefulWidget {
     this.biometricService,
     this.returnToCaller = false,
     this.expectedCustomerId,
-    this.progressiveLoginResponse,
     this.externalUrlLauncher,
   });
   final BiometricAuthService? biometricService;
   final bool returnToCaller;
   final String? expectedCustomerId;
-  final String? progressiveLoginResponse;
   final Future<bool> Function(Uri uri)? externalUrlLauncher;
 
   static final Uri becomeLogisticsPartnerUri =
@@ -58,7 +54,6 @@ class _LoginScreenState extends State<LoginScreen> {
   bool hidePassword = true;
   bool isLoading = false;
   bool biometricAvailable = false;
-  bool get _allowsBiometricSignIn => !widget.returnToCaller;
   late final BiometricAuthService _biometrics =
       widget.biometricService ?? BiometricAuthService();
 
@@ -72,15 +67,9 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.progressiveLoginResponse != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(login(progressiveResponse: widget.progressiveLoginResponse));
-      });
-    }
     // Presentation only: the sign-in surface always uses the customer theme.
     ServicePayThemeSelection.select(ServicePayThemeAudience.customer);
     () async {
-      if (!_allowsBiometricSignIn) return;
       if (!await BiometricAuthService.hasEnrollmentMarker()) return;
       final available =
           await _biometrics.isSupported() && await _biometrics.isEnrolled();
@@ -89,24 +78,18 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _biometricLogin() async {
-    if (isLoading || !_allowsBiometricSignIn) return;
+    if (isLoading) return;
     setState(() => isLoading = true);
     try {
       final result = await _biometrics.login();
       if (result == null) {
-        showMessage(_biometrics.lastErrorMessage ??
-            'Biometric sign-in was cancelled or is unavailable. '
-                'Try again or use your password.');
+        showMessage('Biometric sign in was cancelled or is unavailable.');
         return;
       }
       // Keep profile/session state identical to a password login. In
       // particular, role routing alone must never leave stale customer data
       // in local storage after a biometric account switch.
-      await saveLoginData(result.token, result.user,
-          refreshToken: result.refreshToken);
-      // Hydrate transaction biometric state in the background so enabled
-      // transaction approvals are ready immediately after restart.
-      unawaited(TransactionAuthorizationService.hydrateForSession(result.token));
+      await saveLoginData(result.token, result.user);
       final role = loginRoleFromResponse(result.user, result.user);
       if (mounted) {
         Navigator.pushAndRemoveUntil(
@@ -323,9 +306,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> saveLoginData(
     String token,
-    Map<String, dynamic> user, {
-    String? refreshToken,
-  }) async {
+    Map<String, dynamic> user,
+  ) async {
     if (token.trim().isEmpty) {
       throw Exception(
         'Login token was not received.',
@@ -336,7 +318,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     await clearOldLoginData(prefs);
 
-    await SessionStore.writeSession(token, refreshToken: refreshToken);
+    await SessionStore.writeToken(token);
 
     await prefs.setString(
       'user_id',
@@ -494,9 +476,9 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Future<void> login({String? progressiveResponse}) async {
+  Future<void> login() async {
     if (isLoading) return;
-    if (progressiveResponse == null && !validateFields()) {
+    if (!validateFields()) {
       return;
     }
 
@@ -509,12 +491,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final Uri endpoint = Uri.parse('$baseUrl/auth/login');
 
-      final handoff = progressiveResponse == null
-          ? null
-          : jsonDecode(progressiveResponse) as Map<String, dynamic>;
-      final http.Response response = handoff != null
-          ? http.Response(handoff['body'] as String, handoff['status'] as int)
-          : await http
+      final http.Response response = await http
           .post(
             endpoint,
             headers: const {
@@ -554,27 +531,11 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      var result = Map<String, dynamic>.from(
+      final Map<String, dynamic> result = Map<String, dynamic>.from(
         decodedResponse,
       );
 
-      if (response.statusCode == 428 &&
-          result['code'] == 'LOGIN_EMAIL_OTP_REQUIRED' &&
-          result['challenge'] is String) {
-        if (!mounted) return;
-        final challenge = result['challenge'] as String;
-        passwordController.clear();
-        final verified = await showEmailSecurityCodeDialog(context, verify: (code) async {
-          final reply = await http.post(
-            Uri.parse('$baseUrl/auth/login/email-code'),
-            headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
-            body: jsonEncode({'challenge': challenge, 'code': code}),
-          ).timeout(const Duration(seconds: 20));
-          return Map<String, dynamic>.from(jsonDecode(reply.body) as Map);
-        });
-        if (verified == null || !mounted) return;
-        result = verified;
-      } else if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode < 200 || response.statusCode >= 300) {
         final String serverMessage = result['message']?.toString().trim() ?? '';
 
         showMessage(
@@ -653,25 +614,13 @@ class _LoginScreenState extends State<LoginScreen> {
                       widget.expectedCustomerId))) {
         throw Exception('Sign in with the same customer account to continue.');
       }
-      if (progressiveResponse != null) {
-        await validateProgressiveLogin(token: token, user: user);
-        if (!mounted) return;
-        final persisted = await SessionStore.writeSessionVerified(token,
-            refreshToken: result['refreshToken'] is String
-                ? result['refreshToken'] as String
-                : null);
-        if (!persisted) {
-          await SessionStore.clear();
-          throw Exception('Secure sign-in storage is unavailable. Please try signing in again.');
-        }
-      }
       await saveLoginData(
         token,
         user,
-        refreshToken:
-            result['refreshToken'] is String ? result['refreshToken'] : null,
       );
-      unawaited(TransactionAuthorizationService.hydrateForSession(token));
+      await SessionStore.writeSession(token,
+          refreshToken:
+              result['refreshToken'] is String ? result['refreshToken'] : null);
 
       if (!mounted) {
         return;
@@ -710,10 +659,7 @@ class _LoginScreenState extends State<LoginScreen> {
     } on http.ClientException catch (error) {
       showMessage(ApiService.formatNetworkError(error));
     } catch (error) {
-      debugPrint(
-        'Login error: $error',
-      );
-
+      debugPrint('Login error: $error');
       showMessage(ApiService.formatNetworkError(error));
     } finally {
       if (mounted) {
@@ -798,8 +744,6 @@ class _LoginScreenState extends State<LoginScreen> {
           opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
         }
       } else {
-        // Android / mobile: prefer secure in-app browser (Chrome Custom Tabs)
-        // so the hardware/system back button returns directly to LoginScreen.
         opened = await launchUrl(
           uri,
           mode: LaunchMode.inAppBrowserView,
