@@ -9,6 +9,7 @@ import '../services/session_store.dart';
 import '../widgets/delivery_document_dialog.dart';
 import 'delivery_manager_api.dart';
 import 'delivery_manager_riders_widgets.dart';
+import 'delivery_manager_support_pricing_widgets.dart';
 
 class DeliveryManagerDashboardScreen extends StatefulWidget {
   const DeliveryManagerDashboardScreen({
@@ -47,6 +48,8 @@ class _DeliveryManagerDashboardScreenState
   List<Map<String, dynamic>> _expenses = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _reconciliations = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _complaints = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _quotations = <Map<String, dynamic>>[];
+  List<Map<String, dynamic>> _supportTickets = <Map<String, dynamic>>[];
   List<Map<String, dynamic>> _auditLogs = <Map<String, dynamic>>[];
   Map<String, dynamic> _analytics = <String, dynamic>{};
   Map<String, dynamic> _pricing = <String, dynamic>{};
@@ -120,6 +123,8 @@ class _DeliveryManagerDashboardScreenState
         _api.getComplaints(),
         _api.getPricingOverview(),
         _api.getAuditLogs(),
+        _api.getQuotations(),
+        _api.getSupportTickets(),
       ]);
       if (!mounted) return;
       final Map<String, dynamic> ordersPayload = Map<String, dynamic>.from(results[1] as Map);
@@ -136,6 +141,8 @@ class _DeliveryManagerDashboardScreenState
         _complaints = List<Map<String, dynamic>>.from(results[6] as List);
         _pricing = Map<String, dynamic>.from(results[7] as Map);
         _auditLogs = List<Map<String, dynamic>>.from(results[8] as List);
+        _quotations = List<Map<String, dynamic>>.from(results[9] as List);
+        _supportTickets = List<Map<String, dynamic>>.from(results[10] as List);
       });
     } catch (e) {
       if (!mounted) return;
@@ -1095,61 +1102,90 @@ class _DeliveryManagerDashboardScreenState
   }
 
   Widget _buildSupportTab() {
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: <Widget>[
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                const Text('Delivery Pricing & Quotations Overview', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                const SizedBox(height: 6),
-                Text('Intra-state Standard Fee: ${_naira(_pricing['intraStateStandardFee'] ?? 0)}'),
-                Text('Supported Pricing Models: ${(_pricing['pricingModelsSupported'] as List? ?? const <dynamic>[]).join(', ')}'),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text('Customer Complaints (${_complaints.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                if (_complaints.isEmpty) const Padding(padding: EdgeInsets.only(top: 6), child: Text('No complaints recorded.')),
-                for (final Map<String, dynamic> c in _complaints.take(15))
-                  ListTile(
-                    dense: true,
-                    title: Text('${c['trackingNumber'] ?? ''} — ${c['category'] ?? ''} (${c['status']})'),
-                    subtitle: Text('${c['description'] ?? ''}'),
+    final Map<String, dynamic> identity = Map<String, dynamic>.from(
+      _dashboard['identity'] as Map? ?? const <String, dynamic>{},
+    );
+    final dynamic rawOffice = _dashboard['assignedOffice'] ?? identity['office'];
+    final Map<String, dynamic>? assignedOffice = rawOffice is Map
+        ? Map<String, dynamic>.from(rawOffice)
+        : null;
+    return DeliveryManagerSupportPricingTab(
+      api: _api,
+      pricing: _pricing,
+      quotations: _quotations,
+      complaints: _complaints,
+      supportTickets: _supportTickets,
+      auditLogs: _auditLogs,
+      orders: _orders,
+      assignedOffice: assignedOffice,
+      onRefresh: _loadAll,
+      onMessage: _snack,
+    );
+  }
+
+  Widget _buildOfficeIdentityBanner() {
+    final Map<String, dynamic> office = Map<String, dynamic>.from(
+      _dashboard['assignedOffice'] as Map? ?? const <String, dynamic>{},
+    );
+    final Map<String, dynamic> mgr = Map<String, dynamic>.from(
+      _dashboard['managerProfile'] as Map? ?? const <String, dynamic>{},
+    );
+    if (office.isEmpty && mgr.isEmpty) return const SizedBox.shrink();
+    final String officeName = '${office['name'] ?? 'Unassigned Delivery Office'}';
+    final String officeCode = '${office['officeCode'] ?? 'N/A'}';
+    final String managerName = '${mgr['fullName'] ?? mgr['name'] ?? 'Delivery Manager'}';
+    final String address = '${office['address'] ?? 'Address not configured'}';
+    final String stateLga = <String>[
+      if ('${office['lga'] ?? ''}'.trim().isNotEmpty) '${office['lga']}',
+      if ('${office['state'] ?? ''}'.trim().isNotEmpty) '${office['state']}',
+    ].join(', ');
+    final String status = '${office['status'] ?? (office.isEmpty ? 'UNASSIGNED' : 'ACTIVE')}'.toUpperCase();
+    final bool isActive = status == 'ACTIVE';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: const BoxDecoration(
+        color: _brandDark,
+        border: Border(bottom: BorderSide(color: Color(0x33B7E4C7))),
+      ),
+      child: Wrap(
+        spacing: 16,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: <Widget>[
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  const Icon(Icons.store_mall_directory_outlined, color: Color(0xFFB7E4C7), size: 18),
+                  Text(
+                    '$officeName ($officeCode)',
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 14.5),
                   ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text('Office Delivery Audit Log (${_auditLogs.length})', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                for (final Map<String, dynamic> a in _auditLogs.take(15))
-                  ListTile(
-                    dense: true,
-                    title: Text('${a['action']} — ${a['summary'] ?? ''}'),
-                    subtitle: Text('${a['createdAt'] ?? ''}'),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: isActive ? const Color(0xFF1B8A5A) : Colors.orange.shade800,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(status, style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
                   ),
-              ],
-            ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                'Manager: $managerName • ${stateLga.isNotEmpty ? '$stateLga • ' : ''}$address',
+                style: const TextStyle(color: Color(0xFFD8F3DC), fontSize: 12),
+              ),
+            ],
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -1205,15 +1241,22 @@ class _DeliveryManagerDashboardScreenState
                     ),
                   ),
                 )
-              : TabBarView(
-                  controller: _tabController,
+              : Column(
                   children: <Widget>[
-                    _buildOverviewTab(),
-                    _buildOrdersTab(),
-                    _buildRidersTab(),
-                    _buildFinancialsTab(),
-                    _buildReportsTab(),
-                    _buildSupportTab(),
+                    _buildOfficeIdentityBanner(),
+                    Expanded(
+                      child: TabBarView(
+                        controller: _tabController,
+                        children: <Widget>[
+                          _buildOverviewTab(),
+                          _buildOrdersTab(),
+                          _buildRidersTab(),
+                          _buildFinancialsTab(),
+                          _buildReportsTab(),
+                          _buildSupportTab(),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
     );

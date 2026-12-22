@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -62,12 +63,82 @@ class DeliveryManagerRidersTab extends StatefulWidget {
 
 class _DeliveryManagerRidersTabState extends State<DeliveryManagerRidersTab> {
   final TextEditingController _searchCtrl = TextEditingController();
+  Timer? _debounce;
   String _search = '';
+  bool _searching = false;
+  List<Map<String, dynamic>>? _serverSearchResults;
+  DateTimeRange? _customRange;
+
+  @override
+  void didUpdateWidget(covariant DeliveryManagerRidersTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.riders != widget.riders && _search.isEmpty && _customRange == null) {
+      _serverSearchResults = null;
+    }
+  }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _runServerSearch() async {
+    if (!mounted) return;
+    setState(() => _searching = true);
+    try {
+      final String? startStr = _customRange?.start.toIso8601String().substring(0, 10);
+      final String? endStr = _customRange?.end.toIso8601String().substring(0, 10);
+      final List<Map<String, dynamic>> rows = await widget.api.getRiders(
+        period: _customRange != null ? 'custom' : widget.period,
+        search: _search,
+        startDate: startStr,
+        endDate: endStr,
+      );
+      if (mounted) {
+        setState(() => _serverSearchResults = rows);
+      }
+    } catch (e) {
+      widget.onMessage(e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  void _onSearchChanged(String raw) {
+    final String trimmed = raw.trim();
+    setState(() => _search = trimmed);
+    _debounce?.cancel();
+    if (trimmed.isEmpty && _customRange == null) {
+      setState(() => _serverSearchResults = null);
+      return;
+    }
+    _debounce = Timer(const Duration(milliseconds: 350), _runServerSearch);
+  }
+
+  void _clearSearch() {
+    _debounce?.cancel();
+    _searchCtrl.clear();
+    setState(() {
+      _search = '';
+      if (_customRange == null) _serverSearchResults = null;
+    });
+    if (_customRange != null) _runServerSearch();
+  }
+
+  Future<void> _pickCustomRange() async {
+    final DateTime now = DateTime.now();
+    final DateTimeRange? picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(now.year - 3),
+      lastDate: now,
+      initialDateRange: _customRange ?? DateTimeRange(start: now.subtract(const Duration(days: 14)), end: now),
+    );
+    if (picked != null) {
+      setState(() => _customRange = picked);
+      await _runServerSearch();
+    }
   }
 
   bool get _hasOffice => widget.assignedOffice != null && widget.assignedOffice!.isNotEmpty;
@@ -530,10 +601,12 @@ class _DeliveryManagerRidersTabState extends State<DeliveryManagerRidersTab> {
 
   @override
   Widget build(BuildContext context) {
-    final List<Map<String, dynamic>> filtered = _search.isEmpty
-        ? widget.riders
-        : widget.riders.where((r) {
-            final String hay = '${r['fullName']} ${r['phone']} ${r['riderId']} ${r['plateNumber']} ${r['operationalLocation']}'.toLowerCase();
+    final List<Map<String, dynamic>> sourceList = _serverSearchResults ?? widget.riders;
+    final List<Map<String, dynamic>> filtered = _serverSearchResults != null || _search.isEmpty
+        ? sourceList
+        : sourceList.where((r) {
+            final Map<String, dynamic> profile = Map<String, dynamic>.from(r['riderProfile'] as Map? ?? const <String, dynamic>{});
+            final String hay = '${r['fullName']} ${r['name']} ${r['phone']} ${r['email']} ${r['riderId']} ${r['plateNumber']} ${profile['motorcyclePlate']} ${r['operationalLocation']}'.toLowerCase();
             return hay.contains(_search.toLowerCase());
           }).toList();
 
@@ -585,10 +658,10 @@ class _DeliveryManagerRidersTabState extends State<DeliveryManagerRidersTab> {
               label: const Text('Link Existing Account'),
             ),
             SizedBox(
-              width: 165,
+              width: 175,
               child: DropdownButtonFormField<String>(
                 // ignore: deprecated_member_use
-                value: widget.period,
+                value: _customRange != null ? 'custom' : widget.period,
                 isDense: true,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Performance', border: OutlineInputBorder()),
@@ -597,27 +670,72 @@ class _DeliveryManagerRidersTabState extends State<DeliveryManagerRidersTab> {
                   DropdownMenuItem(value: 'weekly', child: Text('Weekly')),
                   DropdownMenuItem(value: 'monthly', child: Text('Monthly')),
                   DropdownMenuItem(value: 'yearly', child: Text('Yearly')),
+                  DropdownMenuItem(value: 'custom', child: Text('Custom Range...')),
                 ],
-                onChanged: (v) {
-                  if (v != null) widget.onPeriodChanged(v);
+                onChanged: (v) async {
+                  if (v == 'custom') {
+                    await _pickCustomRange();
+                  } else if (v != null) {
+                    setState(() => _customRange = null);
+                    widget.onPeriodChanged(v);
+                    if (_search.isNotEmpty) {
+                      await _runServerSearch();
+                    }
+                  }
                 },
               ),
             ),
             SizedBox(
-              width: 220,
+              width: 280,
               child: TextField(
                 controller: _searchCtrl,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  prefixIcon: Icon(Icons.search, size: 18),
-                  hintText: 'Search rider name, ID, plate...',
-                  border: OutlineInputBorder(),
+                  prefixIcon: _searching
+                      ? const Padding(
+                          padding: EdgeInsets.all(10),
+                          child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: _spGreen)),
+                        )
+                      : const Icon(Icons.search, size: 18),
+                  suffixIcon: _search.isNotEmpty
+                      ? IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.close, size: 18),
+                          onPressed: _clearSearch,
+                        )
+                      : null,
+                  hintText: 'Search name, phone, email, ID, plate...',
+                  border: const OutlineInputBorder(),
                 ),
-                onChanged: (v) => setState(() => _search = v.trim()),
+                onChanged: _onSearchChanged,
+                onSubmitted: (_) => _runServerSearch(),
               ),
             ),
           ],
         ),
+        if (_customRange != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                Chip(
+                  label: Text(
+                    'Custom: ${_customRange!.start.toIso8601String().substring(0, 10)} to ${_customRange!.end.toIso8601String().substring(0, 10)}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  onDeleted: () {
+                    setState(() {
+                      _customRange = null;
+                      if (_search.isEmpty) _serverSearchResults = null;
+                    });
+                    if (_search.isNotEmpty) _runServerSearch();
+                  },
+                ),
+              ],
+            ),
+          ),
         const SizedBox(height: 14),
         if (filtered.isEmpty)
           Card(
@@ -625,14 +743,24 @@ class _DeliveryManagerRidersTabState extends State<DeliveryManagerRidersTab> {
               padding: const EdgeInsets.all(24),
               child: Column(
                 children: <Widget>[
-                  const Icon(Icons.two_wheeler, size: 42, color: _spGreen),
+                  Icon(_search.isNotEmpty ? Icons.search_off : Icons.two_wheeler, size: 42, color: _spGreen),
                   const SizedBox(height: 8),
                   Text(
-                    _hasOffice
-                        ? 'No delivery riders assigned to your office yet. Tap "+ Create New Rider" above to register your first rider.'
-                        : 'Head Office must assign a Delivery Office before riders can be registered.',
+                    _search.isNotEmpty
+                        ? 'No riders in your office matched "$_search".'
+                        : (_hasOffice
+                            ? 'No delivery riders assigned to your office yet. Tap "+ Create New Rider" above to register your first rider.'
+                            : 'Head Office must assign a Delivery Office before riders can be registered.'),
                     textAlign: TextAlign.center,
                   ),
+                  if (_search.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: _clearSearch,
+                      icon: const Icon(Icons.clear, size: 16),
+                      label: const Text('Clear Search'),
+                    ),
+                  ],
                 ],
               ),
             ),

@@ -245,9 +245,16 @@ class DeliveryManagerApi {
     return res.body;
   }
 
-  Future<List<Map<String, dynamic>>> getRiders({String period = 'monthly', String search = ''}) async {
+  Future<List<Map<String, dynamic>>> getRiders({
+    String period = 'monthly',
+    String search = '',
+    String? startDate,
+    String? endDate,
+  }) async {
     final Map<String, String> q = <String, String>{'period': period};
     if (search.trim().isNotEmpty) q['search'] = search.trim();
+    if (startDate != null && startDate.isNotEmpty) q['startDate'] = startDate;
+    if (endDate != null && endDate.isNotEmpty) q['endDate'] = endDate;
     final http.Response res = await _client.get(_uri('/riders', q), headers: await _headers()).timeout(requestTimeout);
     final dynamic data = _decode(res);
     return data is List ? data.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList() : <Map<String, dynamic>>[];
@@ -338,6 +345,60 @@ class DeliveryManagerApi {
 
   Future<Map<String, dynamic>> getPricingOverview() async {
     final http.Response res = await _client.get(_uri('/pricing'), headers: await _headers()).timeout(requestTimeout);
+    return Map<String, dynamic>.from(_decode(res) as Map);
+  }
+
+  Future<Map<String, dynamic>> calculatePrice(Map<String, dynamic> payload) async {
+    final http.Response res = await _client
+        .post(_uri('/pricing/calculate'), headers: await _headers(), body: jsonEncode(payload))
+        .timeout(requestTimeout);
+    return Map<String, dynamic>.from(_decode(res) as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> getQuotations() async {
+    final http.Response res = await _client.get(_uri('/quotations'), headers: await _headers()).timeout(requestTimeout);
+    final dynamic data = _decode(res);
+    return data is List ? data.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList() : <Map<String, dynamic>>[];
+  }
+
+  Future<Map<String, dynamic>> createQuotation(Map<String, dynamic> payload) async {
+    final http.Response res = await _client
+        .post(_uri('/quotations'), headers: await _headers(), body: jsonEncode(payload))
+        .timeout(requestTimeout);
+    return Map<String, dynamic>.from(_decode(res) as Map);
+  }
+
+  Future<Map<String, dynamic>> convertQuotation(String quotationId, Map<String, dynamic> payload) async {
+    final http.Response res = await _client
+        .post(_uri('/quotations/$quotationId/convert'), headers: await _headers(), body: jsonEncode(payload))
+        .timeout(requestTimeout);
+    return Map<String, dynamic>.from(_decode(res) as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> getSupportTickets() async {
+    final http.Response res = await _client.get(_uri('/support-tickets'), headers: await _headers()).timeout(requestTimeout);
+    final dynamic data = _decode(res);
+    return data is List ? data.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList() : <Map<String, dynamic>>[];
+  }
+
+  Future<Map<String, dynamic>> createSupportTicket(Map<String, dynamic> payload) async {
+    final http.Response res = await _client
+        .post(_uri('/support-tickets'), headers: await _headers(), body: jsonEncode(payload))
+        .timeout(requestTimeout);
+    return Map<String, dynamic>.from(_decode(res) as Map);
+  }
+
+  Future<Map<String, dynamic>> replySupportTicket(String ticketId, String message, {String? status}) async {
+    final http.Response res = await _client
+        .post(
+          _uri('/support-tickets/$ticketId/reply'),
+          headers: await _headers(),
+          body: jsonEncode(<String, dynamic>{
+            'message': message,
+            if (status != null && status.isNotEmpty) 'status': status,
+          }),
+        )
+        .timeout(requestTimeout);
     return Map<String, dynamic>.from(_decode(res) as Map);
   }
 
