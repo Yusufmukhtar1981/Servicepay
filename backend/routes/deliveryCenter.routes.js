@@ -94,14 +94,19 @@ router.get("/orders/:id/waybill", requirePermission(STAFF_PERMISSIONS.DELIVERY_C
 
 // Riders
 router.get("/riders", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listRiders));
+router.get("/riders/:id", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.getRiderById));
 router.post("/riders", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_RIDERS_MANAGE), wrap(svc.createRider));
 router.post("/riders/link-account", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_RIDERS_MANAGE), wrap(svc.linkExistingAccountAsRider));
 router.patch("/riders/:id", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_RIDERS_MANAGE), wrap(svc.updateRiderProfile));
 router.post("/riders/:id/documents", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_RIDERS_MANAGE), wrap(svc.submitRiderDocuments));
 router.post("/riders/:id/transfer-office", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_MANAGERS_MANAGE), wrap(svc.transferRiderBetweenOffices));
 
-// Pricing
+// Pricing, Delivery Price Calculator & Quotations
 router.get("/pricing", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.getPricingOverview));
+router.post("/pricing/calculate", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.calculateDeliveryPrice));
+router.get("/quotations", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listQuotations));
+router.post("/quotations", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.createQuotation));
+router.post("/quotations/:id/convert", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_ORDERS_CREATE), wrap(svc.convertQuotationToOrder));
 
 // Financials, Expenses & Daily Cash Reconciliation
 router.get("/expenses", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_FINANCE_VIEW), wrap(svc.listExpenses));
@@ -123,10 +128,15 @@ router.get("/reports/export.csv", requirePermission(STAFF_PERMISSIONS.DELIVERY_C
   }
 });
 
-// Customer Support & Complaints
+// Customer Support, Complaints & Head Office Support Tickets
 router.get("/complaints", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_SUPPORT_MANAGE), wrap(svc.listComplaints));
 router.post("/complaints", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_SUPPORT_MANAGE), wrap(svc.createComplaint));
 router.patch("/complaints/:id", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_SUPPORT_MANAGE), wrap(svc.updateComplaint));
+
+router.get("/support-tickets", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listSupportTickets));
+router.post("/support-tickets", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.createSupportTicket));
+router.post("/support-tickets/:id/reply", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.replySupportTicket));
+router.patch("/support-tickets/:id", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.updateSupportTicket));
 
 // Delivery Offices & Head Office Office Management
 router.get("/offices", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listOffices));

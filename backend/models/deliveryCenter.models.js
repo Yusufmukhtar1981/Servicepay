@@ -134,17 +134,27 @@ const deliveryComplaintSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["OPEN", "IN_REVIEW", "ESCALATED", "RESOLVED", "CLOSED"],
+      enum: ["OPEN", "IN_PROGRESS", "IN_REVIEW", "ESCALATED", "RESOLVED", "CLOSED"],
       default: "OPEN",
       index: true,
     },
     description: { type: String, trim: true, required: true, maxlength: 2000 },
+    evidenceUrls: [{ type: String, trim: true, maxlength: 1000 }],
     resolutionNote: { type: String, trim: true, default: "", maxlength: 2000 },
     escalatedToHeadOffice: { type: Boolean, default: false, index: true },
     assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     resolvedAt: { type: Date, default: null },
+    responses: [
+      {
+        actorId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        actorName: { type: String, trim: true, default: "" },
+        actorRole: { type: String, trim: true, default: "" },
+        message: { type: String, trim: true, required: true, maxlength: 2000 },
+        at: { type: Date, default: Date.now },
+      },
+    ],
     timeline: [
       {
         status: { type: String, trim: true, required: true },
@@ -153,6 +163,92 @@ const deliveryComplaintSchema = new mongoose.Schema(
         at: { type: Date, default: Date.now },
       },
     ],
+  },
+  { timestamps: true }
+);
+
+const deliverySupportTicketSchema = new mongoose.Schema(
+  {
+    ticketNumber: { type: String, trim: true, required: true, unique: true, index: true },
+    officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
+    officeCode: { type: String, trim: true, default: "" },
+    officeName: { type: String, trim: true, default: "" },
+    branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null, index: true },
+    state: { type: String, trim: true, uppercase: true, default: "", index: true },
+    category: {
+      type: String,
+      enum: ["PRICING", "RIDER", "DELIVERY", "PAYMENT", "TECHNICAL", "INTERSTATE", "OTHER"],
+      default: "OTHER",
+      index: true,
+    },
+    priority: {
+      type: String,
+      enum: ["LOW", "MEDIUM", "HIGH", "URGENT"],
+      default: "MEDIUM",
+      index: true,
+    },
+    status: {
+      type: String,
+      enum: ["OPEN", "IN_PROGRESS", "WAITING_ON_OFFICE", "RESOLVED", "CLOSED"],
+      default: "OPEN",
+      index: true,
+    },
+    subject: { type: String, trim: true, required: true, maxlength: 200 },
+    description: { type: String, trim: true, required: true, maxlength: 3000 },
+    attachments: [{ type: String, trim: true, maxlength: 1000 }],
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    createdByName: { type: String, trim: true, default: "" },
+    replies: [
+      {
+        actorId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+        actorName: { type: String, trim: true, default: "" },
+        actorRole: { type: String, trim: true, default: "" },
+        message: { type: String, trim: true, required: true, maxlength: 2000 },
+        at: { type: Date, default: Date.now },
+      },
+    ],
+    resolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    resolvedAt: { type: Date, default: null },
+  },
+  { timestamps: true }
+);
+
+const deliveryQuotationSchema = new mongoose.Schema(
+  {
+    quotationNumber: { type: String, trim: true, required: true, unique: true, index: true },
+    officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
+    officeCode: { type: String, trim: true, default: "" },
+    officeName: { type: String, trim: true, default: "" },
+    branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null },
+    state: { type: String, trim: true, uppercase: true, default: "" },
+    pickupState: { type: String, trim: true, uppercase: true, required: true },
+    pickupLga: { type: String, trim: true, default: "" },
+    pickupAddress: { type: String, trim: true, default: "" },
+    destinationState: { type: String, trim: true, uppercase: true, required: true },
+    destinationLga: { type: String, trim: true, default: "" },
+    destinationAddress: { type: String, trim: true, default: "" },
+    packageType: { type: String, trim: true, default: "PARCEL" },
+    packageWeight: { type: Number, default: 1, min: 0 },
+    deliveryType: { type: String, trim: true, default: "STANDARD" },
+    deliveryScope: { type: String, enum: ["INTRASTATE", "INTERSTATE"], default: "INTRASTATE" },
+    distanceKm: { type: Number, default: 0, min: 0 },
+    pricingConfigured: { type: Boolean, default: true },
+    pricingSource: { type: String, trim: true, default: "" },
+    baseFee: { type: Number, default: 0 },
+    weightSurcharge: { type: Number, default: 0 },
+    expressSurcharge: { type: Number, default: 0 },
+    additionalCharges: { type: Number, default: 0 },
+    totalFee: { type: Number, default: 0 },
+    status: {
+      type: String,
+      enum: ["QUOTED", "CONVERTED", "EXPIRED", "CANCELLED"],
+      default: "QUOTED",
+      index: true,
+    },
+    convertedOrderId: { type: mongoose.Schema.Types.ObjectId, ref: "Delivery", default: null },
+    convertedTrackingNumber: { type: String, trim: true, default: "" },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    expiresAt: { type: Date, default: () => new Date(Date.now() + 7 * 86400000) },
   },
   { timestamps: true }
 );
@@ -187,6 +283,12 @@ module.exports = {
   DeliveryComplaint:
     mongoose.models.DeliveryComplaint ||
     mongoose.model("DeliveryComplaint", deliveryComplaintSchema),
+  DeliverySupportTicket:
+    mongoose.models.DeliverySupportTicket ||
+    mongoose.model("DeliverySupportTicket", deliverySupportTicketSchema),
+  DeliveryQuotation:
+    mongoose.models.DeliveryQuotation ||
+    mongoose.model("DeliveryQuotation", deliveryQuotationSchema),
   DeliveryAuditLog:
     mongoose.models.DeliveryAuditLog ||
     mongoose.model("DeliveryAuditLog", deliveryAuditLogSchema),

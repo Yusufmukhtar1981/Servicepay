@@ -4,13 +4,18 @@ const Delivery = require("../models/delivery.model");
 const Branch = require("../models/branch.model");
 const User = require("../models/user.model");
 const {
+  DeliveryOffice,
   DeliveryExpense,
   DeliveryCashReconciliation,
   DeliveryComplaint,
+  DeliverySupportTicket,
+  DeliveryQuotation,
   DeliveryAuditLog,
 } = require("../models/deliveryCenter.models");
+const LogisticsRoute = require("../models/logisticsRoute.model");
 const commissionControl = require("../config/commissionControl");
 const adminDeliveryPricingService = require("./adminDeliveryPricing.service");
+const deliveryPricingService = require("./deliveryPricing.service");
 const riderAlertService = require("./riderDeliveryAlert.service");
 const {
   fail,
@@ -49,18 +54,13 @@ function buildTerritorySubFilter(req, fieldMap = {}) {
     }
     return {};
   }
-  const or = [];
+  // STRICT OFFICE-LEVEL ISOLATION: When a Delivery Manager is assigned to an office,
+  // isolate complaints, expenses, reconciliations, quotations, support tickets, and audit logs
+  // strictly to their verified officeId — never leak another office's records in the same state.
   if (ctx.assignedOfficeId && mongoose.isValidObjectId(ctx.assignedOfficeId) && fieldMap.office !== false) {
-    or.push({ [fieldMap.office || "officeId"]: new mongoose.Types.ObjectId(ctx.assignedOfficeId) });
+    return { [fieldMap.office || "officeId"]: new mongoose.Types.ObjectId(ctx.assignedOfficeId) };
   }
-  if (ctx.branchIds.length > 0 && fieldMap.branch !== false) {
-    or.push({ [fieldMap.branch || "branchId"]: { $in: ctx.branchIds.map((id) => new mongoose.Types.ObjectId(id)) } });
-  }
-  if (ctx.states.length > 0 && fieldMap.state !== false) {
-    or.push({ [fieldMap.state || "state"]: { $in: ctx.states } });
-  }
-  if (or.length === 0) return { _id: { $in: [] } };
-  return { $or: or };
+  return { _id: { $in: [] } };
 }
 
 function riderShareForOrder(order) {
@@ -942,21 +942,298 @@ async function updateRiderProfile(req) {
 }
 
 /* =========================================================
- * 4. PRICING (PRESERVES PRODUCTION CONFIG & COMMISSION PAUSE)
+ * 4. PRICING, DELIVERY PRICE CALCULATOR & QUOTATIONS
+ *    (REAL PRODUCTION DB PRICING — NEVER FAKE ₦0.00 FALLBACK)
  * ========================================================= */
 async function getPricingOverview(req) {
   let existing = {};
+  let intra = null;
+  let routes = [];
   try {
     existing = await adminDeliveryPricingService.overview();
+    intra = existing?.intraState || null;
+    routes = Array.isArray(existing?.routes) ? existing.routes : [];
   } catch (err) {
-    existing = { note: "Existing pricing catalog loaded with defaults.", error: err.message };
+    existing = { error: err.message };
   }
+
+  const activeRoutes = routes.filter((r) => String(r.status || "").toUpperCase() === "ACTIVE");
+  const intraPrice = intra && Number.isFinite(Number(intra.price)) && Number(intra.price) > 0
+    ? roundMoney(intra.price)
+    : null;
+
+  const weightRoutes = activeRoutes.filter((r) => Number(r.pricePerKg || 0) > 0 || r.weightPricingMode === "PER_KG");
+  const distanceRoutes = activeRoutes.filter((r) => Number(r.pricePerKm || 0) > 0 || r.pricingMode === "DISTANCE");
+  const expressRoutes = activeRoutes.filter((r) => Number(r.expressFee || r.expressSurcharge || 0) > 0);
+  const additionalChargeRoutes = activeRoutes.filter((r) => Number(r.handlingFee || r.insuranceFee || 0) > 0);
+
   return {
     commissionControl: commissionControl.status(),
-    canManagePricing: getTerritoryContext(req).canManagePricing,
+    canManagePricing: getTerritoryContext(req).isHeadOffice || getTerritoryContext(req).canManagePricing,
+    intraStateStandardFee: intraPrice, // null when not configured — NEVER fake 0
+    intraState: {
+      configured: intraPrice !== null,
+      price: intraPrice,
+      version: intra?.version ?? 0,
+      updatedAt: intra?.updatedAt || null,
+    },
+    interstate: {
+      configured: activeRoutes.length > 0,
+      activeRouteCount: activeRoutes.length,
+      routes: activeRoutes.map((r) => ({
+        _id: r._id,
+        name: r.name || `${r.originState} -> ${r.destinationState}`,
+        originState: r.originState,
+        destinationState: r.destinationState,
+        pricingMode: r.pricingMode || "FIXED",
+        baseFare: Number.isFinite(Number(r.baseFare)) && Number(r.baseFare) > 0 ? roundMoney(r.baseFare) : null,
+        weightPricingMode: r.weightPricingMode || "LEGACY",
+        pricePerKg: Number(r.pricePerKg || 0) > 0 ? roundMoney(r.pricePerKg) : null,
+        expressFee: Number(r.expressFee || r.expressSurcharge || 0) > 0 ? roundMoney(r.expressFee || r.expressSurcharge) : null,
+        status: r.status,
+        updatedAt: r.updatedAt || null,
+      })),
+    },
+    pricingModels: {
+      standardDelivery: { configured: intraPrice !== null, price: intraPrice, label: "Standard Intra-State Delivery" },
+      interstateDelivery: { configured: activeRoutes.length > 0, activeRoutes: activeRoutes.length, label: "Interstate Route Delivery" },
+      distanceBased: { configured: distanceRoutes.length > 0, count: distanceRoutes.length, label: "Distance-Based Pricing" },
+      zoneBased: { configured: activeRoutes.length > 0, count: activeRoutes.length, label: "Zone / State-Pair Pricing" },
+      weightBased: { configured: weightRoutes.length > 0, count: weightRoutes.length, label: "Weight-Based Pricing" },
+      expressDelivery: { configured: expressRoutes.length > 0, count: expressRoutes.length, label: "Express Delivery Surcharge" },
+      additionalCharges: { configured: additionalChargeRoutes.length > 0, count: additionalChargeRoutes.length, label: "Additional Handling / Insurance Charges" },
+    },
     existingCatalog: existing,
-    pricingModelsSupported: ["DISTANCE_BASED", "ZONE_BASED", "WEIGHT_BASED", "INTERSTATE", "EXPRESS", "STANDARD"],
+    pricingModelsSupported: ["INTRASTATE", "INTERSTATE", "DISTANCE_BASED", "ZONE_BASED", "WEIGHT_BASED", "EXPRESS", "STANDARD"],
   };
+}
+
+async function computeQuoteFromApprovedPricing(body = {}) {
+  const pickupState = normalizeState(body.pickupState);
+  const destinationState = normalizeState(body.destinationState || body.deliveryState);
+  if (!pickupState || !destinationState) {
+    throw fail("Pickup state and destination state are required to calculate delivery price.", 400);
+  }
+  const deliveryType = String(body.deliveryType || body.serviceSpeed || "STANDARD").trim().toUpperCase();
+  const packageType = cleanText(body.packageType || "PARCEL", 60) || "PARCEL";
+  const packageWeight = Math.max(0.1, Number(body.packageWeight ?? body.weightKg ?? 1) || 1);
+  const distanceKm = Math.max(0, Number(body.distanceKm ?? body.distance ?? 0) || 0);
+  const isInterstate = pickupState !== destinationState || String(body.deliveryScope || "").toUpperCase() === "INTERSTATE";
+  const deliveryScope = isInterstate ? "INTERSTATE" : "INTRASTATE";
+
+  if (!isInterstate) {
+    const intra = await deliveryPricingService.intraState();
+    const baseFee = intra && Number(intra.price) > 0 ? roundMoney(intra.price) : null;
+    if (baseFee === null) {
+      return {
+        pricingConfigured: false,
+        deliveryScope,
+        pickupState,
+        destinationState,
+        deliveryType,
+        packageType,
+        packageWeight,
+        distanceKm,
+        baseFee: null,
+        weightSurcharge: 0,
+        expressSurcharge: 0,
+        additionalCharges: 0,
+        totalFee: null,
+        pricingSource: "NOT_CONFIGURED",
+        message: "Intra-state delivery pricing is not configured. Please contact Head Office.",
+      };
+    }
+    return {
+      pricingConfigured: true,
+      deliveryScope,
+      pickupState,
+      destinationState,
+      deliveryType,
+      packageType,
+      packageWeight,
+      distanceKm,
+      baseFee,
+      weightSurcharge: 0,
+      expressSurcharge: 0,
+      additionalCharges: 0,
+      totalFee: baseFee,
+      pricingSource: `GLOBAL_INTRA_STATE_V${intra.version || 0}`,
+      message: `Approved intra-state tariff (${pickupState}).`,
+    };
+  }
+
+  // Interstate route lookup (case-insensitive state match)
+  const route = await LogisticsRoute.findOne({
+    originState: new RegExp(`^${pickupState.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+    destinationState: new RegExp(`^${destinationState.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
+    status: "ACTIVE",
+    isArchived: { $ne: true },
+  }).lean();
+
+  if (!route || !(Number(route.baseFare) > 0)) {
+    return {
+      pricingConfigured: false,
+      deliveryScope,
+      pickupState,
+      destinationState,
+      deliveryType,
+      packageType,
+      packageWeight,
+      distanceKm,
+      baseFee: null,
+      weightSurcharge: 0,
+      expressSurcharge: 0,
+      additionalCharges: 0,
+      totalFee: null,
+      pricingSource: "NOT_CONFIGURED",
+      message: `No approved active interstate route configured for ${pickupState} -> ${destinationState}. Please contact Head Office.`,
+    };
+  }
+
+  const baseFee = roundMoney(route.baseFare);
+  const pricePerKg = Number(route.pricePerKg || 0);
+  const weightSurcharge = pricePerKg > 0 && packageWeight > 1
+    ? roundMoney((packageWeight - 1) * pricePerKg)
+    : 0;
+  const expressRate = Number(route.expressFee || route.expressSurcharge || 0);
+  const expressSurcharge = deliveryType === "EXPRESS" && expressRate > 0 ? roundMoney(expressRate) : 0;
+  const additionalCharges = roundMoney(Number(route.handlingFee || 0) + Number(route.insuranceFee || 0));
+  const totalFee = roundMoney(baseFee + weightSurcharge + expressSurcharge + additionalCharges);
+
+  return {
+    pricingConfigured: true,
+    routeId: route._id,
+    routeName: route.name || `${pickupState} -> ${destinationState}`,
+    deliveryScope,
+    pickupState,
+    destinationState,
+    deliveryType,
+    packageType,
+    packageWeight,
+    distanceKm,
+    baseFee,
+    weightSurcharge,
+    expressSurcharge,
+    additionalCharges,
+    totalFee,
+    pricingSource: `INTERSTATE_ROUTE:${route.name || `${pickupState}-${destinationState}`}`,
+    message: `Approved interstate route tariff (${pickupState} -> ${destinationState}).`,
+  };
+}
+
+async function calculateDeliveryPrice(req) {
+  return computeQuoteFromApprovedPricing(req.body || {});
+}
+
+async function listQuotations(req) {
+  return DeliveryQuotation.find(buildTerritorySubFilter(req))
+    .sort({ createdAt: -1 })
+    .limit(100)
+    .lean();
+}
+
+async function createQuotation(req) {
+  const b = req.body || {};
+  const calc = await computeQuoteFromApprovedPricing(b);
+  if (!calc.pricingConfigured || !(calc.totalFee > 0)) {
+    throw fail(calc.message || "Pricing is not configured for this route. Contact Head Office.", 422);
+  }
+  const ctx = getTerritoryContext(req);
+  const officeId = ctx.isHeadOffice && mongoose.isValidObjectId(b.officeId)
+    ? b.officeId
+    : ctx.assignedOfficeId || null;
+  const office = officeId ? await DeliveryOffice.findById(officeId).lean() : null;
+
+  const quotationNumber = `SPQ-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+  const doc = await DeliveryQuotation.create({
+    quotationNumber,
+    officeId: office?._id || officeId || null,
+    officeCode: office?.officeCode || "",
+    officeName: office?.name || "",
+    branchId: office?.branchId || req.user.branchId || null,
+    state: calc.pickupState,
+    pickupState: calc.pickupState,
+    pickupLga: cleanText(b.pickupLga, 120),
+    pickupAddress: cleanText(b.pickupAddress, 300),
+    destinationState: calc.destinationState,
+    destinationLga: cleanText(b.destinationLga || b.deliveryLga, 120),
+    destinationAddress: cleanText(b.destinationAddress || b.deliveryAddress, 300),
+    packageType: calc.packageType,
+    packageWeight: calc.packageWeight,
+    deliveryType: calc.deliveryType,
+    deliveryScope: calc.deliveryScope,
+    distanceKm: calc.distanceKm,
+    pricingConfigured: true,
+    pricingSource: calc.pricingSource,
+    baseFee: calc.baseFee,
+    weightSurcharge: calc.weightSurcharge,
+    expressSurcharge: calc.expressSurcharge,
+    additionalCharges: calc.additionalCharges,
+    totalFee: calc.totalFee,
+    createdBy: req.user._id,
+  });
+
+  await writeDeliveryAudit(req, {
+    action: "DELIVERY_QUOTATION_CREATED",
+    entityType: "DeliveryQuotation",
+    entityId: doc._id,
+    officeId: doc.officeId,
+    branchId: doc.branchId,
+    state: doc.pickupState,
+    summary: `Generated quotation ${quotationNumber} (${doc.pickupState} -> ${doc.destinationState}, NGN ${doc.totalFee})`,
+    metadata: { quotationNumber, totalFee: doc.totalFee, deliveryScope: doc.deliveryScope },
+  });
+
+  return doc.toObject();
+}
+
+async function convertQuotationToOrder(req) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid quotation ID.", 400);
+  const quote = await DeliveryQuotation.findById(id);
+  if (!quote) throw fail("Quotation not found.", 404);
+
+  const ctx = getTerritoryContext(req);
+  if (!ctx.isHeadOffice && (!ctx.assignedOfficeId || String(quote.officeId || "") !== ctx.assignedOfficeId)) {
+    throw fail("You are not authorized to convert another office's quotation.", 403);
+  }
+  if (quote.status === "CONVERTED" && quote.convertedOrderId) {
+    throw fail(`Quotation ${quote.quotationNumber} has already been converted to order ${quote.convertedTrackingNumber}.`, 409);
+  }
+
+  const b = req.body || {};
+  const syntheticReq = {
+    ...req,
+    body: {
+      deliveryScope: quote.deliveryScope,
+      orderSource: b.orderSource || "OFFLINE_OFFICE",
+      serviceSpeed: quote.deliveryType === "EXPRESS" ? "EXPRESS" : "STANDARD",
+      senderName: cleanText(b.senderName, 160),
+      senderPhone: cleanText(b.senderPhone, 32),
+      receiverName: cleanText(b.receiverName, 160),
+      receiverPhone: cleanText(b.receiverPhone, 32),
+      pickupAddress: cleanText(b.pickupAddress || quote.pickupAddress || `${quote.pickupLga || ""} ${quote.pickupState}`.trim(), 300),
+      deliveryAddress: cleanText(b.deliveryAddress || quote.destinationAddress || `${quote.destinationLga || ""} ${quote.destinationState}`.trim(), 300),
+      pickupState: quote.pickupState,
+      deliveryState: quote.destinationState,
+      pickupLga: quote.pickupLga,
+      packageName: cleanText(b.packageName || quote.packageType || "Parcel", 160),
+      packageDescription: cleanText(b.packageDescription || `${quote.packageType} (${quote.packageWeight}kg) — Ref ${quote.quotationNumber}`, 300),
+      packageQuantity: Math.max(1, Number(b.packageQuantity || 1)),
+      packageWeight: quote.packageWeight,
+      deliveryFee: quote.totalFee,
+      paymentMethod: b.paymentMethod || "CASH",
+      idempotencyKey: `quote-${quote._id}`,
+    },
+  };
+
+  const created = await createOfflineOrder(syntheticReq);
+  quote.status = "CONVERTED";
+  quote.convertedOrderId = created.order._id;
+  quote.convertedTrackingNumber = created.order.trackingNumber;
+  await quote.save();
+
+  return { quotation: quote.toObject(), order: created.order, trackingUrl: created.trackingUrl };
 }
 
 /* =========================================================
@@ -1213,7 +1490,7 @@ async function exportOrdersCsv(req) {
 }
 
 /* =========================================================
- * 7. CUSTOMER SUPPORT & COMPLAINTS
+ * 7. CUSTOMER SUPPORT, COMPLAINTS & HEAD OFFICE TICKETS
  * ========================================================= */
 async function createComplaint(req) {
   const b = req.body || {};
@@ -1232,15 +1509,29 @@ async function createComplaint(req) {
   }
   if (delivery) assertOrderInTerritory(req, delivery);
 
+  const ctx = getTerritoryContext(req);
+  const officeId = ctx.isHeadOffice
+    ? (delivery?.officeId || (mongoose.isValidObjectId(b.officeId) ? b.officeId : null))
+    : ctx.assignedOfficeId;
+  if (!ctx.isHeadOffice && !officeId) {
+    throw fail("Head Office must assign a Delivery Office to your account before creating complaints.", 403);
+  }
   const branchId = delivery?.branchId || (mongoose.isValidObjectId(b.branchId) ? b.branchId : req.user.branchId || null);
-  const state = normalizeState(delivery?.pickupState || b.state || req.user.state || getTerritoryContext(req).states[0] || "");
-  if (!delivery) assertBranchOrStateInTerritory(req, { branchId, state });
+  const state = normalizeState(delivery?.pickupState || b.state || req.user.state || ctx.states[0] || "");
+  if (!delivery && !ctx.isHeadOffice) assertBranchOrStateInTerritory(req, { officeId, branchId, state });
+
+  const evidenceUrls = Array.isArray(b.evidenceUrls)
+    ? b.evidenceUrls.map((u) => cleanText(u, 1000)).filter(Boolean).slice(0, 5)
+    : b.evidenceUrl
+    ? [cleanText(b.evidenceUrl, 1000)].filter(Boolean)
+    : [];
 
   const complaintNumber = `SPDC-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
   const complaint = await DeliveryComplaint.create({
     complaintNumber,
     deliveryId: delivery?._id || null,
     trackingNumber: delivery?.trackingNumber || cleanText(b.trackingNumber, 64).toUpperCase(),
+    officeId,
     branchId,
     state,
     customerName,
@@ -1252,6 +1543,7 @@ async function createComplaint(req) {
       ? String(b.priority).toUpperCase()
       : "MEDIUM",
     description,
+    evidenceUrls,
     createdBy: req.user._id,
     timeline: [{ status: "OPEN", note: "Complaint logged in Delivery Management Center.", actorId: req.user._id, at: new Date() }],
   });
@@ -1260,6 +1552,7 @@ async function createComplaint(req) {
     action: "DELIVERY_COMPLAINT_CREATED",
     entityType: "DeliveryComplaint",
     entityId: complaint._id,
+    officeId,
     branchId,
     state,
     summary: `Logged complaint ${complaintNumber} (${complaint.category}) for ${customerName}`,
@@ -1280,20 +1573,34 @@ async function updateComplaint(req) {
   if (!mongoose.isValidObjectId(id)) throw fail("Invalid complaint ID.");
   const complaint = await DeliveryComplaint.findById(id);
   if (!complaint) throw fail("Complaint not found.", 404);
-  assertBranchOrStateInTerritory(req, { branchId: complaint.branchId, state: complaint.state });
+  const ctx = getTerritoryContext(req);
+  if (!ctx.isHeadOffice) {
+    if (!ctx.assignedOfficeId || String(complaint.officeId || "") !== ctx.assignedOfficeId) {
+      throw fail("You are not authorized to access complaints belonging to another delivery office.", 403);
+    }
+  }
 
   const b = req.body || {};
   const nextStatus = b.status ? String(b.status).toUpperCase() : complaint.status;
-  if (!["OPEN", "IN_REVIEW", "ESCALATED", "RESOLVED", "CLOSED"].includes(nextStatus)) {
+  if (!["OPEN", "IN_PROGRESS", "IN_REVIEW", "ESCALATED", "RESOLVED", "CLOSED"].includes(nextStatus)) {
     throw fail("Invalid complaint status.");
   }
-  const note = cleanText(b.resolutionNote || b.note, 2000);
+  const note = cleanText(b.responseMessage || b.resolutionNote || b.note, 2000);
   complaint.status = nextStatus;
   if (nextStatus === "ESCALATED") complaint.escalatedToHeadOffice = true;
   if (nextStatus === "RESOLVED" || nextStatus === "CLOSED") {
     complaint.resolvedBy = req.user._id;
     complaint.resolvedAt = new Date();
     if (note) complaint.resolutionNote = note;
+  }
+  if (note) {
+    complaint.responses.push({
+      actorId: req.user._id,
+      actorName: req.user.fullName || req.user.name || req.user.email || "Staff",
+      actorRole: ctx.isHeadOffice ? "HEAD_OFFICE" : "DELIVERY_MANAGER",
+      message: note,
+      at: new Date(),
+    });
   }
   complaint.timeline.push({
     status: nextStatus,
@@ -1307,6 +1614,7 @@ async function updateComplaint(req) {
     action: "DELIVERY_COMPLAINT_UPDATED",
     entityType: "DeliveryComplaint",
     entityId: complaint._id,
+    officeId: complaint.officeId,
     branchId: complaint.branchId,
     state: complaint.state,
     summary: `Updated complaint ${complaint.complaintNumber} to ${nextStatus}`,
@@ -1314,6 +1622,140 @@ async function updateComplaint(req) {
   });
 
   return complaint.toObject();
+}
+
+async function listSupportTickets(req) {
+  const filter = { ...buildTerritorySubFilter(req) };
+  if (req.query.status && req.query.status !== "ALL") filter.status = String(req.query.status).toUpperCase();
+  if (req.query.category && req.query.category !== "ALL") filter.category = String(req.query.category).toUpperCase();
+  return DeliverySupportTicket.find(filter).sort({ updatedAt: -1 }).limit(150).lean();
+}
+
+async function createSupportTicket(req) {
+  const b = req.body || {};
+  const subject = cleanText(b.subject, 200);
+  const description = cleanText(b.description, 3000);
+  if (!subject || !description) {
+    throw fail("Ticket subject and description are required.", 400);
+  }
+  const ctx = getTerritoryContext(req);
+  const officeId = ctx.isHeadOffice
+    ? (mongoose.isValidObjectId(b.officeId) ? b.officeId : null)
+    : ctx.assignedOfficeId;
+  if (!ctx.isHeadOffice && !officeId) {
+    throw fail("Head Office must assign a Delivery Office to your account before creating support tickets.", 403);
+  }
+  const office = officeId ? await DeliveryOffice.findById(officeId).lean() : null;
+  const allowedCats = ["PRICING", "RIDER", "DELIVERY", "PAYMENT", "TECHNICAL", "INTERSTATE", "OTHER"];
+  const category = allowedCats.includes(String(b.category || "").toUpperCase())
+    ? String(b.category).toUpperCase()
+    : "OTHER";
+  const priority = ["LOW", "MEDIUM", "HIGH", "URGENT"].includes(String(b.priority || "").toUpperCase())
+    ? String(b.priority).toUpperCase()
+    : "MEDIUM";
+  const attachments = Array.isArray(b.attachments)
+    ? b.attachments.map((u) => cleanText(u, 1000)).filter(Boolean).slice(0, 5)
+    : [];
+
+  const ticketNumber = `SPT-${Date.now().toString().slice(-6)}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
+  const ticket = await DeliverySupportTicket.create({
+    ticketNumber,
+    officeId: office?._id || officeId || null,
+    officeCode: office?.officeCode || "",
+    officeName: office?.name || "",
+    branchId: office?.branchId || req.user.branchId || null,
+    state: office?.state || normalizeState(req.user.state || ""),
+    category,
+    priority,
+    status: "OPEN",
+    subject,
+    description,
+    attachments,
+    createdBy: req.user._id,
+    createdByName: req.user.fullName || req.user.name || req.user.email || "Delivery Manager",
+    replies: [],
+  });
+
+  await writeDeliveryAudit(req, {
+    action: "SUPPORT_TICKET_CREATED",
+    entityType: "DeliverySupportTicket",
+    entityId: ticket._id,
+    officeId: ticket.officeId,
+    branchId: ticket.branchId,
+    state: ticket.state,
+    summary: `Opened Head Office support ticket ${ticketNumber} (${category} / ${priority}): ${subject}`,
+    metadata: { ticketNumber, category, priority },
+  });
+
+  return ticket.toObject();
+}
+
+async function replySupportTicket(req) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid support ticket ID.", 400);
+  const ticket = await DeliverySupportTicket.findById(id);
+  if (!ticket) throw fail("Support ticket not found.", 404);
+  const ctx = getTerritoryContext(req);
+  if (!ctx.isHeadOffice && (!ctx.assignedOfficeId || String(ticket.officeId || "") !== ctx.assignedOfficeId)) {
+    throw fail("You are not authorized to access another office's support ticket.", 403);
+  }
+  const message = cleanText(req.body?.message, 2000);
+  if (!message) throw fail("Reply message is required.", 400);
+
+  ticket.replies.push({
+    actorId: req.user._id,
+    actorName: req.user.fullName || req.user.name || req.user.email || "Staff",
+    actorRole: ctx.isHeadOffice ? "HEAD_OFFICE" : "DELIVERY_MANAGER",
+    message,
+    at: new Date(),
+  });
+  if (req.body?.status && ["OPEN", "IN_PROGRESS", "WAITING_ON_OFFICE", "RESOLVED", "CLOSED"].includes(String(req.body.status).toUpperCase())) {
+    ticket.status = String(req.body.status).toUpperCase();
+  } else if (ctx.isHeadOffice && ticket.status === "OPEN") {
+    ticket.status = "IN_PROGRESS";
+  }
+  if (["RESOLVED", "CLOSED"].includes(ticket.status)) {
+    ticket.resolvedBy = req.user._id;
+    ticket.resolvedAt = new Date();
+  }
+  await ticket.save();
+
+  await writeDeliveryAudit(req, {
+    action: "SUPPORT_TICKET_REPLIED",
+    entityType: "DeliverySupportTicket",
+    entityId: ticket._id,
+    officeId: ticket.officeId,
+    branchId: ticket.branchId,
+    state: ticket.state,
+    summary: `${ctx.isHeadOffice ? "Head Office" : "Delivery Manager"} replied to ticket ${ticket.ticketNumber} (${ticket.status})`,
+    metadata: { ticketNumber: ticket.ticketNumber, status: ticket.status },
+  });
+
+  return ticket.toObject();
+}
+
+async function updateSupportTicket(req) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid support ticket ID.", 400);
+  const ticket = await DeliverySupportTicket.findById(id);
+  if (!ticket) throw fail("Support ticket not found.", 404);
+  const ctx = getTerritoryContext(req);
+  if (!ctx.isHeadOffice && (!ctx.assignedOfficeId || String(ticket.officeId || "") !== ctx.assignedOfficeId)) {
+    throw fail("You are not authorized to update another office's support ticket.", 403);
+  }
+  const b = req.body || {};
+  if (b.status && ["OPEN", "IN_PROGRESS", "WAITING_ON_OFFICE", "RESOLVED", "CLOSED"].includes(String(b.status).toUpperCase())) {
+    ticket.status = String(b.status).toUpperCase();
+    if (["RESOLVED", "CLOSED"].includes(ticket.status)) {
+      ticket.resolvedBy = req.user._id;
+      ticket.resolvedAt = new Date();
+    }
+  }
+  if (b.priority && ["LOW", "MEDIUM", "HIGH", "URGENT"].includes(String(b.priority).toUpperCase())) {
+    ticket.priority = String(b.priority).toUpperCase();
+  }
+  await ticket.save();
+  return ticket.toObject();
 }
 
 /* =========================================================
@@ -1465,12 +1907,17 @@ module.exports = {
   getOrderDocumentPdf,
   publicTrackOrder,
   listRiders: riderService.listRiders,
+  getRiderById: riderService.getRiderById,
   createRider: riderService.createRider,
   linkExistingAccountAsRider: riderService.linkExistingAccountAsRider,
   updateRiderProfile: riderService.updateRiderProfile,
   submitRiderDocuments: riderService.submitRiderDocuments,
   transferRiderBetweenOffices: riderService.transferRiderBetweenOffices,
   getPricingOverview,
+  calculateDeliveryPrice,
+  listQuotations,
+  createQuotation,
+  convertQuotationToOrder,
   recordExpense,
   listExpenses,
   submitCashReconciliation,
@@ -1480,6 +1927,10 @@ module.exports = {
   createComplaint,
   listComplaints,
   updateComplaint,
+  listSupportTickets,
+  createSupportTicket,
+  replySupportTicket,
+  updateSupportTicket,
   listDeliveryManagers,
   createDeliveryManager,
   updateDeliveryManagerTerritory,
