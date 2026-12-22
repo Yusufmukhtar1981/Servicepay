@@ -159,6 +159,17 @@ class _DashboardScreenState extends State<DashboardScreen>
   String fundingAccountNumber = '';
   String fundingAccountName = '';
   String fundingAccountBank = '';
+  String _paystackAccountNumber = '';
+  String _paystackAccountName = '';
+  String _paystackAccountBank = '';
+  String _paystackAccountStatus = 'NOT_CREATED';
+  String _securewaveAccountNumber = '';
+  String _securewaveAccountName = '';
+  String _securewaveAccountBank = '';
+  String _securewaveAccountStatus = 'NOT_CREATED';
+  bool _dualAccountsLoaded = false;
+  Timer? _dualAccountPollTimer;
+  int _dualAccountPollCount = 0;
   int _fundingAccountReadRevision = 0;
 
   int unreadNotifications = 0;
@@ -274,6 +285,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   void dispose() {
+    _dualAccountPollTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _motionController.dispose();
     _refreshController.dispose();
@@ -982,52 +994,105 @@ class _DashboardScreenState extends State<DashboardScreen>
       if (decoded is! Map || decoded['success'] == false) return;
       final dynamic data = decoded['data'];
       if (data is! Map) return;
-      final dynamic account =
+      final dynamic byProvider = data['accountsByProvider'];
+      final dynamic legacyAccount =
           data['virtualAccount'] ?? data['virtual_account'] ?? data;
-      if (account is! Map) return;
-      final String status =
-          (account['status'] ?? '').toString().trim().toUpperCase();
-      if (!const {'ACTIVE', 'DISABLED', 'PENDING', 'FAILED', 'NOT_CREATED'}
-          .contains(status)) return;
-      final String number =
-          (account['accountNumber'] ?? account['account_number'] ?? '')
-              .toString()
-              .trim();
+
+      Map<String, dynamic> extractMap(dynamic raw) =>
+          raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+
+      final Map<String, dynamic> psMap = byProvider is Map && byProvider['PAYSTACK'] is Map
+          ? extractMap(byProvider['PAYSTACK'])
+          : <String, dynamic>{};
+      final Map<String, dynamic> swMap = byProvider is Map && byProvider['SECUREWAVENG'] is Map
+          ? extractMap(byProvider['SECUREWAVENG'])
+          : extractMap(legacyAccount);
+
+      String readStr(Map<String, dynamic> m, List<String> keys) {
+        for (final k in keys) {
+          final v = (m[k] ?? '').toString().trim();
+          if (v.isNotEmpty) return v;
+        }
+        return '';
+      }
+
+      final String psStatus = readStr(psMap, const ['status']).toUpperCase();
+      final String psNum = readStr(psMap, const ['accountNumber', 'account_number']);
+      final String psName = readStr(psMap, const ['accountName', 'account_name']);
+      final String psBank = readStr(psMap, const ['bankName', 'bank_name', 'bank']);
+
+      final String swStatus = readStr(swMap, const ['status']).toUpperCase();
+      final String swNum = readStr(swMap, const ['accountNumber', 'account_number']);
+      final String swName = readStr(swMap, const ['accountName', 'account_name']);
+      final String swBank = readStr(swMap, const ['bankName', 'bank_name', 'bank']);
+
       if (!mounted || revision != _fundingAccountReadRevision) return;
       setState(() {
-        if (status == 'ACTIVE' && number.isNotEmpty) {
-          fundingAccountNumber = number;
-          fundingAccountName =
-              (account['accountName'] ?? account['account_name'] ?? '')
-                  .toString()
-                  .trim();
-          fundingAccountBank = (account['bankName'] ??
-                  account['bank_name'] ??
-                  account['bank'] ??
-                  '')
-              .toString()
-              .trim();
+        _dualAccountsLoaded = true;
+        _paystackAccountStatus = psStatus.isEmpty
+            ? (psNum.isNotEmpty ? 'ACTIVE' : 'NOT_CREATED')
+            : psStatus;
+        _paystackAccountNumber = _paystackAccountStatus == 'ACTIVE' ? psNum : '';
+        _paystackAccountName = _paystackAccountStatus == 'ACTIVE' ? psName : '';
+        _paystackAccountBank = _paystackAccountStatus == 'ACTIVE'
+            ? (psBank.isNotEmpty ? psBank : 'Wema Bank')
+            : 'Wema Bank';
+
+        _securewaveAccountStatus = swStatus.isEmpty
+            ? (swNum.isNotEmpty ? 'ACTIVE' : 'NOT_CREATED')
+            : swStatus;
+        _securewaveAccountNumber = _securewaveAccountStatus == 'ACTIVE' ? swNum : '';
+        _securewaveAccountName = _securewaveAccountStatus == 'ACTIVE' ? swName : '';
+        _securewaveAccountBank = _securewaveAccountStatus == 'ACTIVE' ? swBank : '';
+
+        // Keep legacy single-account fields populated for any existing helpers
+        if (_securewaveAccountNumber.isNotEmpty) {
+          fundingAccountNumber = _securewaveAccountNumber;
+          fundingAccountName = _securewaveAccountName;
+          fundingAccountBank = _securewaveAccountBank;
+        } else if (_paystackAccountNumber.isNotEmpty) {
+          fundingAccountNumber = _paystackAccountNumber;
+          fundingAccountName = _paystackAccountName;
+          fundingAccountBank = _paystackAccountBank;
         } else {
           fundingAccountNumber = '';
           fundingAccountName = '';
           fundingAccountBank = '';
         }
       });
+
+      final bool psPending = _paystackAccountNumber.isEmpty &&
+          (_paystackAccountStatus == 'PENDING' || _paystackAccountStatus == 'NOT_CREATED');
+      final bool swPending = _securewaveAccountNumber.isEmpty &&
+          (_securewaveAccountStatus == 'PENDING' || _securewaveAccountStatus == 'NOT_CREATED');
+      if ((psPending || swPending) && _dualAccountPollCount < 10) {
+        _dualAccountPollTimer?.cancel();
+        _dualAccountPollTimer = Timer(const Duration(seconds: 12), () {
+          if (!mounted) return;
+          _dualAccountPollCount += 1;
+          unawaited(_loadFundingAccount(token));
+        });
+      } else {
+        _dualAccountPollTimer?.cancel();
+      }
     } catch (_) {
-      // This is optional funding information; the wallet stays usable.
+      // Optional funding information; wallet stays usable.
     }
   }
 
-  Future<void> _copyFundingAccount() async {
-    if (fundingAccountNumber.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: fundingAccountNumber));
+  Future<void> _copySpecificAccountNumber(String accountNumber) async {
+    final String clean = accountNumber.trim();
+    if (clean.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: clean));
     if (!mounted) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        const SnackBar(content: Text('Account number copied')),
+        const SnackBar(content: Text('Account Number Copied')),
       );
   }
+
+  Future<void> _copyFundingAccount() => _copySpecificAccountNumber(fundingAccountNumber);
 
   Future<void> _loadRecentTransactions(String token) async {
     if (mounted) {
@@ -2684,7 +2749,11 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
             ),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          const Divider(color: Color(0x38FFFFFF), height: 1, thickness: 1),
+          const SizedBox(height: 10),
+          _buildSideBySideVirtualAccounts(),
+          const SizedBox(height: 14),
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: Row(
@@ -2718,6 +2787,177 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
       ),
       ),
+    );
+  }
+
+  Widget _buildSideBySideVirtualAccounts() {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: IntrinsicHeight(
+        child: Row(
+          key: const Key('dashboard-dual-virtual-accounts'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: _buildDualAccountColumn(
+                columnKey: const Key('dashboard-paystack-account-column'),
+                copyButtonKey: const Key('copy-paystack-account'),
+                providerTitle: 'PAYSTACK',
+                bankName: _paystackAccountBank.isNotEmpty
+                    ? _paystackAccountBank
+                    : 'Wema Bank',
+                accountNumber: _paystackAccountNumber,
+                accountName: _paystackAccountName,
+                status: _paystackAccountStatus,
+                onCopy: () => _copySpecificAccountNumber(_paystackAccountNumber),
+              ),
+            ),
+            Container(
+              width: 1,
+              margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              color: const Color(0x38FFFFFF),
+            ),
+            Expanded(
+              child: _buildDualAccountColumn(
+                columnKey: const Key('dashboard-securewave-account-column'),
+                copyButtonKey: const Key('copy-securewave-account'),
+                providerTitle: 'SECUREWAVENG',
+                bankName: _securewaveAccountBank.isNotEmpty
+                    ? _securewaveAccountBank
+                    : 'SecureWaveNG',
+                accountNumber: _securewaveAccountNumber,
+                accountName: _securewaveAccountName,
+                status: _securewaveAccountStatus,
+                onCopy: () => _copySpecificAccountNumber(_securewaveAccountNumber),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDualAccountColumn({
+    required Key columnKey,
+    required Key copyButtonKey,
+    required String providerTitle,
+    required String bankName,
+    required String accountNumber,
+    required String accountName,
+    required String status,
+    required VoidCallback onCopy,
+  }) {
+    final bool hasActive = status == 'ACTIVE' && accountNumber.isNotEmpty;
+    String statusLabel;
+    bool actionable = false;
+    if (!_dualAccountsLoaded) {
+      statusLabel = 'Creating Account';
+    } else if (status == 'PENDING' || status == 'NOT_CREATED') {
+      statusLabel = 'Creating Account';
+    } else if (status == 'KYC_REQUIRED') {
+      statusLabel = 'Verification Required';
+      actionable = true;
+    } else if (status == 'FAILED') {
+      statusLabel = 'Retry Account Setup';
+      actionable = true;
+    } else {
+      statusLabel = 'Temporarily Unavailable';
+    }
+
+    return Column(
+      key: columnKey,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          hasActive ? bankName : providerTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Color(0xD9FFFFFF),
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.2,
+          ),
+        ),
+        const SizedBox(height: 3),
+        if (hasActive) ...<Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    accountNumber,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      color: CustomerDashboardPalette.onWallet,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                      fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              InkWell(
+                key: copyButtonKey,
+                borderRadius: BorderRadius.circular(6),
+                onTap: onCopy,
+                child: const Padding(
+                  padding: EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.copy_rounded,
+                    color: CustomerDashboardPalette.onWallet,
+                    size: 16,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (accountName.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 2),
+            Text(
+              accountName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xCCFFFFFF),
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ] else ...<Widget>[
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: actionable
+                ? () => openScreen(const WalletScreen())
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Text(
+                statusLabel,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: actionable
+                      ? const Color(0xFFFFE59A)
+                      : const Color(0xCCFFFFFF),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  decoration: actionable
+                      ? TextDecoration.underline
+                      : TextDecoration.none,
+                  decorationColor: const Color(0xFFFFE59A),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -3439,7 +3679,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           item.title.toLowerCase(): item,
       };
     // Home and All Services share the same existing, permission-filtered
-    // entries and callbacks. Only the approved nine appear on Home.
+    // entries and callbacks. Properties sits alongside Flight Booking.
     const preferred = <String>[
       'data', 'airtime', 'delivery', 'nin verification', 'marketplace',
       'electricity', 'edupay', 'keke napep', 'flight booking', 'properties', 'cash gift',
@@ -6349,9 +6589,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                       if (isLoading) const SizedBox(height: 10),
                       buildPremiumBalanceCard(),
                       const SizedBox(height: 14),
-                      buildFundingAccountCard(),
-                      if (fundingAccountNumber.isNotEmpty)
-                        const SizedBox(height: 14),
                       buildCustomerQuickServices(),
                       const SizedBox(height: 14),
                       // Admin announcements (and their popup lifecycle) stay in
