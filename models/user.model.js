@@ -1018,9 +1018,15 @@ const userSchema = new mongoose.Schema(
       },
     },
 
-    // Additive per-provider virtual account records so customers can hold a
-    // backup Paystack DVA without ever altering or replacing an existing
-    // SecureWaveNG virtualAccount record.
+    virtualAccountConsent: {
+      accepted: { type: Boolean, default: false },
+      acceptedAt: { type: Date, default: undefined },
+      source: { type: String, default: undefined, trim: true },
+      version: { type: String, default: undefined, trim: true },
+    },
+
+    // Additive per-provider virtual account records so customers can hold both
+    // Paystack (Wema Bank) and SecureWaveNG virtual accounts independently.
     virtualAccountsByProvider: {
       PAYSTACK: {
         provider: { type: String, default: undefined, trim: true },
@@ -1034,9 +1040,59 @@ const userSchema = new mongoose.Schema(
         providerCustomerId: { type: String, default: undefined, trim: true },
         status: {
           type: String,
-          enum: ["NOT_CREATED", "PENDING", "ACTIVE", "FAILED", "DISABLED"],
+          enum: [
+            "NOT_CREATED",
+            "PENDING",
+            "PROCESSING",
+            "ACTIVE",
+            "FAILED",
+            "DISABLED",
+            "KYC_REQUIRED",
+            "CONSENT_REQUIRED",
+            "IDENTITY_VERIFICATION_REQUIRED",
+            "MISSING_CUSTOMER_INFORMATION",
+            "PROVIDER_UNAVAILABLE",
+            "PROVIDER_LIMIT_REACHED",
+          ],
           default: undefined,
         },
+        provisioningAttempts: { type: Number, default: 0 },
+        nextRetryAt: { type: Date, default: undefined },
+        creationAttemptId: { type: String, default: undefined, select: false },
+        failureReason: { type: String, default: undefined, trim: true },
+        createdAt: { type: Date, default: undefined },
+        updatedAt: { type: Date, default: undefined },
+      },
+      SECUREWAVENG: {
+        provider: { type: String, default: undefined, trim: true },
+        accountNumber: { type: String, default: undefined, trim: true },
+        accountName: { type: String, default: undefined, trim: true },
+        bankName: { type: String, default: undefined, trim: true },
+        bankCode: { type: String, default: undefined, trim: true },
+        accountReference: { type: String, default: undefined, trim: true },
+        customerReference: { type: String, default: undefined, trim: true },
+        providerAccountId: { type: String, default: undefined, trim: true },
+        providerCustomerId: { type: String, default: undefined, trim: true },
+        status: {
+          type: String,
+          enum: [
+            "NOT_CREATED",
+            "PENDING",
+            "PROCESSING",
+            "ACTIVE",
+            "FAILED",
+            "DISABLED",
+            "KYC_REQUIRED",
+            "CONSENT_REQUIRED",
+            "IDENTITY_VERIFICATION_REQUIRED",
+            "MISSING_CUSTOMER_INFORMATION",
+            "PROVIDER_UNAVAILABLE",
+            "PROVIDER_LIMIT_REACHED",
+          ],
+          default: undefined,
+        },
+        provisioningAttempts: { type: Number, default: 0 },
+        nextRetryAt: { type: Date, default: undefined },
         creationAttemptId: { type: String, default: undefined, select: false },
         failureReason: { type: String, default: undefined, trim: true },
         createdAt: { type: Date, default: undefined },
