@@ -129,5 +129,16 @@
       <a href="/logistics" style="color:#B7E4C7;margin:0 8px;">Book a Delivery</a>
     </section>
   </noscript>
-</body>
+
+    <div id="sp-lpn-bar" role="navigation" aria-label="ServicePay Logistics Partner Network" style="position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:2147483640;display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:center;background:#073B2A;color:#FFFFFF;padding:9px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.22);font-family:Inter,system-ui,-apple-system,sans-serif;font-size:13px;line-height:1.2;border:1px solid rgba(183,228,199,.35);max-width:calc(100vw - 24px);">
+      <span style="font-weight:700;color:#B7E4C7;white-space:nowrap;">Logistics Network:</span>
+      <a href="/partners" style="color:#FFFFFF;text-decoration:none;font-weight:600;background:#0F766E;padding:5px 11px;border-radius:999px;white-space:nowrap;">Partner Login</a>
+      <a href="/become-a-logistics-partner" style="color:#073B2A;text-decoration:none;font-weight:700;background:#B7E4C7;padding:5px 11px;border-radius:999px;white-space:nowrap;">Become a Logistics Partner</a>
+      <a href="/track" style="color:#FFFFFF;text-decoration:none;font-weight:600;border:1px solid rgba(255,255,255,.35);padding:5px 11px;border-radius:999px;white-space:nowrap;">Track Delivery</a>
+      <button type="button" aria-label="Hide Logistics Network bar" onclick="document.getElementById('sp-lpn-bar').style.display='none';try{sessionStorage.setItem('sp_lpn_bar_hidden','1')}catch(e){}" style="background:transparent;border:none;color:#B7E4C7;cursor:pointer;font-size:16px;line-height:1;padding:2px 6px;">&times;</button>
+    </div>
+    <script>
+      (function(){try{if(sessionStorage.getItem('sp_lpn_bar_hidden')==='1'){var b=document.getElementById('sp-lpn-bar');if(b)b.style.display='none';}}catch(e){}})();
+    </script>
+    </body>
 </html>

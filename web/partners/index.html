@@ -333,6 +333,26 @@ function copyTrack(code) {
 }
 
 if (TOKEN) bootPortal();
+
+    window.shareReceipt = async function(tracking, orderId) {
+    const trackUrl = "https://servicepay.ng/track?code=" + encodeURIComponent(tracking);
+    const text = "ServicePay Logistics Receipt — Track delivery " + tracking + ": " + trackUrl;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Delivery Receipt " + tracking, text, url: trackUrl });
+        return;
+      }
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      alert("Receipt tracking link copied to clipboard:\n" + trackUrl);
+    } catch (e) {
+      prompt("Copy receipt tracking link:", trackUrl);
+    }
+    };
+    
 </script>
 </body>
 </html>
