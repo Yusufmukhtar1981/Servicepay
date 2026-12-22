@@ -35,6 +35,8 @@ router.use(protect, loadStaffRole);
 
 router.get("/dashboard", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.getDashboardSummary));
 router.get("/branches", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listAvailableBranches));
+router.get("/customers", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listOfficeCustomers));
+router.get("/employees", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listOfficeEmployees));
 
 // Orders (Online + Offline)
 router.get("/orders", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), wrap(svc.listOrders));
