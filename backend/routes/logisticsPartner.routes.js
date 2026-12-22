@@ -95,22 +95,60 @@ p.patch("/company-settings", requirePartnerPermission("MANAGE_COMPANY_SETTINGS")
   return updated;
 }));
 
-p.get("/dashboard", wrap((req) => lpn.getPartnerDashboard({ tenantPartnerId: req.tenantPartnerId, partner: req.partner, query: req.query })));
+const COMPANY_WIDE_ROLES = new Set(["LOGISTICS_PARTNER_OWNER", "LOGISTICS_PARTNER_ADMIN"]);
+function getEnforcedBranchId(req) {
+  const m = req.partnerMember;
+  if (!m) return null;
+  if (COMPANY_WIDE_ROLES.has(m.role)) return req.query.branchId || null;
+  if (m.role === "LOGISTICS_PARTNER_MANAGER" && !m.branchId) return req.query.branchId || null;
+  return m.branchId ? String(m.branchId) : (req.query.branchId || null);
+}
+
+p.get("/dashboard", wrap((req) => lpn.getPartnerDashboard({
+  tenantPartnerId: req.tenantPartnerId,
+  partner: req.partner,
+  partnerMember: req.partnerMember,
+  query: req.query,
+})));
 
 // Branches
-p.get("/branches", wrap((req) => PartnerBranch.find({ partnerId: req.tenantPartnerId }).sort({ createdAt: -1 }).lean()));
+p.get("/branches", wrap((req) => {
+  const q = { partnerId: req.tenantPartnerId };
+  const branchScope = getEnforcedBranchId(req);
+  if (branchScope && !COMPANY_WIDE_ROLES.has(req.partnerMember.role) && req.partnerMember.branchId) {
+    q._id = branchScope;
+  }
+  return PartnerBranch.find(q).sort({ createdAt: -1 }).lean();
+}));
 p.post("/branches", requirePartnerPermission("CREATE_BRANCHES"), wrap((req) => lpn.createBranch(req)));
 
 // Employees / Staff
-p.get("/staff", wrap((req) => PartnerMembership.find({ partnerId: req.tenantPartnerId }).select("-passwordHash -activationTokenHash -resetTokenHash").sort({ createdAt: -1 }).lean()));
+p.get("/staff", wrap((req) => {
+  const q = { partnerId: req.tenantPartnerId };
+  const branchScope = getEnforcedBranchId(req);
+  if (branchScope && !COMPANY_WIDE_ROLES.has(req.partnerMember.role) && req.partnerMember.branchId) {
+    q.branchId = branchScope;
+  }
+  return PartnerMembership.find(q).select("-passwordHash -activationTokenHash -resetTokenHash").sort({ createdAt: -1 }).lean();
+}));
 p.post("/staff", requirePartnerPermission("MANAGE_COMPANY_SETTINGS"), wrap((req) => lpn.createStaffMember(req)));
 
 // Riders
-p.get("/riders", wrap((req) => PartnerRider.find({ partnerId: req.tenantPartnerId }).sort({ createdAt: -1 }).lean()));
+p.get("/riders", wrap((req) => {
+  const q = { partnerId: req.tenantPartnerId };
+  const branchScope = getEnforcedBranchId(req);
+  if (branchScope) q.branchId = branchScope;
+  return PartnerRider.find(q).sort({ createdAt: -1 }).lean();
+}));
 p.post("/riders", requirePartnerPermission("CREATE_RIDERS"), wrap((req) => lpn.createRider(req)));
 p.patch("/riders/:id", requirePartnerPermission("CREATE_RIDERS"), wrap(async (req) => {
+  const q = { _id: req.params.id, partnerId: req.tenantPartnerId };
+  const branchScope = getEnforcedBranchId(req);
+  if (branchScope && !COMPANY_WIDE_ROLES.has(req.partnerMember.role) && req.partnerMember.branchId) {
+    q.branchId = branchScope;
+  }
   const rider = await PartnerRider.findOneAndUpdate(
-    { _id: req.params.id, partnerId: req.tenantPartnerId },
+    q,
     { $set: { ...(req.body.status ? { status: req.body.status } : {}), ...(req.body.operatingArea !== undefined ? { operatingArea: req.body.operatingArea } : {}) } },
     { returnDocument: "after" }
   ).lean();
@@ -126,19 +164,49 @@ p.get("/pricing", wrap((req) => PartnerPricing.find({ partnerId: req.tenantPartn
 p.post("/pricing", requirePartnerPermission("MANAGE_COMPANY_SETTINGS"), wrap((req) => PartnerPricing.create({ ...req.body, partnerId: req.tenantPartnerId })));
 p.post("/pricing/quote", wrap((req) => lpn.calculateQuote(req)));
 
-// Delivery Orders & Offline Draft Sync
+// Delivery Orders & Offline Draft Sync (strict tenant + branch isolation, optional pagination)
 p.get("/orders", wrap(async (req) => {
   const q = { partnerId: req.tenantPartnerId };
-  if (req.query.status) q.status = String(req.query.status).toUpperCase();
-  if (req.query.branchId) q.branchId = req.query.branchId;
+  const branchScope = getEnforcedBranchId(req);
+  if (branchScope) q.branchId = branchScope;
+  if (req.query.status && String(req.query.status).toUpperCase() !== "ALL") q.status = String(req.query.status).toUpperCase();
+  if (req.query.paymentStatus && String(req.query.paymentStatus).toUpperCase() !== "ALL") q.paymentStatus = String(req.query.paymentStatus).toUpperCase();
+  if (req.query.deliveryType && String(req.query.deliveryType).toUpperCase() !== "ALL") q.deliveryType = String(req.query.deliveryType).toUpperCase();
   if (req.query.riderId) q.assignedRiderId = req.query.riderId;
+  if (req.query.from || req.query.to) {
+    q.createdAt = {};
+    if (req.query.from) q.createdAt.$gte = new Date(req.query.from);
+    if (req.query.to) {
+      const endDt = new Date(req.query.to);
+      endDt.setHours(23, 59, 59, 999);
+      q.createdAt.$lte = endDt;
+    }
+  }
   if (req.query.search) {
     const rx = new RegExp(String(req.query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    q.$or = [{ trackingNumber: rx }, { senderName: rx }, { receiverName: rx }, { senderPhone: rx }, { receiverPhone: rx }];
+    q.$or = [
+      { trackingNumber: rx },
+      { senderName: rx },
+      { receiverName: rx },
+      { senderPhone: rx },
+      { receiverPhone: rx },
+      { pickupState: rx },
+      { destinationState: rx },
+      { assignedRiderName: rx },
+    ];
   }
   if (req.partnerMember.role === "LOGISTICS_PARTNER_RIDER") {
     const rider = await PartnerRider.findOne({ partnerId: req.tenantPartnerId, membershipId: req.partnerMember._id }).lean();
     q.assignedRiderId = rider?._id || null;
+  }
+  if (String(req.query.paginated || "") === "1") {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 15));
+    const [items, total] = await Promise.all([
+      PartnerDeliveryOrder.find(q).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      PartnerDeliveryOrder.countDocuments(q),
+    ]);
+    return { items, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
   }
   return PartnerDeliveryOrder.find(q).sort({ createdAt: -1 }).limit(200).lean();
 }));
@@ -164,8 +232,13 @@ p.post("/orders/sync-drafts", requirePartnerPermission("CREATE_ORDERS"), wrap(as
 }));
 
 p.get("/orders/:id", wrap(async (req) => {
-  const order = await PartnerDeliveryOrder.findOne({ _id: req.params.id, partnerId: req.tenantPartnerId }).lean();
-  if (!order) { const e = new Error("Order not found in your organization."); e.status = 404; throw e; }
+  const q = { _id: req.params.id, partnerId: req.tenantPartnerId };
+  const branchScope = getEnforcedBranchId(req);
+  if (branchScope && !COMPANY_WIDE_ROLES.has(req.partnerMember.role) && req.partnerMember.branchId) {
+    q.branchId = branchScope;
+  }
+  const order = await PartnerDeliveryOrder.findOne(q).lean();
+  if (!order) { const e = new Error("Order not found in your authorized scope."); e.status = 404; throw e; }
   return order;
 }));
 
@@ -259,18 +332,33 @@ p.post("/orders/:id/payments", requirePartnerPermission("CONFIRM_PAYMENTS"), wra
   return { paymentRecord: rec.toObject(), order: order.toObject() };
 }));
 
-p.get("/expenses", requirePartnerPermission("VIEW_FINANCIAL_REPORTS"), wrap((req) => PartnerExpense.find({ partnerId: req.tenantPartnerId }).sort({ expenseDate: -1 }).lean()));
-p.post("/expenses", requirePartnerPermission("MANAGE_EXPENSES"), wrap((req) => PartnerExpense.create({
-  partnerId: req.tenantPartnerId,
-  branchId: req.body.branchId || req.partnerMember.branchId || null,
-  category: req.body.category || "OTHER",
-  title: String(req.body.title || "Operating Expense").trim(),
-  amountNgn: Math.max(0, Number(req.body.amountNgn || 0)),
-  supportingDocumentUrl: String(req.body.supportingDocumentUrl || ""),
-  notes: String(req.body.notes || ""),
-  recordedByMemberId: req.partnerMember._id,
-  recordedByName: req.partnerMember.fullName,
-})));
+p.get("/payments", requirePartnerPermission("VIEW_FINANCIAL_REPORTS"), wrap((req) => {
+  const q = { partnerId: req.tenantPartnerId };
+  const branchScope = getEnforcedBranchId(req);
+  if (branchScope) q.branchId = branchScope;
+  return PartnerPaymentRecord.find(q).sort({ confirmedAt: -1, createdAt: -1 }).limit(200).lean();
+}));
+
+p.get("/expenses", requirePartnerPermission("VIEW_FINANCIAL_REPORTS"), wrap((req) => {
+  const q = { partnerId: req.tenantPartnerId };
+  const branchScope = getEnforcedBranchId(req);
+  if (branchScope) q.branchId = branchScope;
+  return PartnerExpense.find(q).sort({ expenseDate: -1 }).lean();
+}));
+p.post("/expenses", requirePartnerPermission("MANAGE_EXPENSES"), wrap((req) => {
+  const branchScope = getEnforcedBranchId(req);
+  return PartnerExpense.create({
+    partnerId: req.tenantPartnerId,
+    branchId: branchScope || req.body.branchId || req.partnerMember.branchId || null,
+    category: req.body.category || "OTHER",
+    title: String(req.body.title || "Operating Expense").trim(),
+    amountNgn: Math.max(0, Number(req.body.amountNgn || 0)),
+    supportingDocumentUrl: String(req.body.supportingDocumentUrl || ""),
+    notes: String(req.body.notes || ""),
+    recordedByMemberId: req.partnerMember._id,
+    recordedByName: req.partnerMember.fullName,
+  });
+}));
 
 p.get("/billing", wrap(async (req) => {
   const [config, ledger, fees] = await Promise.all([
@@ -333,6 +421,13 @@ p.post("/interstate/collaborations/:id/dispute", wrap((req) => lpn.reportInterst
 
 // Notifications & Audit Logs
 p.get("/notifications", wrap((req) => PartnerNotification.find({ partnerId: req.tenantPartnerId }).sort({ createdAt: -1 }).limit(100).lean()));
+p.post("/notifications/mark-read", wrap(async (req) => {
+  const res = await PartnerNotification.updateMany(
+    { partnerId: req.tenantPartnerId, readAt: null },
+    { $set: { readAt: new Date() } }
+  );
+  return { markedRead: res.modifiedCount || 0 };
+}));
 p.get("/audit-logs", wrap((req) => PartnerAuditLog.find({ partnerId: req.tenantPartnerId }).sort({ createdAt: -1 }).limit(100).lean()));
 
 router.use("/portal", p);
