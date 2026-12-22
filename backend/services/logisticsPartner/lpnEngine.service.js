@@ -1480,26 +1480,103 @@ async function creditPartnerServiceCredits({ partnerId, amountNgn, entryType = "
   return { partnerBalance: partner.serviceCreditBalance, ledger: ledger.toObject() };
 }
 
-async function getPartnerDashboard({ tenantPartnerId, partner, query = {} }) {
+const COMPANY_WIDE_PARTNER_ROLES = new Set(["LOGISTICS_PARTNER_OWNER", "LOGISTICS_PARTNER_ADMIN"]);
+
+function resolveBranchScope(partnerMember, requestedBranchId) {
+  if (!partnerMember) return requestedBranchId || null;
+  if (COMPANY_WIDE_PARTNER_ROLES.has(partnerMember.role)) {
+    return requestedBranchId || null;
+  }
+  if (partnerMember.role === "LOGISTICS_PARTNER_MANAGER" && !partnerMember.branchId) {
+    return requestedBranchId || null;
+  }
+  // Branch-assigned employees are strictly scoped to their assigned branch server-side
+  return partnerMember.branchId ? String(partnerMember.branchId) : (requestedBranchId || null);
+}
+
+function buildTimeBuckets(start, end) {
+  const diffDays = Math.max(1, Math.ceil((end - start) / (24 * 60 * 60 * 1000)));
+  const useMonths = diffDays > 62;
+  const buckets = [];
+  const map = new Map();
+  if (useMonths) {
+    const cur = new Date(start.getFullYear(), start.getMonth(), 1);
+    const limit = new Date(end.getFullYear(), end.getMonth(), 1);
+    while (cur <= limit && buckets.length < 24) {
+      const key = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}`;
+      const label = cur.toLocaleString("en-US", { month: "short", year: "2-digit" });
+      const b = { key, label, totalOrders: 0, completedOrders: 0, failedOrders: 0, revenue: 0, collected: 0, outstanding: 0, expenses: 0, platformFees: 0 };
+      buckets.push(b);
+      map.set(key, b);
+      cur.setMonth(cur.getMonth() + 1);
+    }
+  } else {
+    const cur = new Date(start);
+    cur.setHours(0, 0, 0, 0);
+    const limit = new Date(end);
+    limit.setHours(0, 0, 0, 0);
+    while (cur <= limit && buckets.length < 65) {
+      const key = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}-${String(cur.getDate()).padStart(2, "0")}`;
+      const label = cur.toLocaleString("en-US", { month: "short", day: "numeric" });
+      const b = { key, label, totalOrders: 0, completedOrders: 0, failedOrders: 0, revenue: 0, collected: 0, outstanding: 0, expenses: 0, platformFees: 0 };
+      buckets.push(b);
+      map.set(key, b);
+      cur.setDate(cur.getDate() + 1);
+    }
+  }
+  const keyFor = (dt) => {
+    const d = new Date(dt);
+    return useMonths
+      ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+      : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  return { buckets, map, keyFor };
+}
+
+async function getPartnerDashboard({ tenantPartnerId, partner, partnerMember = null, query = {} }) {
   const { start, end } = resolveDateRange(query.range || "month", query.from, query.to);
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
+  const todayEnd = new Date();
+  todayEnd.setHours(23, 59, 59, 999);
 
-  const [orders, expenses, riders, branches, staffCount, customerCount, fees] = await Promise.all([
-    PartnerDeliveryOrder.find({ partnerId: tenantPartnerId, createdAt: { $gte: start, $lte: end } }).lean(),
-    PartnerExpense.find({ partnerId: tenantPartnerId, expenseDate: { $gte: start, $lte: end } }).lean(),
-    PartnerRider.find({ partnerId: tenantPartnerId }).lean(),
-    PartnerBranch.find({ partnerId: tenantPartnerId }).lean(),
-    PartnerMembership.countDocuments({ partnerId: tenantPartnerId, status: "ACTIVE" }),
+  const scopedBranchId = resolveBranchScope(partnerMember, query.branchId);
+  const orderScope = { partnerId: tenantPartnerId };
+  const expenseScope = { partnerId: tenantPartnerId };
+  const riderScope = { partnerId: tenantPartnerId };
+  const branchScope = { partnerId: tenantPartnerId };
+  const staffScope = { partnerId: tenantPartnerId, status: "ACTIVE" };
+  const feeScope = { partnerId: tenantPartnerId };
+
+  if (scopedBranchId) {
+    orderScope.branchId = scopedBranchId;
+    expenseScope.branchId = scopedBranchId;
+    riderScope.branchId = scopedBranchId;
+    branchScope._id = scopedBranchId;
+    staffScope.branchId = scopedBranchId;
+  }
+
+  if (partnerMember?.role === "LOGISTICS_PARTNER_RIDER") {
+    const riderDoc = await PartnerRider.findOne({ partnerId: tenantPartnerId, membershipId: partnerMember._id }).lean();
+    orderScope.assignedRiderId = riderDoc?._id || null;
+  }
+
+  const [orders, todayOrdersAll, expenses, riders, branches, staffCount, customerCount, fees, unreadNotifications] = await Promise.all([
+    PartnerDeliveryOrder.find({ ...orderScope, createdAt: { $gte: start, $lte: end } }).lean(),
+    PartnerDeliveryOrder.find({ ...orderScope, createdAt: { $gte: todayStart, $lte: todayEnd } }).lean(),
+    PartnerExpense.find({ ...expenseScope, expenseDate: { $gte: start, $lte: end } }).lean(),
+    PartnerRider.find(riderScope).lean(),
+    PartnerBranch.find(branchScope).lean(),
+    PartnerMembership.countDocuments(staffScope),
     PartnerCustomer.countDocuments({ partnerId: tenantPartnerId }),
-    PartnerPlatformFee.find({ partnerId: tenantPartnerId, createdAt: { $gte: start, $lte: end } }).lean(),
+    PartnerPlatformFee.find({ ...feeScope, createdAt: { $gte: start, $lte: end } }).lean(),
+    PartnerNotification.countDocuments({ partnerId: tenantPartnerId, readAt: null }),
   ]);
 
-  const todayOrders = orders.filter((o) => new Date(o.createdAt) >= todayStart);
   const countBy = (st) => orders.filter((o) => o.status === st).length;
 
   const totalRevenue = orders.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + Number(o.totalAmount || 0), 0);
-  const todayRevenue = todayOrders.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + Number(o.totalAmount || 0), 0);
+  const todayRevenue = todayOrdersAll.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + Number(o.totalAmount || 0), 0);
   const totalCollected = orders.reduce((s, o) => s + Number(o.amountCollected || 0), 0);
   const outstandingPayments = orders.reduce((s, o) => s + Number(o.outstandingAmount || 0), 0);
   const codCollections = orders.filter((o) => o.codAmount > 0 && o.codCollected).reduce((s, o) => s + Number(o.codAmount || 0), 0);
@@ -1507,37 +1584,84 @@ async function getPartnerDashboard({ tenantPartnerId, partner, query = {} }) {
   const totalPlatformFees = fees.filter((f) => f.status !== "REVERSED").reduce((s, f) => s + Number(f.feeAmountNgn || 0), 0);
   const estimatedBusinessProfit = Number((totalCollected - totalExpenses - totalPlatformFees).toFixed(2));
 
+  // Build real time-series chart buckets
+  const { buckets, map, keyFor } = buildTimeBuckets(start, end);
+  for (const o of orders) {
+    const b = map.get(keyFor(o.createdAt));
+    if (!b) continue;
+    b.totalOrders += 1;
+    if (o.status === "DELIVERED") b.completedOrders += 1;
+    if (o.status === "FAILED_DELIVERY" || o.status === "RETURNED") b.failedOrders += 1;
+    if (o.status !== "CANCELLED") b.revenue = Number((b.revenue + Number(o.totalAmount || 0)).toFixed(2));
+    b.collected = Number((b.collected + Number(o.amountCollected || 0)).toFixed(2));
+    b.outstanding = Number((b.outstanding + Number(o.outstandingAmount || 0)).toFixed(2));
+  }
+  for (const e of expenses) {
+    const b = map.get(keyFor(e.expenseDate || e.createdAt));
+    if (b) b.expenses = Number((b.expenses + Number(e.amountNgn || 0)).toFixed(2));
+  }
+  for (const f of fees) {
+    if (f.status === "REVERSED") continue;
+    const b = map.get(keyFor(f.createdAt));
+    if (b) b.platformFees = Number((b.platformFees + Number(f.feeAmountNgn || 0)).toFixed(2));
+  }
+
   const riderStats = riders.map((r) => {
     const rOrders = orders.filter((o) => String(o.assignedRiderId || "") === String(r._id));
     return {
+      riderId: String(r._id),
       riderName: r.fullName,
       status: r.status,
+      totalOrders: rOrders.length,
       completed: rOrders.filter((o) => o.status === "DELIVERED").length,
       failed: rOrders.filter((o) => o.status === "FAILED_DELIVERY").length,
+      revenue: Number(rOrders.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + Number(o.totalAmount || 0), 0).toFixed(2)),
     };
-  });
+  }).sort((a, b) => b.completed - a.completed || b.totalOrders - a.totalOrders);
 
   const branchStats = branches.map((b) => {
     const bOrders = orders.filter((o) => String(o.branchId || "") === String(b._id));
     return {
+      branchId: String(b._id),
       branchName: b.branchName,
       orders: bOrders.length,
-      revenue: Number(bOrders.reduce((s, o) => s + Number(o.totalAmount || 0), 0).toFixed(2)),
+      completed: bOrders.filter((o) => o.status === "DELIVERED").length,
+      revenue: Number(bOrders.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + Number(o.totalAmount || 0), 0).toFixed(2)),
     };
-  });
+  }).sort((a, b) => b.revenue - a.revenue || b.orders - a.orders);
+
+  const interstateOrders = orders.filter(
+    (o) => o.deliveryType === "INTERSTATE_DELIVERY" || (o.pickupState && o.destinationState && String(o.pickupState).trim().toLowerCase() !== String(o.destinationState).trim().toLowerCase())
+  );
+  const localOrders = orders.filter((o) => !interstateOrders.includes(o));
+
+  const statusDistribution = {
+    pending: countBy("ORDER_CREATED") + countBy("AWAITING_PICKUP"),
+    assigned: countBy("RIDER_ASSIGNED"),
+    pickedUp: countBy("PACKAGE_PICKED_UP"),
+    inTransit: countBy("IN_TRANSIT") + countBy("ARRIVED_AT_DESTINATION_OFFICE") + countBy("OUT_FOR_DELIVERY"),
+    delivered: countBy("DELIVERED"),
+    failed: countBy("FAILED_DELIVERY"),
+    returned: countBy("RETURNED"),
+    cancelled: countBy("CANCELLED"),
+  };
 
   return {
-    range: { start, end },
+    range: { start, end, preset: String(query.range || "month").toLowerCase() },
+    scopedBranchId,
+    unreadNotifications,
     kpis: {
-      todayTotalOrders: todayOrders.length,
-      todayCompletedDeliveries: todayOrders.filter((o) => o.status === "DELIVERED").length,
-      pendingDeliveries: countBy("ORDER_CREATED") + countBy("AWAITING_PICKUP"),
-      assignedDeliveries: countBy("RIDER_ASSIGNED"),
-      pickedUpPackages: countBy("PACKAGE_PICKED_UP"),
-      inTransitDeliveries: countBy("IN_TRANSIT") + countBy("ARRIVED_AT_DESTINATION_OFFICE") + countBy("OUT_FOR_DELIVERY"),
-      failedDeliveries: countBy("FAILED_DELIVERY"),
-      cancelledDeliveries: countBy("CANCELLED"),
-      returnedPackages: countBy("RETURNED"),
+      totalOrders: orders.length,
+      completedDeliveries: statusDistribution.delivered,
+      todayTotalOrders: todayOrdersAll.length,
+      todayCompletedDeliveries: todayOrdersAll.filter((o) => o.status === "DELIVERED").length,
+      pendingDeliveries: statusDistribution.pending,
+      assignedDeliveries: statusDistribution.assigned,
+      pickedUpPackages: statusDistribution.pickedUp,
+      inTransitDeliveries: statusDistribution.inTransit,
+      failedDeliveries: statusDistribution.failed,
+      cancelledDeliveries: statusDistribution.cancelled,
+      returnedPackages: statusDistribution.returned,
       totalCustomers: customerCount,
       activeRiders: riders.filter((r) => ["AVAILABLE", "BUSY"].includes(r.status)).length,
       availableRiders: riders.filter((r) => r.status === "AVAILABLE").length,
@@ -1557,9 +1681,19 @@ async function getPartnerDashboard({ tenantPartnerId, partner, query = {} }) {
       trialEndsAt: partner.trialEndsAt,
     },
     charts: {
-      successVsFailed: { delivered: countBy("DELIVERED"), failed: countBy("FAILED_DELIVERY"), cancelled: countBy("CANCELLED"), returned: countBy("RETURNED") },
+      deliveryPerformance: buckets.map((b) => ({ label: b.label, totalOrders: b.totalOrders, completedOrders: b.completedOrders, failedOrders: b.failedOrders })),
+      revenueTrends: buckets.map((b) => ({ label: b.label, revenue: b.revenue, collected: b.collected, outstanding: b.outstanding })),
+      statusDistribution,
+      incomeVsExpenses: buckets.map((b) => ({ label: b.label, income: b.collected, expenses: b.expenses, platformFees: b.platformFees, netProfit: Number((b.collected - b.expenses - b.platformFees).toFixed(2)) })),
+      successVsFailed: { delivered: statusDistribution.delivered, failed: statusDistribution.failed, cancelled: statusDistribution.cancelled, returned: statusDistribution.returned },
       riderPerformance: riderStats,
       branchPerformance: branchStats,
+      localVsInterstate: {
+        localCount: localOrders.length,
+        interstateCount: interstateOrders.length,
+        localRevenue: Number(localOrders.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + Number(o.totalAmount || 0), 0).toFixed(2)),
+        interstateRevenue: Number(interstateOrders.filter((o) => o.status !== "CANCELLED").reduce((s, o) => s + Number(o.totalAmount || 0), 0).toFixed(2)),
+      },
     },
   };
 }
