@@ -2,357 +2,1803 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"/>
 <title>Partner Portal — ServicePay Logistics Partner Network</title>
+<link rel="icon" type="image/png" href="/icons/Icon-192.png"/>
 <style>
-:root{--sp-dark:#073B2A;--sp-green:#0B6E4F;--sp-soft:#EBF5F0;--sp-border:#D2E4DA;--sp-ink:#102A1F;--sp-muted:#4A6357;}
-*{box-sizing:border-box;} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#F4F8F6;color:var(--sp-ink);}
-header{background:var(--sp-dark);color:#fff;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;}
-header h1{margin:0;font-size:18px;} .tag{font-size:12px;color:#B7E4C7;}
-.wrap{max-width:1160px;margin:20px auto;padding:0 16px 40px;}
-.card{background:#fff;border:1px solid var(--sp-border);border-radius:12px;padding:18px;margin-bottom:16px;box-shadow:0 2px 8px rgba(7,59,42,.04);}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px;}
-.kpi{background:#fff;border:1px solid var(--sp-border);border-radius:10px;padding:13px;}
-.kpi .val{font-size:19px;font-weight:800;color:var(--sp-green);} .kpi .lbl{font-size:11.5px;color:var(--sp-muted);margin-top:3px;}
-.btn{background:var(--sp-green);color:#fff;border:none;border-radius:8px;padding:8px 13px;font-weight:600;cursor:pointer;font-size:12.5px;text-decoration:none;display:inline-block;}
-.btn-alt{background:#1F4F3C;} .btn-out{background:#fff;color:var(--sp-green);border:1px solid var(--sp-green);}
-input,select,textarea{width:100%;padding:9px 10px;border:1px solid var(--sp-border);border-radius:8px;font-size:13.5px;margin-top:4px;margin-bottom:10px;background:#fff;}
-label{font-size:12px;font-weight:600;color:var(--sp-muted);display:block;}
-.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;}
-.badge{display:inline-block;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:700;background:var(--sp-soft);color:var(--sp-green);}
-.err{background:#FEE2E2;color:#991B1B;padding:10px 12px;border-radius:8px;margin-bottom:10px;font-size:13px;}
-.ok{background:#DCFCE7;color:#166534;padding:10px 12px;border-radius:8px;margin-bottom:10px;font-size:13px;}
-table{width:100%;border-collapse:collapse;font-size:12.5px;} th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--sp-border);}
-.nav{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px;}
-.nav button{background:#fff;border:1px solid var(--sp-border);color:var(--sp-ink);border-radius:8px;padding:7px 11px;font-size:12px;font-weight:600;cursor:pointer;}
-.nav button.active{background:var(--sp-green);color:#fff;border-color:var(--sp-green);}
+:root{
+  --sp-sidebar:#063727;
+  --sp-sidebar-hover:#0B4B36;
+  --sp-sidebar-active:#0F6B4D;
+  --sp-dark:#073B2A;
+  --sp-green:#0B6E4F;
+  --sp-green-light:#118A64;
+  --sp-soft:#EBF6F1;
+  --sp-bg:#F3F7F5;
+  --sp-surface:#FFFFFF;
+  --sp-border:#DCE8E2;
+  --sp-ink:#0F261D;
+  --sp-muted:#516B60;
+  --sp-amber:#D97706;
+  --sp-amber-bg:#FEF3C7;
+  --sp-red:#DC2626;
+  --sp-red-bg:#FEE2E2;
+  --sp-blue:#2563EB;
+  --sp-blue-bg:#DBEAFE;
+  --sp-purple:#7C3AED;
+  --sp-purple-bg:#EDE9FE;
+  --sidebar-w:256px;
+  --sidebar-collapsed:74px;
+  --header-h:68px;
+  --radius:14px;
+  --shadow-sm:0 1px 3px rgba(6,55,39,.05),0 1px 2px rgba(6,55,39,.04);
+  --shadow-md:0 6px 20px rgba(6,55,39,.08);
+}
+*{box-sizing:border-box;}
+html,body{margin:0;padding:0;max-width:100%;overflow-x:hidden;font-family:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--sp-bg);color:var(--sp-ink);-webkit-font-smoothing:antialiased;}
+a{color:var(--sp-green);text-decoration:none;}
+button,input,select,textarea{font-family:inherit;}
+
+/* AUTH SCREENS */
+.auth-shell{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px 16px;background:radial-gradient(circle at top right,#0F6B4D 0%,#063727 55%,#04261B 100%);}
+.auth-card{width:100%;max-width:440px;background:#fff;border-radius:18px;padding:30px 28px;box-shadow:0 24px 60px rgba(0,0,0,.28);}
+.auth-brand{display:flex;align-items:center;gap:12px;margin-bottom:20px;}
+.auth-brand img,.brand-logo-img{width:40px;height:40px;border-radius:10px;object-fit:cover;background:#EBF6F1;flex-shrink:0;}
+.auth-brand h1{margin:0;font-size:18px;color:var(--sp-dark);line-height:1.2;}
+.auth-brand p{margin:2px 0 0;font-size:12px;color:var(--sp-muted);}
+.auth-title{margin:0 0 6px;font-size:21px;font-weight:800;color:var(--sp-dark);}
+.auth-sub{margin:0 0 18px;font-size:13px;color:var(--sp-muted);line-height:1.45;}
+
+/* APP SHELL */
+.app-shell{display:none;min-height:100vh;width:100%;max-width:100vw;overflow-x:hidden;}
+.app-shell.active{display:flex;}
+
+/* SIDEBAR */
+.sidebar{position:fixed;top:0;left:0;bottom:0;width:var(--sidebar-w);background:var(--sp-sidebar);color:#E6F4EE;display:flex;flex-direction:column;z-index:40;transition:width .22s ease,transform .24s ease;border-right:1px solid rgba(255,255,255,.06);}
+.sidebar.collapsed{width:var(--sidebar-collapsed);}
+.sb-head{height:var(--header-h);display:flex;align-items:center;justify-content:space-between;padding:0 14px;border-bottom:1px solid rgba(255,255,255,.08);flex-shrink:0;}
+.sb-brand{display:flex;align-items:center;gap:10px;min-width:0;overflow:hidden;}
+.sb-brand-text{min-width:0;transition:opacity .15s;}
+.sb-brand-text .t1{font-size:14px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.sb-brand-text .t2{font-size:11px;color:#9BD5BE;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.sidebar.collapsed .sb-brand-text,.sidebar.collapsed .sb-group-lbl,.sidebar.collapsed .sb-lbl,.sidebar.collapsed .sb-badge{display:none;}
+.sb-toggle{background:rgba(255,255,255,.08);border:none;color:#D8F3E6;width:32px;height:32px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+.sb-toggle:hover{background:rgba(255,255,255,.16);}
+.sb-scroll{flex:1;overflow-y:auto;padding:12px 10px 24px;}
+.sb-scroll::-webkit-scrollbar{width:5px;}
+.sb-scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:99px;}
+.sb-group-lbl{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:#8BC5AD;padding:12px 10px 6px;user-select:none;}
+.sb-item{width:100%;display:flex;align-items:center;gap:11px;padding:9px 11px;margin-bottom:2px;border:none;background:transparent;color:#D9EFE5;border-radius:10px;font-size:13.2px;font-weight:600;cursor:pointer;text-align:left;transition:background .15s,color .15s;position:relative;}
+.sb-item:hover{background:var(--sp-sidebar-hover);color:#fff;}
+.sb-item.active{background:var(--sp-sidebar-active);color:#fff;box-shadow:0 4px 12px rgba(0,0,0,.18);}
+.sb-item svg{width:18px;height:18px;flex-shrink:0;opacity:.92;}
+.sidebar.collapsed .sb-item{justify-content:center;padding:10px;}
+.sb-badge{margin-left:auto;background:#EF4444;color:#fff;font-size:10.5px;font-weight:700;padding:2px 6px;border-radius:999px;min-width:19px;text-align:center;}
+.sb-foot{padding:12px;border-top:1px solid rgba(255,255,255,.08);font-size:11px;color:#8BC5AD;text-align:center;}
+.sidebar.collapsed .sb-foot{display:none;}
+
+.drawer-backdrop{display:none;position:fixed;inset:0;background:rgba(4,28,20,.55);z-index:35;backdrop-filter:blur(2px);}
+.drawer-backdrop.open{display:block;}
+
+/* MAIN AREA */
+.main-col{flex:1;margin-left:var(--sidebar-w);min-width:0;display:flex;flex-direction:column;transition:margin-left .22s ease;}
+.sidebar.collapsed ~ .main-col{margin-left:var(--sidebar-collapsed);}
+
+/* HEADER */
+.topbar{position:sticky;top:0;z-index:25;min-height:var(--header-h);background:#fff;border-bottom:1px solid var(--sp-border);padding:10px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}
+.tb-left{display:flex;align-items:center;gap:12px;min-width:0;flex:1;}
+.mob-menu-btn{display:none;background:var(--sp-soft);border:1px solid var(--sp-border);color:var(--sp-dark);width:38px;height:38px;border-radius:10px;cursor:pointer;align-items:center;justify-content:center;flex-shrink:0;}
+.partner-avatar{width:40px;height:40px;border-radius:11px;background:var(--sp-dark);color:#fff;font-weight:800;font-size:15px;display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;border:2px solid var(--sp-soft);}
+.partner-avatar img{width:100%;height:100%;object-fit:cover;}
+.tb-identity{min-width:0;}
+.tb-company-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap;}
+.tb-company{font-size:15px;font-weight:800;color:var(--sp-dark);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px;}
+.tb-meta{font-size:11.8px;color:var(--sp-muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:440px;}
+.tb-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+
+/* BOOKING PILL */
+.booking-pill{display:flex;align-items:center;gap:6px;background:var(--sp-soft);border:1px solid var(--sp-border);border-radius:10px;padding:5px 8px;font-size:12px;color:var(--sp-dark);}
+.booking-pill span{max-width:165px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
+.icon-btn{position:relative;width:38px;height:38px;border-radius:10px;border:1px solid var(--sp-border);background:#fff;color:var(--sp-dark);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:background .15s;}
+.icon-btn:hover{background:var(--sp-soft);}
+.icon-btn .dot{position:absolute;top:-4px;right:-4px;background:var(--sp-red);color:#fff;font-size:10px;font-weight:800;padding:1px 5px;border-radius:999px;min-width:17px;text-align:center;border:2px solid #fff;}
+
+/* PROFILE DROPDOWN */
+.profile-wrap{position:relative;}
+.profile-trigger{display:flex;align-items:center;gap:8px;padding:5px 10px 5px 6px;border-radius:10px;border:1px solid var(--sp-border);background:#fff;cursor:pointer;}
+.profile-trigger:hover{background:var(--sp-soft);}
+.profile-init{width:28px;height:28px;border-radius:8px;background:var(--sp-green);color:#fff;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;}
+.profile-name{font-size:12.5px;font-weight:700;color:var(--sp-ink);max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.profile-menu{display:none;position:absolute;right:0;top:calc(100% + 6px);width:230px;background:#fff;border:1px solid var(--sp-border);border-radius:12px;box-shadow:var(--shadow-md);padding:6px;z-index:50;}
+.profile-menu.open{display:block;}
+.pm-head{padding:8px 10px;border-bottom:1px solid var(--sp-border);margin-bottom:4px;}
+.pm-head .n{font-size:13px;font-weight:700;color:var(--sp-dark);}
+.pm-head .r{font-size:11px;color:var(--sp-muted);}
+.pm-item{width:100%;display:flex;align-items:center;gap:9px;padding:8px 10px;border:none;background:transparent;border-radius:8px;font-size:12.5px;font-weight:600;color:var(--sp-ink);cursor:pointer;text-align:left;}
+.pm-item:hover{background:var(--sp-soft);}
+.pm-item.danger{color:var(--sp-red);}
+.pm-item.danger:hover{background:var(--sp-red-bg);}
+
+/* PAGE CONTENT */
+.page-body{padding:20px 22px 42px;max-width:1480px;width:100%;margin:0 auto;}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:18px;}
+.page-title{margin:0;font-size:22px;font-weight:800;color:var(--sp-dark);letter-spacing:-.01em;}
+.page-sub{margin:3px 0 0;font-size:13px;color:var(--sp-muted);}
+
+/* BUTTONS */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;background:var(--sp-green);color:#fff;border:1px solid var(--sp-green);border-radius:9px;padding:8px 14px;font-size:12.8px;font-weight:600;cursor:pointer;transition:background .15s,transform .08s;text-decoration:none;white-space:nowrap;}
+.btn:hover{background:var(--sp-green-light);}
+.btn:active{transform:scale(.98);}
+.btn:disabled{opacity:.55;cursor:not-allowed;}
+.btn-dark{background:var(--sp-dark);border-color:var(--sp-dark);}
+.btn-out{background:#fff;color:var(--sp-green);border:1px solid var(--sp-border);}
+.btn-out:hover{background:var(--sp-soft);border-color:var(--sp-green);}
+.btn-ghost{background:var(--sp-soft);color:var(--sp-dark);border:1px solid transparent;}
+.btn-ghost:hover{border-color:var(--sp-border);}
+.btn-danger{background:var(--sp-red);border-color:var(--sp-red);color:#fff;}
+.btn-sm{padding:5px 10px;font-size:11.8px;border-radius:7px;}
+.btn-xs{padding:4px 8px;font-size:11.2px;border-radius:6px;}
+
+/* CARDS & PILLS */
+.card{background:var(--sp-surface);border:1px solid var(--sp-border);border-radius:var(--radius);padding:18px;margin-bottom:16px;box-shadow:var(--shadow-sm);}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px;}
+.card-title{margin:0;font-size:15px;font-weight:800;color:var(--sp-dark);}
+.card-sub{margin:2px 0 0;font-size:12px;color:var(--sp-muted);}
+.badge{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.01em;white-space:nowrap;}
+.b-green{background:#DCFCE7;color:#166534;}
+.b-amber{background:var(--sp-amber-bg);color:#92400E;}
+.b-red{background:var(--sp-red-bg);color:#991B1B;}
+.b-blue{background:var(--sp-blue-bg);color:#1E40AF;}
+.b-purple{background:var(--sp-purple-bg);color:#5B21B6;}
+.b-gray{background:#E5ECE8;color:#374D43;}
+
+/* DATE FILTER BAR */
+.filter-bar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;background:#fff;border:1px solid var(--sp-border);border-radius:12px;padding:6px 8px;margin-bottom:16px;}
+.pill-btn{border:none;background:transparent;color:var(--sp-muted);padding:6px 12px;border-radius:8px;font-size:12.3px;font-weight:600;cursor:pointer;transition:all .15s;}
+.pill-btn:hover{background:var(--sp-soft);color:var(--sp-dark);}
+.pill-btn.active{background:var(--sp-green);color:#fff;}
+.custom-dates{display:none;align-items:center;gap:6px;flex-wrap:wrap;margin-left:auto;}
+.custom-dates.open{display:flex;}
+.custom-dates input{width:auto;margin:0;padding:5px 8px;font-size:12px;}
+
+/* KPI GRID */
+.kpi-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px;}
+.kpi-card{background:#fff;border:1px solid var(--sp-border);border-radius:13px;padding:14px 15px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;box-shadow:var(--shadow-sm);transition:border-color .15s,box-shadow .15s;}
+.kpi-card:hover{border-color:#A8CFC0;box-shadow:var(--shadow-md);}
+.kpi-card .k-lbl{font-size:11.6px;font-weight:600;color:var(--sp-muted);line-height:1.25;}
+.kpi-card .k-val{font-size:19px;font-weight:800;color:var(--sp-dark);margin-top:5px;line-height:1.15;word-break:break-word;}
+.kpi-card .k-sub{font-size:11px;color:var(--sp-muted);margin-top:4px;}
+.kpi-ico{width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+.kpi-ico svg{width:18px;height:18px;}
+.ico-green{background:#E6F6EF;color:#0B6E4F;}
+.ico-blue{background:#DBEAFE;color:#1D4ED8;}
+.ico-amber{background:#FEF3C7;color:#B45309;}
+.ico-red{background:#FEE2E2;color:#B91C1C;}
+.ico-purple{background:#EDE9FE;color:#6D28D9;}
+.ico-teal{background:#CCFBF1;color:#0F766E;}
+
+/* QUICK ACTIONS */
+.qa-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:16px;}
+.qa-btn{display:flex;align-items:center;gap:10px;padding:12px 13px;background:#fff;border:1px solid var(--sp-border);border-radius:12px;cursor:pointer;text-align:left;transition:all .15s;box-shadow:var(--shadow-sm);}
+.qa-btn:hover{border-color:var(--sp-green);background:var(--sp-soft);transform:translateY(-1px);}
+.qa-btn .qa-ico{width:34px;height:34px;border-radius:9px;background:var(--sp-soft);color:var(--sp-green);display:flex;align-items:center;justify-content:center;flex-shrink:0;}
+.qa-btn .qa-t{font-size:12.6px;font-weight:700;color:var(--sp-dark);}
+.qa-btn .qa-s{font-size:11px;color:var(--sp-muted);margin-top:1px;}
+
+/* CHARTS GRID */
+.charts-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:16px;}
+.charts-grid-3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-bottom:16px;}
+.chart-box{width:100%;min-height:210px;position:relative;}
+.chart-box svg{width:100%;height:auto;display:block;overflow:visible;}
+.chart-legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:11.6px;color:var(--sp-muted);}
+.legend-item{display:inline-flex;align-items:center;gap:6px;}
+.legend-dot{width:9px;height:9px;border-radius:3px;display:inline-block;}
+.empty-chart{min-height:170px;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--sp-muted);font-size:12.5px;text-align:center;background:#F9FCFA;border:1px dashed var(--sp-border);border-radius:10px;padding:18px;}
+
+/* TABLES & MOBILE CARDS */
+.toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;}
+.toolbar input,.toolbar select{margin:0;width:auto;min-width:150px;padding:7px 10px;font-size:12.6px;}
+.toolbar .search-in{flex:1;min-width:200px;}
+.table-wrap{width:100%;overflow-x:auto;}
+table{width:100%;border-collapse:collapse;font-size:12.5px;}
+th{text-align:left;padding:10px 8px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--sp-muted);background:#F6FAF8;border-bottom:1px solid var(--sp-border);white-space:nowrap;}
+td{padding:10px 8px;border-bottom:1px solid #EAF1ED;vertical-align:middle;}
+tr:hover td{background:#FAFCFB;}
+.mob-cards{display:none;gap:10px;flex-direction:column;}
+.mob-order-card{background:#fff;border:1px solid var(--sp-border);border-radius:12px;padding:13px;box-shadow:var(--shadow-sm);}
+.mob-order-top{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;}
+.mob-order-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:12px;margin-bottom:10px;}
+.mob-order-grid .ml{font-size:10.8px;color:var(--sp-muted);display:block;}
+.mob-order-actions{display:flex;flex-wrap:wrap;gap:6px;padding-top:8px;border-top:1px solid #EDF3F0;}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:12.3px;color:var(--sp-muted);}
+
+/* FORMS */
+input,select,textarea{width:100%;padding:9px 11px;border:1px solid var(--sp-border);border-radius:9px;font-size:13.2px;margin-top:4px;margin-bottom:11px;background:#fff;color:var(--sp-ink);transition:border-color .15s;}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--sp-green);box-shadow:0 0 0 3px rgba(11,110,79,.12);}
+label{font-size:12px;font-weight:700;color:var(--sp-muted);display:block;}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 14px;}
+
+/* ALERTS, TOASTS, MODALS, LOADING */
+.err{background:var(--sp-red-bg);color:#991B1B;padding:11px 14px;border-radius:10px;margin-bottom:12px;font-size:13px;border:1px solid #FECACA;}
+.ok{background:#DCFCE7;color:#166534;padding:11px 14px;border-radius:10px;margin-bottom:12px;font-size:13px;border:1px solid #BBF7D0;}
+.warn{background:var(--sp-amber-bg);color:#92400E;padding:11px 14px;border-radius:10px;margin-bottom:12px;font-size:13px;border:1px solid #FDE68A;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;}
+.empty-state{text-align:center;padding:34px 18px;color:var(--sp-muted);}
+.empty-state h4{margin:8px 0 4px;color:var(--sp-dark);font-size:15px;}
+.empty-state p{margin:0 0 14px;font-size:13px;}
+.skeleton-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;}
+.skel{height:82px;border-radius:12px;background:linear-gradient(90deg,#EAF1ED 25%,#F4F8F6 50%,#EAF1ED 75%);background-size:200% 100%;animation:shimmer 1.3s infinite;}
+@keyframes shimmer{0%{background-position:200% 0;}100%{background-position:-200% 0;}}
+
+.modal-overlay{display:none;position:fixed;inset:0;background:rgba(4,28,20,.56);z-index:60;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(2px);}
+.modal-overlay.open{display:flex;}
+.modal-box{width:100%;max-width:560px;max-height:90vh;overflow-y:auto;background:#fff;border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.28);padding:22px;}
+.modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--sp-border);}
+.modal-head h3{margin:0;font-size:16.5px;font-weight:800;color:var(--sp-dark);}
+.modal-close{border:none;background:var(--sp-soft);color:var(--sp-dark);width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:16px;font-weight:700;}
+.modal-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--sp-border);}
+
+.toast-stack{position:fixed;top:16px;right:16px;z-index:80;display:flex;flex-direction:column;gap:8px;max-width:340px;}
+.toast{background:var(--sp-dark);color:#fff;padding:11px 15px;border-radius:10px;font-size:12.8px;font-weight:600;box-shadow:0 10px 28px rgba(0,0,0,.22);animation:slideIn .2s ease;}
+.toast.err-t{background:#991B1B;}
+@keyframes slideIn{from{opacity:0;transform:translateY(-8px);}to{opacity:1;transform:translateY(0);}}
+
+/* MOBILE BOTTOM NAV */
+.bottom-nav{display:none;position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--sp-border);z-index:30;padding:6px 4px calc(6px + env(safe-area-inset-bottom));box-shadow:0 -4px 16px rgba(6,55,39,.06);}
+.bottom-nav-inner{display:grid;grid-template-columns:repeat(5,1fr);gap:2px;}
+.bn-btn{border:none;background:transparent;color:var(--sp-muted);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:5px 2px;border-radius:9px;font-size:10.5px;font-weight:700;cursor:pointer;}
+.bn-btn svg{width:19px;height:19px;}
+.bn-btn.active{color:var(--sp-green);background:var(--sp-soft);}
+
+/* RESPONSIVE BREAKPOINTS */
+@media (max-width:1180px){
+  .kpi-grid{grid-template-columns:repeat(3,minmax(0,1fr));}
+  .charts-grid-3{grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+@media (max-width:960px){
+  .sidebar{transform:translateX(-100%);width:270px !important;}
+  .sidebar.mobile-open{transform:translateX(0);}
+  .sidebar.collapsed .sb-brand-text,.sidebar.collapsed .sb-group-lbl,.sidebar.collapsed .sb-lbl,.sidebar.collapsed .sb-badge,.sidebar.collapsed .sb-foot{display:block !important;}
+  .sidebar.collapsed .sb-item{justify-content:flex-start !important;padding:9px 11px !important;}
+  .main-col,.sidebar.collapsed ~ .main-col{margin-left:0 !important;}
+  .mob-menu-btn{display:inline-flex;}
+  .sb-toggle{display:none;}
+  .charts-grid,.charts-grid-3{grid-template-columns:1fr;}
+  .qa-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .booking-pill span{display:none;}
+  .profile-name{display:none;}
+}
+@media (max-width:720px){
+  .topbar{padding:9px 12px;}
+  .page-body{padding:14px 12px 86px;}
+  .kpi-grid,.skeleton-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;}
+  .kpi-card{padding:11px 11px;}
+  .kpi-card .k-val{font-size:16px;}
+  .kpi-ico{width:30px;height:30px;}
+  .table-wrap{display:none;}
+  .mob-cards{display:flex;}
+  .bottom-nav{display:block;}
+  .tb-company{max-width:155px;font-size:13.8px;}
+  .tb-meta{max-width:185px;font-size:11px;}
+  .page-title{font-size:18.5px;}
+  .booking-pill{display:none;}
+}
 </style>
 </head>
 <body>
-<header>
-  <div><h1 id="hdrTitle">ServicePay Logistics Partner Portal</h1><div class="tag" id="hdrSub">Your Business. Our Technology.</div></div>
-  <div id="hdrActions" style="display:flex;gap:8px;flex-wrap:wrap;"><a class="btn btn-alt" href="/">ServicePay Home</a><a class="btn btn-alt" href="/track">Public Tracking</a></div>
-</header>
-<div class="wrap">
-  <div id="loginView" class="card" style="max-width:440px;margin:36px auto;">
-    <h2 style="margin-top:0;color:#073B2A;">Partner Portal Sign In</h2>
-    <label>Email or Login Identifier</label><input id="lEmail" type="text" placeholder="owner@company.ng"/>
-    <label>Password</label><input id="lPass" type="password"/>
+
+<div id="toastStack" class="toast-stack"></div>
+
+<!-- 1. LOGIN VIEW -->
+<div id="loginView" class="auth-shell">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <img src="/icons/Icon-192.png" alt="ServicePay" onerror="this.style.display='none'"/>
+      <div>
+        <h1>ServicePay Logistics</h1>
+        <p>Enterprise Partner Portal • Your Business. Our Technology.</p>
+      </div>
+    </div>
+    <h2 class="auth-title">Partner Portal Sign In</h2>
+    <p class="auth-sub">Sign in with your approved partner owner, manager, accountant, staff, or rider credentials.</p>
+    <label>Email or Login Identifier</label>
+    <input id="lEmail" type="text" placeholder="owner@company.ng" autocomplete="username"/>
+    <label>Password</label>
+    <input id="lPass" type="password" placeholder="Enter your password" autocomplete="current-password" onkeydown="if(event.key==='Enter')doLogin()"/>
     <div id="lMsg"></div>
-    <button class="btn" style="width:100%;padding:10px;" onclick="doLogin()">Sign In</button>
-    <div style="display:flex;justify-content:space-between;margin-top:12px;font-size:12px;">
+    <button id="lBtn" class="btn" style="width:100%;padding:11px;font-size:14px;" onclick="doLogin()">Sign In to Partner Portal</button>
+    <div style="display:flex;justify-content:space-between;gap:10px;margin-top:16px;font-size:12.5px;flex-wrap:wrap;">
       <a href="/become-a-logistics-partner">Become a Logistics Partner</a>
-      <a href="#" onclick="forgotPass();return false;">Forgot Password?</a>
+      <a href="#" onclick="openForgotModal();return false;">Forgot Password?</a>
+    </div>
+    <div style="display:flex;justify-content:center;gap:14px;margin-top:18px;padding-top:14px;border-top:1px solid var(--sp-border);font-size:12px;">
+      <a href="/">ServicePay Home</a>
+      <span style="color:var(--sp-border);">|</span>
+      <a href="/track">Public Package Tracking</a>
     </div>
   </div>
+</div>
 
-  <div id="forcePassView" class="card" style="display:none;max-width:460px;margin:36px auto;">
-    <h2 style="margin-top:0;color:#073B2A;">Change Temporary Password Required</h2>
-    <p style="font-size:13px;color:#4A6357;">For your account security, you must set a new password (different from your temporary password) before accessing your Partner Dashboard.</p>
-    <label>Current Temporary Password *</label><input id="cpCurr" type="password"/>
-    <label>New Password (min 8 chars) *</label><input id="cpNew" type="password"/>
-    <label>Confirm New Password *</label><input id="cpConf" type="password"/>
+<!-- 2. MANDATORY PASSWORD CHANGE VIEW -->
+<div id="forcePassView" class="auth-shell" style="display:none;">
+  <div class="auth-card">
+    <div class="auth-brand">
+      <img src="/icons/Icon-192.png" alt="ServicePay" onerror="this.style.display='none'"/>
+      <div>
+        <h1>Account Security Required</h1>
+        <p>ServicePay Logistics Partner Network</p>
+      </div>
+    </div>
+    <h2 class="auth-title">Set Your New Password</h2>
+    <p class="auth-sub">For your security, please replace your temporary password with a strong personal password (minimum 8 characters) before entering your dashboard.</p>
+    <label>Current Temporary Password *</label>
+    <input id="cpCurr" type="password"/>
+    <label>New Password (min 8 chars) *</label>
+    <input id="cpNew" type="password"/>
+    <label>Confirm New Password *</label>
+    <input id="cpConf" type="password" onkeydown="if(event.key==='Enter')doChangePassword()"/>
     <div id="cpMsg"></div>
-    <button class="btn" style="width:100%;padding:10px;" onclick="doChangePassword()">Update Password &amp; Enter Dashboard</button>
+    <button id="cpBtn" class="btn" style="width:100%;padding:11px;" onclick="doChangePassword()">Update Password &amp; Enter Dashboard</button>
+    <button class="btn btn-out" style="width:100%;margin-top:8px;" onclick="cancelPasswordChange()">Cancel / Sign Out</button>
+  </div>
+</div>
+
+<!-- 3. MAIN ENTERPRISE DASHBOARD SHELL -->
+<div id="portalShell" class="app-shell">
+  <div id="drawerBackdrop" class="drawer-backdrop" onclick="closeMobileDrawer()"></div>
+
+  <aside id="sidebar" class="sidebar">
+    <div class="sb-head">
+      <div class="sb-brand">
+        <img class="brand-logo-img" src="/icons/Icon-192.png" alt="ServicePay" onerror="this.style.display='none'"/>
+        <div class="sb-brand-text">
+          <div class="t1">ServicePay LPN</div>
+          <div class="t2">Logistics Partner Portal</div>
+        </div>
+      </div>
+      <button class="sb-toggle" title="Collapse sidebar" onclick="toggleSidebarCollapse()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+    </div>
+    <nav id="sbNav" class="sb-scroll"></nav>
+    <div class="sb-foot">Powered by ServicePay Technology</div>
+  </aside>
+
+  <div class="main-col">
+    <header class="topbar">
+      <div class="tb-left">
+        <button class="mob-menu-btn" aria-label="Open menu" onclick="openMobileDrawer()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="20" height="20"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <div id="hdrAvatar" class="partner-avatar">SP</div>
+        <div class="tb-identity">
+          <div class="tb-company-row">
+            <span id="hdrCompany" class="tb-company">Logistics Partner</span>
+            <span id="hdrPartnerId" class="badge b-gray">LPN</span>
+            <span id="hdrStatus" class="badge b-green">ACTIVE</span>
+          </div>
+          <div id="hdrMeta" class="tb-meta">Loading branch &amp; user...</div>
+        </div>
+      </div>
+
+      <div class="tb-right">
+        <div class="booking-pill" title="Public Online Booking Link">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+          <span id="hdrBookUrl">/logistics/...</span>
+          <button class="btn btn-xs btn-out" onclick="copyBookingLink()">Copy</button>
+          <button class="btn btn-xs" onclick="shareBookingLink()">Share</button>
+        </div>
+
+        <button class="icon-btn" title="Notifications" onclick="openModule('Notifications')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span id="hdrNotifDot" class="dot" style="display:none;">0</span>
+        </button>
+
+        <div class="profile-wrap">
+          <button class="profile-trigger" onclick="toggleProfileMenu(event)">
+            <span id="profInit" class="profile-init">U</span>
+            <span id="profName" class="profile-name">User</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M6 9l6 6 6-6"/></svg>
+          </button>
+          <div id="profileMenu" class="profile-menu">
+            <div class="pm-head">
+              <div id="pmName" class="n">Partner User</div>
+              <div id="pmRole" class="r">OWNER</div>
+            </div>
+            <button class="pm-item" onclick="closeProfileMenu();openModule('Company Settings')">Company Settings</button>
+            <button class="pm-item" onclick="closeProfileMenu();copyBookingLink()">Copy Booking Link</button>
+            <button class="pm-item" onclick="closeProfileMenu();showForcePasswordChange(true)">Change Password</button>
+            <button class="pm-item danger" onclick="closeProfileMenu();confirmSignOut()">Sign Out</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="page-body">
+      <div id="offlineBar"></div>
+      <div id="content"></div>
+    </main>
   </div>
 
-  <div id="portalView" style="display:none;">
-    <div class="nav" id="navBar"></div>
-    <div id="offlineBar"></div>
-    <div id="content"></div>
+  <!-- MOBILE BOTTOM NAVIGATION -->
+  <nav class="bottom-nav" aria-label="Mobile Navigation">
+    <div class="bottom-nav-inner">
+      <button class="bn-btn" data-bn="Dashboard" onclick="openModule('Dashboard')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+        <span>Home</span>
+      </button>
+      <button class="bn-btn" data-bn="All Orders" onclick="openModule('All Orders')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+        <span>Orders</span>
+      </button>
+      <button class="bn-btn" data-bn="New Delivery" onclick="openModule('New Delivery')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        <span>New</span>
+      </button>
+      <button class="bn-btn" data-bn="Riders" onclick="openModule('Riders')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>
+        <span>Riders</span>
+      </button>
+      <button class="bn-btn" data-bn="More" onclick="openMobileDrawer()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
+        <span>More</span>
+      </button>
+    </div>
+  </nav>
+</div>
+
+<!-- REUSABLE MODAL -->
+<div id="modalOverlay" class="modal-overlay" onclick="if(event.target===this)closeModal()">
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3 id="modalTitle">Action</h3>
+      <button class="modal-close" onclick="closeModal()">&times;</button>
+    </div>
+    <div id="modalBody"></div>
   </div>
 </div>
 
 <script>
 const API_ROOT = 'https://api.servicepay.ng/api/logistics-partners';
-const MODULES = ['Dashboard','New Delivery','All Orders','Interstate Network','Live Tracking','Riders','Branches','Employees','Customers','Receipts','Printer Settings','Pricing','Financial Reports','Expenses','Service Credits','Complaints','Notifications','Company Settings','Support'];
 const DRAFT_KEY = 'sp_lpn_offline_drafts';
 const PRINTER_KEY = 'sp_lpn_printer_prefs';
+const SB_COLLAPSE_KEY = 'sp_lpn_sb_collapsed';
+
 let TOKEN = localStorage.getItem('sp_lpn_token') || '';
 let SESSION = null;
 let ACTIVE = 'Dashboard';
+let DATE_RANGE = 'month';
+let CUSTOM_FROM = '';
+let CUSTOM_TO = '';
+let UNREAD_NOTIFS = 0;
+let CACHED_RIDERS = [];
+let CACHED_BRANCHES = [];
+let ORDERS_STATE = { page: 1, limit: 12, search: '', status: 'ALL', paymentStatus: 'ALL', deliveryType: 'ALL' };
 
-function getPrinterPrefs() {
-  try { return JSON.parse(localStorage.getItem(PRINTER_KEY) || '{}'); } catch { return {}; }
+const NAV_GROUPS = [
+  { group: 'Overview', items: [
+    { id: 'Dashboard', icon: 'grid' },
+  ]},
+  { group: 'Delivery Operations', items: [
+    { id: 'New Delivery', icon: 'plus' },
+    { id: 'All Orders', icon: 'box' },
+    { id: 'Interstate Network', icon: 'globe' },
+    { id: 'Live Tracking', icon: 'pin' },
+  ]},
+  { group: 'Business Management', items: [
+    { id: 'Riders', icon: 'bike' },
+    { id: 'Branches', icon: 'building' },
+    { id: 'Employees', icon: 'users' },
+    { id: 'Customers', icon: 'user' },
+  ]},
+  { group: 'Finance', items: [
+    { id: 'Financial Reports', icon: 'chart' },
+    { id: 'Revenue', icon: 'cash' },
+    { id: 'Expenses', icon: 'receipt' },
+    { id: 'Service Credits', icon: 'wallet' },
+    { id: 'Pricing', icon: 'tag' },
+  ]},
+  { group: 'Administration', items: [
+    { id: 'Receipts', icon: 'file' },
+    { id: 'Printer Settings', icon: 'printer' },
+    { id: 'Complaints', icon: 'alert' },
+    { id: 'Notifications', icon: 'bell' },
+    { id: 'Company Settings', icon: 'settings' },
+    { id: 'Support', icon: 'help' },
+  ]},
+];
+
+const ICONS = {
+  grid:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>',
+  plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>',
+  box:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>',
+  globe:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+  pin:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>',
+  bike:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="5.5" cy="17.5" r="3.5"/><circle cx="18.5" cy="17.5" r="3.5"/><path d="M15 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm-3 11.5V14l-3-3 4-3 2 3h2"/></svg>',
+  building:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4"/><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"/></svg>',
+  users:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  user:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
+  chart:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
+  cash:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></svg>',
+  receipt:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1z"/><path d="M8 7h8M8 11h8M8 15h5"/></svg>',
+  wallet:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4z"/></svg>',
+  tag:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>',
+  file:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>',
+  printer:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>',
+  alert:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
+  bell:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>',
+  settings:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>',
+  help:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>',
+  check:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>',
+  clock:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+  truck:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>',
+  share:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>',
+};
+
+function esc(v){ return String(v == null ? '' : v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function ngn(v){ const n = Number(v || 0); return '₦' + n.toLocaleString('en-NG', { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
+function fmtDate(d){ if(!d) return '—'; try { return new Date(d).toLocaleString('en-NG', { month:'short', day:'numeric', year:'numeric', hour:'2-digit', minute:'2-digit' }); } catch { return String(d); } }
+function fmtRole(r){ return String(r || '').replace(/^LOGISTICS_PARTNER_/,'').replace(/_/g,' '); }
+function statusBadge(st){
+  const s = String(st || '').toUpperCase();
+  const cls = s==='DELIVERED'||s==='PAID'||s==='AVAILABLE'||s==='ACTIVE'||s==='APPROVED'||s==='RESOLVED'||s==='COMPLETED' ? 'b-green'
+    : s==='FAILED_DELIVERY'||s==='CANCELLED'||s==='UNPAID'||s==='SUSPENDED'||s==='REJECTED'||s==='DISPUTED' ? 'b-red'
+    : s==='IN_TRANSIT'||s==='OUT_FOR_DELIVERY'||s==='PACKAGE_PICKED_UP'||s==='ARRIVED_AT_DESTINATION_OFFICE'||s==='RIDER_ASSIGNED' ? 'b-blue'
+    : s==='RETURNED'||s==='PART_PAYMENT'||s==='PENDING_REVIEW'||s==='ORDER_CREATED'||s==='AWAITING_PICKUP'||s==='BUSY' ? 'b-amber'
+    : 'b-gray';
+  return '<span class="badge ' + cls + '">' + esc(s.replace(/_/g,' ')) + '</span>';
 }
 
-function api(path, opts = {}) {
+function toast(msg, isErr){
+  const el = document.createElement('div');
+  el.className = 'toast' + (isErr ? ' err-t' : '');
+  el.textContent = msg;
+  document.getElementById('toastStack').appendChild(el);
+  setTimeout(() => el.remove(), 3800);
+}
+
+function openModal(title, html){
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalBody').innerHTML = html;
+  document.getElementById('modalOverlay').classList.add('open');
+}
+function closeModal(){ document.getElementById('modalOverlay').classList.remove('open'); }
+
+function getPrinterPrefs(){ try { return JSON.parse(localStorage.getItem(PRINTER_KEY) || '{}'); } catch { return {}; } }
+
+function api(path, opts = {}){
   return fetch(API_ROOT + '/portal' + path, {
     ...opts,
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN, ...(opts.headers || {}) }
+    headers: { 'Content-Type':'application/json', 'Authorization':'Bearer ' + TOKEN, ...(opts.headers || {}) }
   }).then(async r => {
     const j = await r.json().catch(() => ({}));
-    if (r.status === 403 && j.code === 'PASSWORD_CHANGE_REQUIRED') { showForcePasswordChange(); throw new Error(j.message); }
-    if (!r.ok) throw new Error(j.message || 'Request failed');
+    if (r.status === 403 && j.code === 'PASSWORD_CHANGE_REQUIRED') { showForcePasswordChange(false); throw new Error(j.message); }
+    if (r.status === 401) { logout(true); throw new Error(j.message || 'Session expired'); }
+    if (!r.ok || j.success === false) throw new Error(j.message || 'Request failed');
     return j.data;
   });
 }
 
-async function doLogin() {
-  lMsg.innerHTML = '';
+/* AUTH */
+async function doLogin(){
+  const msg = document.getElementById('lMsg');
+  const btn = document.getElementById('lBtn');
+  msg.innerHTML = '';
+  btn.disabled = true; btn.textContent = 'Signing in...';
   try {
     const r = await fetch(API_ROOT + '/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ loginIdentifier: lEmail.value.trim(), password: lPass.value })
     });
-    const j = await r.json();
-    if (!r.ok || !j.success) throw new Error(j.message || 'Login failed');
+    const j = await r.json().catch(()=>({}));
+    if (!r.ok || !j.success) throw new Error(j.message || 'Invalid credentials');
     TOKEN = j.data.token;
     localStorage.setItem('sp_lpn_token', TOKEN);
     SESSION = j.data;
     if (j.data.mustChangePassword) {
       cpCurr.value = lPass.value;
-      showForcePasswordChange();
+      showForcePasswordChange(false);
       return;
     }
     bootPortal();
-  } catch (e) { lMsg.innerHTML = '<div class="err">' + e.message + '</div>'; }
+  } catch (e) {
+    msg.innerHTML = '<div class="err">' + esc(e.message) + '</div>';
+  } finally {
+    btn.disabled = false; btn.textContent = 'Sign In to Partner Portal';
+  }
 }
 
-function showForcePasswordChange() {
+let OPTIONAL_PASS_CHANGE = false;
+function showForcePasswordChange(optional){
+  OPTIONAL_PASS_CHANGE = Boolean(optional);
   loginView.style.display = 'none';
-  portalView.style.display = 'none';
-  forcePassView.style.display = 'block';
+  portalShell.classList.remove('active');
+  forcePassView.style.display = 'flex';
 }
-
-async function doChangePassword() {
+function cancelPasswordChange(){
+  if (OPTIONAL_PASS_CHANGE && SESSION) {
+    forcePassView.style.display = 'none';
+    portalShell.classList.add('active');
+  } else {
+    logout(true);
+  }
+}
+async function doChangePassword(){
   cpMsg.innerHTML = '';
   if (cpNew.value.length < 8 || cpNew.value !== cpConf.value) {
     cpMsg.innerHTML = '<div class="err">New passwords must match and be at least 8 characters.</div>';
     return;
   }
+  cpBtn.disabled = true; cpBtn.textContent = 'Updating...';
   try {
-    const res = await api('/change-password', { method: 'POST', body: JSON.stringify({ currentPassword: cpCurr.value, newPassword: cpNew.value }) });
+    const res = await api('/change-password', { method:'POST', body: JSON.stringify({ currentPassword: cpCurr.value, newPassword: cpNew.value }) });
     TOKEN = res.token;
     localStorage.setItem('sp_lpn_token', TOKEN);
     SESSION = null;
+    cpCurr.value = ''; cpNew.value = ''; cpConf.value = '';
     forcePassView.style.display = 'none';
+    toast('Password updated successfully');
     bootPortal();
-  } catch (e) { cpMsg.innerHTML = '<div class="err">' + e.message + '</div>'; }
+  } catch (e) {
+    cpMsg.innerHTML = '<div class="err">' + esc(e.message) + '</div>';
+  } finally {
+    cpBtn.disabled = false; cpBtn.textContent = 'Update Password & Enter Dashboard';
+  }
 }
-
-async function forgotPass() {
-  const email = prompt('Enter your partner login email:');
+function openForgotModal(){
+  openModal('Reset Partner Password',
+    '<p style="font-size:13px;color:var(--sp-muted);margin-top:0;">Enter your partner login email address to request a password reset or contact ServicePay Head Office Support.</p>' +
+    '<label>Partner Login Email</label><input id="fpEmail" type="email" placeholder="owner@company.ng"/>' +
+    '<div id="fpMsg"></div>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitForgot()">Request Reset</button></div>'
+  );
+}
+async function submitForgot(){
+  const email = document.getElementById('fpEmail').value.trim();
   if (!email) return;
-  const r = await fetch(API_ROOT + '/auth/forgot-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
-  const j = await r.json();
-  alert(j.data?.message || j.message || 'Password reset requested.');
-}
-
-function logout() { localStorage.removeItem('sp_lpn_token'); TOKEN = ''; location.reload(); }
-
-async function bootPortal() {
-  if (!TOKEN) return;
   try {
-    if (!SESSION) SESSION = await api('/me');
-    if (SESSION.mustChangePassword || SESSION.member?.mustChangePassword) { showForcePasswordChange(); return; }
-    loginView.style.display = 'none';
-    forcePassView.style.display = 'none';
-    portalView.style.display = 'block';
-    hdrTitle.innerText = SESSION.partner.companyName + ' (' + SESSION.partner.partnerId + ')';
-    hdrSub.innerText = (SESSION.member.branchName || SESSION.partner.officeAddress) + ' • ' + SESSION.member.fullName + ' (' + SESSION.member.role + ')';
-    hdrActions.innerHTML = '<a class="btn btn-alt" target="_blank" href="/logistics/' + SESSION.partner.slug + '">Public Booking Link</a> <button class="btn btn-out" onclick="logout()">Sign Out</button>';
-    renderNav();
-    renderOfflineBar();
-    openModule(ACTIVE);
-  } catch (e) { logout(); }
+    const r = await fetch(API_ROOT + '/auth/forgot-password', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ email }) });
+    const j = await r.json().catch(()=>({}));
+    document.getElementById('fpMsg').innerHTML = '<div class="ok">' + esc(j.data?.message || j.message || 'Password reset requested.') + '</div>';
+  } catch (e) {
+    document.getElementById('fpMsg').innerHTML = '<div class="err">' + esc(e.message) + '</div>';
+  }
+}
+function confirmSignOut(){
+  openModal('Sign Out of Partner Portal',
+    '<p style="font-size:13.5px;color:var(--sp-muted);margin-top:0;">Are you sure you want to end your current Partner Portal session?</p>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Stay Signed In</button><button class="btn btn-danger" onclick="logout(true)">Sign Out</button></div>'
+  );
+}
+function logout(silent){
+  localStorage.removeItem('sp_lpn_token');
+  TOKEN = ''; SESSION = null;
+  closeModal();
+  if (silent) location.reload();
 }
 
-function renderNav() {
-  navBar.innerHTML = MODULES.map(m => '<button class="' + (m === ACTIVE ? 'active' : '') + '" onclick="openModule(\'' + m + '\')">' + m + '</button>').join('');
+/* SHELL NAVIGATION */
+function toggleSidebarCollapse(){
+  const sb = document.getElementById('sidebar');
+  sb.classList.toggle('collapsed');
+  localStorage.setItem(SB_COLLAPSE_KEY, sb.classList.contains('collapsed') ? '1' : '0');
+}
+function openMobileDrawer(){
+  document.getElementById('sidebar').classList.add('mobile-open');
+  document.getElementById('drawerBackdrop').classList.add('open');
+}
+function closeMobileDrawer(){
+  document.getElementById('sidebar').classList.remove('mobile-open');
+  document.getElementById('drawerBackdrop').classList.remove('open');
+}
+function toggleProfileMenu(e){
+  e.stopPropagation();
+  document.getElementById('profileMenu').classList.toggle('open');
+}
+function closeProfileMenu(){ document.getElementById('profileMenu').classList.remove('open'); }
+document.addEventListener('click', closeProfileMenu);
+
+function getBookingUrl(){ return 'https://servicepay.ng/logistics/' + encodeURIComponent(SESSION?.partner?.slug || ''); }
+function copyBookingLink(){
+  const u = getBookingUrl();
+  if (navigator.clipboard) navigator.clipboard.writeText(u).then(() => toast('Public Booking Link copied!'));
+  else prompt('Copy Public Booking Link:', u);
+}
+function shareBookingLink(){
+  const u = getBookingUrl();
+  const text = (SESSION?.partner?.companyName || 'Our Logistics Company') + ' — Book your delivery online: ' + u;
+  if (navigator.share) { navigator.share({ title: SESSION.partner.companyName, text, url: u }).catch(()=>{}); }
+  else { window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank'); }
 }
 
-function renderOfflineBar() {
+function renderSidebar(){
+  const html = NAV_GROUPS.map(g =>
+    '<div class="sb-group-lbl">' + esc(g.group) + '</div>' +
+    g.items.map(it => {
+      const badge = (it.id === 'Notifications' && UNREAD_NOTIFS > 0) ? '<span class="sb-badge">' + UNREAD_NOTIFS + '</span>' : '';
+      return '<button class="sb-item' + (it.id === ACTIVE ? ' active' : '') + '" title="' + esc(it.id) + '" onclick="closeMobileDrawer();openModule(\'' + it.id + '\')">' +
+        (ICONS[it.icon] || ICONS.grid) + '<span class="sb-lbl">' + esc(it.id) + '</span>' + badge + '</button>';
+    }).join('')
+  ).join('');
+  document.getElementById('sbNav').innerHTML = html;
+
+  document.querySelectorAll('.bn-btn').forEach(b => {
+    b.classList.toggle('active', b.getAttribute('data-bn') === ACTIVE);
+  });
+}
+
+function renderOfflineBar(){
   const drafts = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
-  offlineBar.innerHTML = drafts.length
-    ? '<div class="card" style="background:#FFFBEB;border-color:#F59E0B;"><strong>' + drafts.length + ' Offline Order Draft(s) Saved</strong> <button class="btn" style="margin-left:10px;" onclick="syncDrafts()">Sync Now</button></div>'
+  document.getElementById('offlineBar').innerHTML = drafts.length
+    ? '<div class="warn"><div><strong>' + drafts.length + ' Offline Order Draft(s) Saved Locally</strong> — Sync when online to confirm tracking numbers.</div><button class="btn btn-sm" onclick="syncDrafts()">Sync Drafts Now</button></div>'
     : '';
 }
 
-async function syncDrafts() {
+async function syncDrafts(){
   const drafts = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
   if (!drafts.length) return;
-  const res = await api('/orders/sync-drafts', { method: 'POST', body: JSON.stringify({ drafts }) });
-  localStorage.setItem(DRAFT_KEY, '[]');
-  renderOfflineBar();
-  alert('Synced ' + res.syncedCount + ' draft(s).');
-  openModule('All Orders');
-}
-
-function kpi(l, v) { return '<div class="kpi"><div class="val">' + v + '</div><div class="lbl">' + l + '</div></div>'; }
-
-async function openModule(mod) {
-  ACTIVE = mod;
-  renderNav();
-  content.innerHTML = '<div class="card">Loading ' + mod + '...</div>';
   try {
-    if (mod === 'Dashboard' || mod === 'Financial Reports') {
-      const d = await api('/dashboard?range=month');
-      const k = d.kpis;
-      content.innerHTML = '<div class="grid">' +
-        kpi('Today Orders', k.todayTotalOrders) + kpi('Today Completed', k.todayCompletedDeliveries) +
-        kpi('Pending', k.pendingDeliveries) + kpi('Assigned', k.assignedDeliveries) +
-        kpi('In Transit', k.inTransitDeliveries) + kpi('Failed / Returned', k.failedDeliveries + ' / ' + k.returnedPackages) +
-        kpi('Customers', k.totalCustomers) + kpi('Active / Avail Riders', k.activeRiders + ' / ' + k.availableRiders) +
-        kpi('Branches / Staff', k.totalBranches + ' / ' + k.activeEmployees) +
-        kpi('Delivery Revenue', '₦' + k.totalDeliveryRevenue) + kpi('Collected', '₦' + k.totalCollectedPayments) +
-        kpi('Outstanding', '₦' + k.outstandingCustomerPayments) + kpi('Expenses', '₦' + k.operatingExpenses) +
-        kpi('Platform Fees', '₦' + k.servicePayPlatformFees) + kpi('Est. Profit', '₦' + k.estimatedBusinessProfit) +
-        kpi('Service Credits', '₦' + k.availableServiceCreditBalance) +
-      '</div>';
-    } else if (mod === 'New Delivery') {
-      content.innerHTML = '<div class="card"><h3>Create Delivery Order (Walk-in / Online / Offline Draft)</h3><div class="row">' +
-        '<div><label>Sender Name *</label><input id="oSN"/></div><div><label>Sender Phone *</label><input id="oSP"/></div>' +
-        '<div><label>Sender Address *</label><input id="oSA"/></div><div><label>Pickup State *</label><input id="oPS" value="' + SESSION.partner.state + '"/></div>' +
-        '<div><label>Receiver Name *</label><input id="oRN"/></div><div><label>Receiver Phone *</label><input id="oRP"/></div>' +
-        '<div><label>Receiver Address *</label><input id="oRA"/></div><div><label>Destination State *</label><input id="oDS" value="' + SESSION.partner.state + '"/></div>' +
-        '<div><label>Package Description *</label><input id="oPD"/></div><div><label>Delivery Fee (₦)</label><input id="oPR" type="number" value="2500"/></div>' +
-        '<div><label>Payment Method</label><select id="oPM"><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank Transfer</option><option value="POS">POS</option><option value="CASH_ON_DELIVERY">Cash on Delivery</option></select></div>' +
-        '<div><label>Payment Status</label><select id="oPST"><option value="PAID">Paid</option><option value="UNPAID">Unpaid (Invoice)</option><option value="PART_PAYMENT">Part Payment</option></select></div>' +
-      '</div><button class="btn" onclick="createOrder(false)">Create Confirmed Order</button> <button class="btn btn-out" onclick="createOrder(true)">Save Offline Draft</button></div>';
-    } else if (mod === 'All Orders' || mod === 'Receipts') {
-      const orders = await api('/orders');
-      const pref = getPrinterPrefs();
-      const fmt = pref.paperSize || '80mm';
-      content.innerHTML = '<div class="card"><h3>' + mod + ' (' + orders.length + ') — Default Print Format: ' + fmt.toUpperCase() + '</h3><table><tr><th>Tracking</th><th>Route</th><th>Receiver</th><th>Total / Payment</th><th>Status</th><th>Receipt &amp; Print Actions</th></tr>' +
-        orders.map(o => '<tr><td><strong>' + o.trackingNumber + '</strong></td><td>' + o.pickupState + ' &rarr; ' + o.destinationState + '</td><td>' + o.receiverName + '</td><td>₦' + o.totalAmount + ' (' + o.paymentStatus + ')</td><td><span class="badge">' + o.status + '</span></td><td style="white-space:nowrap;">' +
-          '<button class="btn" onclick="openReceipt(\'' + o._id + '\',\'html\',\'' + fmt + '\')">Print</button> ' +
-          '<button class="btn btn-out" onclick="openReceipt(\'' + o._id + '\',\'pdf\',\'' + fmt + '\')">PDF</button> ' +
-          '<button class="btn btn-out" onclick="openReceipt(\'' + o._id + '\',\'png\',\'' + fmt + '\')">PNG</button> ' +
-          '<button class="btn btn-out" onclick="shareWa(\'' + o.trackingNumber + '\',' + o.totalAmount + ',\'' + o.status + '\')">WhatsApp</button> ' +
-          '<button class="btn btn-out" onclick="copyTrack(\'' + o.trackingNumber + '\')">Copy Link</button>' +
-        '</td></tr>').join('') +
-      '</table></div>';
-    } else if (mod === 'Interstate Network') {
-      const [partners, collabs] = await Promise.all([api('/interstate/discover'), api('/interstate/collaborations')]);
-      content.innerHTML = '<div class="card"><h3>Discover Approved Interstate Logistics Partners (' + partners.length + ')</h3>' +
-        (partners.length ? partners.map(p => '<p><strong>' + p.companyName + '</strong> (' + p.partnerId + ') — ' + p.state + ' / ' + p.lga + ' • Support: ' + p.supportPhone + '</p>').join('') : '<p>No other approved partners available in your search yet.</p>') +
-        '</div><div class="card"><h3>Interstate Collaborations (' + collabs.length + ')</h3>' +
-        (collabs.length ? collabs.map(c => '<p><strong>' + c.collaborationRef + '</strong> • Tracking: ' + c.trackingNumber + ' (' + c.originState + ' &rarr; ' + c.destinationState + ') • Charge: ₦' + c.agreedServiceChargeNgn + ' • <span class="badge">' + c.status + '</span></p>').join('') : '<p>No interstate collaborations yet.</p>') +
-        '</div>';
-    } else if (mod === 'Printer Settings') {
-      const p = getPrinterPrefs();
-      content.innerHTML = '<div class="card"><h3>Physical Receipt Printer Settings</h3>' +
-        '<p style="font-size:13px;color:#4A6357;">Configure thermal (58mm / 80mm) or A4 printing. Supports desktop browser printing, Android System Print (Wi-Fi/USB/Bluetooth print services), and direct PDF/PNG thermal print apps.</p>' +
-        '<div class="row">' +
-          '<div><label>Printer Type</label><select id="prType"><option value="THERMAL_BLUETOOTH"' + (p.printerType==='THERMAL_BLUETOOTH'?' selected':'') + '>Bluetooth Thermal Printer (via Android Print Service)</option><option value="THERMAL_USB"' + (p.printerType==='THERMAL_USB'?' selected':'') + '>USB Thermal Printer</option><option value="WIFI_PRINTER"' + (p.printerType==='WIFI_PRINTER'?' selected':'') + '>Wi-Fi / Network Printer</option><option value="A4_OFFICE"' + (p.printerType==='A4_OFFICE'?' selected':'') + '>A4 Laser / Inkjet Office Printer</option></select></div>' +
-          '<div><label>Paper Size / Receipt Format</label><select id="prSize"><option value="58mm"' + (p.paperSize==='58mm'?' selected':'') + '>58mm Thermal Roll</option><option value="80mm"' + (p.paperSize==='80mm'||!p.paperSize?' selected':'') + '>80mm Thermal Roll</option><option value="a4"' + (p.paperSize==='a4'?' selected':'') + '>A4 Full Page</option></select></div>' +
-          '<div><label>Number of Copies</label><input id="prCopies" type="number" min="1" max="5" value="' + (p.copies || 1) + '"/></div>' +
-          '<div><label>Default Printer Name (Reference)</label><input id="prName" value="' + (p.defaultPrinter || '') + '" placeholder="e.g. Xprinter XP-80C / Sunmi V2"/></div>' +
-        '</div>' +
-        '<button class="btn" onclick="savePrinterPrefs()">Save Printer Settings</button> ' +
-        '<button class="btn btn-alt" onclick="runTestPrint()">Test Print Receipt</button>' +
-      '</div>';
-    } else if (mod === 'Branches') {
-      const rows = await api('/branches');
-      content.innerHTML = '<div class="card"><h3>Branches (' + rows.length + ')</h3>' + rows.map(b => '<p><strong>' + b.branchName + '</strong> (' + b.branchCode + ') — ' + b.address + ', ' + b.lga + ', ' + b.state + ' • Manager: ' + b.managerName + '</p>').join('') + '</div>';
-    } else if (mod === 'Riders') {
-      const rows = await api('/riders');
-      content.innerHTML = '<div class="card"><h3>Riders (' + rows.length + ')</h3>' + rows.map(r => '<p><strong>' + r.fullName + '</strong> (' + r.riderCode + ') — ' + r.phone + ' • ' + r.vehicleType + ' • <span class="badge">' + r.status + '</span></p>').join('') + '</div>';
-    } else if (mod === 'Employees') {
-      const rows = await api('/staff');
-      content.innerHTML = '<div class="card"><h3>Employees (' + rows.length + ')</h3>' + rows.map(s => '<p><strong>' + s.fullName + '</strong> (' + s.email + ') — <span class="badge">' + s.role + '</span></p>').join('') + '</div>';
-    } else if (mod === 'Customers') {
-      const rows = await api('/customers');
-      content.innerHTML = '<div class="card"><h3>Partner Customers (' + rows.length + ')</h3>' + rows.map(c => '<p><strong>' + c.fullName + '</strong> (' + c.phone + ') — Orders: ' + c.totalOrders + ' • Completed: ' + c.completedOrders + ' • Outstanding: ₦' + c.outstandingBalance + '</p>').join('') + '</div>';
-    } else if (mod === 'Pricing') {
-      const rows = await api('/pricing');
-      content.innerHTML = '<div class="card"><h3>Custom Delivery Pricing (' + rows.length + ')</h3>' + (rows.length ? rows.map(p => '<p><strong>' + p.ruleName + '</strong> (' + p.pricingType + ') — Base ₦' + p.basePriceNgn + '</p>').join('') : '<p>No custom pricing rules configured yet.</p>') + '</div>';
-    } else if (mod === 'Expenses') {
-      const rows = await api('/expenses');
-      content.innerHTML = '<div class="card"><h3>Operating Expenses (' + rows.length + ')</h3>' + (rows.length ? rows.map(e => '<p><strong>' + e.title + '</strong> (' + e.category + ') — ₦' + e.amountNgn + '</p>').join('') : '<p>No expenses recorded yet.</p>') + '</div>';
-    } else if (mod === 'Service Credits') {
-      const b = await api('/billing');
-      content.innerHTML = '<div class="card"><h3>ServicePay Platform Service Credits</h3><p>Available Balance: <strong>₦' + b.availableServiceCreditBalance + '</strong> • Outstanding Fees: <strong>₦' + b.outstandingPlatformFees + '</strong> • Trial Ends: <strong>' + (b.trialEndsAt ? new Date(b.trialEndsAt).toDateString() : 'N/A') + '</strong></p></div>';
-    } else if (mod === 'Complaints') {
-      const rows = await api('/complaints');
-      content.innerHTML = '<div class="card"><h3>Complaints (' + rows.length + ')</h3>' + (rows.length ? rows.map(c => '<p><strong>' + c.complaintReference + '</strong> — ' + c.category + ' • ' + c.customerName + ' (<span class="badge">' + c.status + '</span>)</p>').join('') : '<p>No open complaints.</p>') + '</div>';
-    } else if (mod === 'Notifications') {
-      const rows = await api('/notifications');
-      content.innerHTML = '<div class="card"><h3>Notifications (' + rows.length + ')</h3>' + rows.map(n => '<p><strong>' + n.title + '</strong> — ' + n.message + '</p>').join('') + '</div>';
-    } else if (mod === 'Live Tracking') {
-      content.innerHTML = '<div class="card"><h3>Public Tracking URL</h3><p>Share <a target="_blank" href="/track">https://servicepay.ng/track</a> or let customers scan the QR code on their printed receipt.</p></div>';
-    } else if (mod === 'Company Settings') {
-      content.innerHTML = '<div class="card"><h3>Company Profile &amp; Security</h3><p><strong>' + SESSION.partner.companyName + '</strong> • Partner ID: ' + SESSION.partner.partnerId + '<br/>Public Booking URL: <a target="_blank" href="/logistics/' + SESSION.partner.slug + '">https://servicepay.ng/logistics/' + SESSION.partner.slug + '</a></p><button class="btn btn-out" onclick="showForcePasswordChange()">Change My Password</button></div>';
-    } else {
-      content.innerHTML = '<div class="card"><h3>ServicePay Partner Support</h3><p>Contact ServicePay Head Office Support for billing adjustments, credit top-ups, branch limits, or printer setup assistance.</p></div>';
+    const res = await api('/orders/sync-drafts', { method:'POST', body: JSON.stringify({ drafts }) });
+    localStorage.setItem(DRAFT_KEY, '[]');
+    renderOfflineBar();
+    toast('Synced ' + res.syncedCount + ' draft(s) successfully');
+    openModule('All Orders');
+  } catch (e) { toast('Sync failed: ' + e.message, true); }
+}
+
+async function bootPortal(){
+  if (!TOKEN) return;
+  try {
+    if (!SESSION) SESSION = await api('/me');
+    if (SESSION.mustChangePassword || SESSION.member?.mustChangePassword) { showForcePasswordChange(false); return; }
+    loginView.style.display = 'none';
+    forcePassView.style.display = 'none';
+    portalShell.classList.add('active');
+
+    if (localStorage.getItem(SB_COLLAPSE_KEY) === '1' && window.innerWidth > 960) {
+      document.getElementById('sidebar').classList.add('collapsed');
     }
-  } catch (e) { content.innerHTML = '<div class="err">' + e.message + '</div>'; }
+
+    const p = SESSION.partner || {};
+    const m = SESSION.member || {};
+    document.getElementById('hdrCompany').textContent = p.companyName || 'Logistics Partner';
+    document.getElementById('hdrPartnerId').textContent = p.partnerId || 'LPN';
+    document.getElementById('hdrStatus').textContent = p.status || 'ACTIVE';
+    const branchLabel = m.branchName || (p.state ? (p.lga ? p.lga + ', ' + p.state : p.state) : 'Head Office');
+    document.getElementById('hdrMeta').textContent = (m.fullName || 'Partner User') + ' (' + fmtRole(m.role) + ') • ' + branchLabel;
+    document.getElementById('hdrBookUrl').textContent = '/logistics/' + (p.slug || '');
+    const av = document.getElementById('hdrAvatar');
+    if (p.companyLogoUrl) { av.innerHTML = '<img src="' + esc(p.companyLogoUrl) + '" alt="Logo" onerror="this.parentNode.textContent=\'' + esc((p.companyName||'SP').slice(0,2).toUpperCase()) + '\'"/>'; }
+    else { av.textContent = (p.companyName || 'SP').slice(0,2).toUpperCase(); }
+
+    const init = (m.fullName || 'U').split(' ').map(w=>w[0]||'').join('').slice(0,2).toUpperCase();
+    document.getElementById('profInit').textContent = init || 'U';
+    document.getElementById('profName').textContent = m.fullName || 'User';
+    document.getElementById('pmName').textContent = m.fullName || 'User';
+    document.getElementById('pmRole').textContent = fmtRole(m.role) + (m.branchName ? ' • ' + m.branchName : '');
+
+    renderSidebar();
+    renderOfflineBar();
+    openModule(ACTIVE);
+  } catch (e) {
+    logout(true);
+  }
 }
 
-function savePrinterPrefs() {
-  const prefs = { printerType: prType.value, paperSize: prSize.value, copies: Number(prCopies.value || 1), defaultPrinter: prName.value.trim() };
-  localStorage.setItem(PRINTER_KEY, JSON.stringify(prefs));
-  alert('Printer settings saved (' + prefs.paperSize.toUpperCase() + ', ' + prefs.copies + ' copy/copies).');
+/* ==================== SVG CHART ENGINE (REAL DATA ONLY) ==================== */
+function renderLineBarChart(series, keys, colors, labels, isMoney){
+  if (!series || !series.length || series.every(s => keys.every(k => Number(s[k]||0) === 0))) {
+    return '<div class="empty-chart">No recorded activity in this date range yet.</div>';
+  }
+  const W = 520, H = 200, padL = 48, padR = 14, padT = 16, padB = 30;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const maxVal = Math.max(1, ...series.flatMap(s => keys.map(k => Number(s[k] || 0))));
+  const stepX = plotW / Math.max(1, series.length);
+  const barGroupW = Math.min(28, stepX * 0.68);
+  const barW = Math.max(4, barGroupW / keys.length - 2);
+
+  let grid = '';
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + (plotH * i / 4);
+    const val = Math.round(maxVal * (1 - i / 4));
+    const txt = isMoney ? (val >= 1000 ? '₦' + (val/1000).toFixed(val>=10000?0:1) + 'k' : '₦' + val) : String(val);
+    grid += '<line x1="'+padL+'" y1="'+y+'" x2="'+(W-padR)+'" y2="'+y+'" stroke="#E6EFEA" stroke-width="1"/>' +
+            '<text x="'+(padL-6)+'" y="'+(y+4)+'" text-anchor="end" font-size="10" fill="#647B70">'+txt+'</text>';
+  }
+
+  let bars = '';
+  const skip = Math.max(1, Math.ceil(series.length / 7));
+  series.forEach((s, idx) => {
+    const cx = padL + idx * stepX + stepX / 2;
+    keys.forEach((k, ki) => {
+      const v = Number(s[k] || 0);
+      const bh = (v / maxVal) * plotH;
+      const x = cx - barGroupW / 2 + ki * (barW + 2);
+      const y = padT + plotH - bh;
+      bars += '<rect x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+barW.toFixed(1)+'" height="'+Math.max(0,bh).toFixed(1)+'" rx="3" fill="'+colors[ki]+'"><title>'+esc(s.label)+' • '+esc(labels[ki])+': '+(isMoney?ngn(v):v)+'</title></rect>';
+    });
+    if (idx % skip === 0 || idx === series.length - 1) {
+      bars += '<text x="'+cx.toFixed(1)+'" y="'+(H-8)+'" text-anchor="middle" font-size="10" fill="#647B70">'+esc(s.label)+'</text>';
+    }
+  });
+
+  const leg = keys.map((k,i)=>'<span class="legend-item"><span class="legend-dot" style="background:'+colors[i]+'"></span>'+esc(labels[i])+'</span>').join('');
+  return '<div class="chart-box"><svg viewBox="0 0 '+W+' '+H+'">'+grid+bars+'</svg><div class="chart-legend">'+leg+'</div></div>';
 }
 
-function runTestPrint() {
-  const p = getPrinterPrefs();
-  const w = window.open('', '_blank', 'width=420,height=600');
-  w.document.write('<html><head><title>Test Print</title><style>@page{size:' + (p.paperSize==='a4'?'A4':(p.paperSize||'80mm')+' auto') + ';margin:2mm;}body{font-family:monospace;color:#000;background:#fff;padding:6px;}</style></head><body><h3>' + SESSION.partner.companyName + '</h3><div>ServicePay Logistics Partner Network</div><hr/><div>TEST PRINT OK</div><div>Format: ' + (p.paperSize || '80mm').toUpperCase() + '</div><div>Printer: ' + (p.defaultPrinter || p.printerType || 'System Print') + '</div><div>Date: ' + new Date().toLocaleString() + '</div><hr/><div>Powered by ServicePay Technology</div><script>window.onload=function(){window.print();};<\/script></body></html>');
-  w.document.close();
+function renderAreaTrendChart(series, key1, key2, c1, c2, l1, l2){
+  if (!series || !series.length || series.every(s => Number(s[key1]||0)===0 && Number(s[key2]||0)===0)) {
+    return '<div class="empty-chart">No revenue recorded in this date range yet.</div>';
+  }
+  const W = 520, H = 200, padL = 52, padR = 14, padT = 16, padB = 30;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const maxVal = Math.max(1, ...series.flatMap(s => [Number(s[key1]||0), Number(s[key2]||0)]));
+  const xFor = (i) => padL + (series.length === 1 ? plotW/2 : (i / (series.length - 1)) * plotW);
+  const yFor = (v) => padT + plotH - (v / maxVal) * plotH;
+
+  let grid = '';
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + (plotH * i / 4);
+    const val = Math.round(maxVal * (1 - i / 4));
+    const txt = val >= 1000 ? '₦' + (val/1000).toFixed(val>=10000?0:1) + 'k' : '₦' + val;
+    grid += '<line x1="'+padL+'" y1="'+y+'" x2="'+(W-padR)+'" y2="'+y+'" stroke="#E6EFEA" stroke-width="1"/>' +
+            '<text x="'+(padL-6)+'" y="'+(y+4)+'" text-anchor="end" font-size="10" fill="#647B70">'+txt+'</text>';
+  }
+
+  const pts1 = series.map((s,i)=> xFor(i).toFixed(1)+','+yFor(Number(s[key1]||0)).toFixed(1)).join(' ');
+  const pts2 = series.map((s,i)=> xFor(i).toFixed(1)+','+yFor(Number(s[key2]||0)).toFixed(1)).join(' ');
+  const area1 = padL+','+(padT+plotH)+' '+pts1+' '+xFor(series.length-1).toFixed(1)+','+(padT+plotH);
+
+  let dots = '';
+  const skip = Math.max(1, Math.ceil(series.length / 7));
+  series.forEach((s,i)=>{
+    const x = xFor(i);
+    dots += '<circle cx="'+x.toFixed(1)+'" cy="'+yFor(Number(s[key1]||0)).toFixed(1)+'" r="3.2" fill="'+c1+'"><title>'+esc(s.label)+' • '+l1+': '+ngn(s[key1])+'</title></circle>';
+    dots += '<circle cx="'+x.toFixed(1)+'" cy="'+yFor(Number(s[key2]||0)).toFixed(1)+'" r="3.2" fill="'+c2+'"><title>'+esc(s.label)+' • '+l2+': '+ngn(s[key2])+'</title></circle>';
+    if (i % skip === 0 || i === series.length - 1) {
+      dots += '<text x="'+x.toFixed(1)+'" y="'+(H-8)+'" text-anchor="middle" font-size="10" fill="#647B70">'+esc(s.label)+'</text>';
+    }
+  });
+
+  const svg = '<svg viewBox="0 0 '+W+' '+H+'">'+grid+
+    '<polygon points="'+area1+'" fill="'+c1+'" opacity="0.12"/>'+
+    '<polyline fill="none" stroke="'+c1+'" stroke-width="2.4" points="'+pts1+'"/>'+
+    '<polyline fill="none" stroke="'+c2+'" stroke-width="2.2" stroke-dasharray="4,3" points="'+pts2+'"/>'+
+    dots+'</svg>';
+  const leg = '<span class="legend-item"><span class="legend-dot" style="background:'+c1+'"></span>'+l1+'</span><span class="legend-item"><span class="legend-dot" style="background:'+c2+'"></span>'+l2+'</span>';
+  return '<div class="chart-box">'+svg+'<div class="chart-legend">'+leg+'</div></div>';
 }
 
-async function createOrder(asDraft) {
+function renderDonutChart(segments, centerLabel){
+  const total = segments.reduce((s, x) => s + Number(x.value || 0), 0);
+  if (!total) return '<div class="empty-chart">No deliveries in this period yet.</div>';
+  const r = 64, cx = 86, cy = 86, circ = 2 * Math.PI * r;
+  let offset = 0;
+  const arcs = segments.filter(s => s.value > 0).map(s => {
+    const pct = s.value / total;
+    const len = pct * circ;
+    const dash = len.toFixed(2) + ' ' + (circ - len).toFixed(2);
+    const seg = '<circle cx="'+cx+'" cy="'+cy+'" r="'+r+'" fill="none" stroke="'+s.color+'" stroke-width="22" stroke-dasharray="'+dash+'" stroke-dashoffset="'+(-offset).toFixed(2)+'" transform="rotate(-90 '+cx+' '+cy+')"><title>'+esc(s.label)+': '+s.value+' ('+Math.round(pct*100)+'%)</title></circle>';
+    offset += len;
+    return seg;
+  }).join('');
+  const leg = segments.map(s => '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px;"><span class="legend-item"><span class="legend-dot" style="background:'+s.color+'"></span>'+esc(s.label)+'</span><strong>'+s.value+' ('+Math.round((s.value/total)*100)+'%)</strong></div>').join('');
+  return '<div style="display:grid;grid-template-columns:175px 1fr;gap:12px;align-items:center;">' +
+    '<svg viewBox="0 0 172 172" style="width:170px;height:170px;margin:0 auto;">' + arcs +
+      '<text x="'+cx+'" y="'+(cy-2)+'" text-anchor="middle" font-size="20" font-weight="800" fill="#073B2A">'+total+'</text>' +
+      '<text x="'+cx+'" y="'+(cy+15)+'" text-anchor="middle" font-size="10.5" fill="#516B60">'+esc(centerLabel)+'</text>' +
+    '</svg><div>' + leg + '</div></div>';
+}
+
+function renderHorizontalBars(items, valueKey, subFn, color){
+  if (!items || !items.length) return '<div class="empty-chart">No records available yet.</div>';
+  const top = items.slice(0, 6);
+  const max = Math.max(1, ...top.map(i => Number(i[valueKey] || 0)));
+  return '<div style="display:flex;flex-direction:column;gap:10px;">' + top.map(it => {
+    const v = Number(it[valueKey] || 0);
+    const pct = Math.max(v > 0 ? 4 : 0, Math.round((v / max) * 100));
+    return '<div><div style="display:flex;justify-content:space-between;font-size:12.2px;margin-bottom:4px;"><strong style="color:var(--sp-dark);">'+esc(it.label)+'</strong><span style="color:var(--sp-muted);">'+esc(subFn(it))+'</span></div>' +
+      '<div style="height:9px;background:#EAF2EE;border-radius:999px;overflow:hidden;"><div style="height:100%;width:'+pct+'%;background:'+color+';border-radius:999px;"></div></div></div>';
+  }).join('') + '</div>';
+}
+
+/* ==================== DATE FILTER BAR ==================== */
+function renderDateBar(){
+  const presets = [
+    ['today','Today'],['yesterday','Yesterday'],['week','This Week'],
+    ['month','This Month'],['year','This Year'],['custom','Custom Range']
+  ];
+  return '<div class="filter-bar">' +
+    presets.map(([id, lbl]) => '<button class="pill-btn' + (DATE_RANGE === id ? ' active' : '') + '" onclick="setDateRange(\'' + id + '\')">' + lbl + '</button>').join('') +
+    '<div class="custom-dates' + (DATE_RANGE === 'custom' ? ' open' : '') + '">' +
+      '<input id="dfFrom" type="date" value="' + esc(CUSTOM_FROM) + '"/>' +
+      '<span style="font-size:12px;color:var(--sp-muted);">to</span>' +
+      '<input id="dfTo" type="date" value="' + esc(CUSTOM_TO) + '"/>' +
+      '<button class="btn btn-sm" onclick="applyCustomDates()">Apply</button>' +
+    '</div>' +
+  '</div>';
+}
+function setDateRange(r){
+  DATE_RANGE = r;
+  if (r !== 'custom') openModule(ACTIVE);
+  else {
+    const cd = document.querySelector('.custom-dates');
+    if (cd) cd.classList.add('open');
+    document.querySelectorAll('.pill-btn').forEach(b => b.classList.toggle('active', b.textContent === 'Custom Range'));
+  }
+}
+function applyCustomDates(){
+  CUSTOM_FROM = document.getElementById('dfFrom')?.value || '';
+  CUSTOM_TO = document.getElementById('dfTo')?.value || '';
+  if (!CUSTOM_FROM) { toast('Please select a start date', true); return; }
+  openModule(ACTIVE);
+}
+function dashQuery(){
+  let q = '?range=' + encodeURIComponent(DATE_RANGE);
+  if (DATE_RANGE === 'custom' && CUSTOM_FROM) q += '&from=' + encodeURIComponent(CUSTOM_FROM) + (CUSTOM_TO ? '&to=' + encodeURIComponent(CUSTOM_TO) : '');
+  return q;
+}
+
+function kpiCard(label, val, sub, iconKey, tone){
+  return '<div class="kpi-card"><div><div class="k-lbl">' + esc(label) + '</div><div class="k-val">' + esc(val) + '</div>' + (sub ? '<div class="k-sub">' + esc(sub) + '</div>' : '') + '</div><div class="kpi-ico ' + (tone || 'ico-green') + '">' + (ICONS[iconKey] || ICONS.box) + '</div></div>';
+}
+
+/* ==================== MODULE ROUTER ==================== */
+function showLoading(mod){
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">' + esc(mod) + '</h2><p class="page-sub">Loading live data from ServicePay Logistics Network...</p></div></div>' +
+    '<div class="skeleton-grid"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>';
+}
+
+async function openModule(mod){
+  ACTIVE = mod;
+  renderSidebar();
+  showLoading(mod);
+  try {
+    if (mod === 'Dashboard') await renderDashboardView();
+    else if (mod === 'New Delivery') await renderNewDeliveryView();
+    else if (mod === 'All Orders') await renderOrdersView(false);
+    else if (mod === 'Receipts') await renderOrdersView(true);
+    else if (mod === 'Interstate Network') await renderInterstateView();
+    else if (mod === 'Live Tracking') renderLiveTrackingView();
+    else if (mod === 'Riders') await renderRidersView();
+    else if (mod === 'Branches') await renderBranchesView();
+    else if (mod === 'Employees') await renderEmployeesView();
+    else if (mod === 'Customers') await renderCustomersView();
+    else if (mod === 'Financial Reports') await renderFinancialReportsView();
+    else if (mod === 'Revenue') await renderRevenueView();
+    else if (mod === 'Expenses') await renderExpensesView();
+    else if (mod === 'Service Credits') await renderServiceCreditsView();
+    else if (mod === 'Pricing') await renderPricingView();
+    else if (mod === 'Printer Settings') renderPrinterSettingsView();
+    else if (mod === 'Complaints') await renderComplaintsView();
+    else if (mod === 'Notifications') await renderNotificationsView();
+    else if (mod === 'Company Settings') renderCompanySettingsView();
+    else renderSupportView();
+  } catch (e) {
+    document.getElementById('content').innerHTML = '<div class="err"><strong>Unable to load ' + esc(mod) + ':</strong> ' + esc(e.message) + '</div><button class="btn" onclick="openModule(\'' + mod + '\')">Retry</button>';
+  }
+}
+
+function updateUnreadBadge(count){
+  UNREAD_NOTIFS = Number(count || 0);
+  const dot = document.getElementById('hdrNotifDot');
+  if (UNREAD_NOTIFS > 0) { dot.style.display = 'block'; dot.textContent = UNREAD_NOTIFS > 99 ? '99+' : String(UNREAD_NOTIFS); }
+  else { dot.style.display = 'none'; }
+  renderSidebar();
+}
+
+/* ==================== 1. DASHBOARD ==================== */
+async function renderDashboardView(){
+  const [d, ordersRes, riders, branches] = await Promise.all([
+    api('/dashboard' + dashQuery()),
+    api('/orders?paginated=1&page=' + ORDERS_STATE.page + '&limit=10' +
+      (ORDERS_STATE.search ? '&search=' + encodeURIComponent(ORDERS_STATE.search) : '') +
+      (ORDERS_STATE.status !== 'ALL' ? '&status=' + encodeURIComponent(ORDERS_STATE.status) : '') +
+      (ORDERS_STATE.paymentStatus !== 'ALL' ? '&paymentStatus=' + encodeURIComponent(ORDERS_STATE.paymentStatus) : '')),
+    api('/riders').catch(()=>[]),
+    api('/branches').catch(()=>[]),
+  ]);
+  CACHED_RIDERS = riders;
+  CACHED_BRANCHES = branches;
+  updateUnreadBadge(d.unreadNotifications);
+
+  const k = d.kpis || {};
+  const ch = d.charts || {};
+  const st = ch.statusDistribution || {};
+  const lv = ch.localVsInterstate || { localCount:0, interstateCount:0, localRevenue:0, interstateRevenue:0 };
+
+  const html =
+    '<div class="page-head"><div><h2 class="page-title">Operations &amp; Business Dashboard</h2><p class="page-sub">Real-time delivery performance, fleet operations, and financial analytics for ' + esc(SESSION.partner.companyName) + '</p></div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" onclick="openModule(\'New Delivery\')">+ New Delivery</button><button class="btn btn-out" onclick="openModule(\'Financial Reports\')">Financial Reports</button></div>' +
+    '</div>' +
+    renderDateBar() +
+
+    /* 17 KPI CARDS */
+    '<div class="kpi-grid">' +
+      kpiCard('Total Orders', k.totalOrders ?? 0, 'Selected period', 'box', 'ico-green') +
+      kpiCard("Today's Orders", k.todayTotalOrders ?? 0, (k.todayCompletedDeliveries ?? 0) + ' completed today', 'clock', 'ico-blue') +
+      kpiCard('Completed Deliveries', k.completedDeliveries ?? 0, 'Successfully delivered', 'check', 'ico-green') +
+      kpiCard('Pending Deliveries', k.pendingDeliveries ?? 0, 'Awaiting pickup/dispatch', 'clock', 'ico-amber') +
+      kpiCard('Assigned Deliveries', k.assignedDeliveries ?? 0, 'Assigned to riders', 'bike', 'ico-blue') +
+      kpiCard('In Transit', k.inTransitDeliveries ?? 0, (k.pickedUpPackages ?? 0) + ' picked up', 'truck', 'ico-purple') +
+      kpiCard('Failed & Returned', (k.failedDeliveries ?? 0) + ' / ' + (k.returnedPackages ?? 0), (k.cancelledDeliveries ?? 0) + ' cancelled', 'alert', 'ico-red') +
+      kpiCard('Active / Available Riders', (k.activeRiders ?? 0) + ' / ' + (k.availableRiders ?? 0), (k.offlineRiders ?? 0) + ' offline', 'bike', 'ico-teal') +
+      kpiCard('Total Customers', k.totalCustomers ?? 0, 'Partner customer records', 'user', 'ico-blue') +
+      kpiCard('Branches / Employees', (k.totalBranches ?? 0) + ' / ' + (k.activeEmployees ?? 0), 'Active company structure', 'building', 'ico-purple') +
+      kpiCard('Delivery Revenue', ngn(k.totalDeliveryRevenue), 'Today: ' + ngn(k.todayDeliveryRevenue), 'cash', 'ico-green') +
+      kpiCard('Amount Collected', ngn(k.totalCollectedPayments), 'COD: ' + ngn(k.cashOnDeliveryCollections), 'check', 'ico-teal') +
+      kpiCard('Outstanding Payments', ngn(k.outstandingCustomerPayments), 'Unpaid / part-paid invoices', 'alert', 'ico-amber') +
+      kpiCard('Operating Expenses', ngn(k.operatingExpenses), 'Recorded in period', 'receipt', 'ico-red') +
+      kpiCard('Platform Fees', ngn(k.servicePayPlatformFees), 'Outstanding: ' + ngn(k.outstandingPlatformFees), 'tag', 'ico-purple') +
+      kpiCard('Estimated Net Profit', ngn(k.estimatedBusinessProfit), 'Collected − Expenses − Fees', 'chart', (k.estimatedBusinessProfit||0) >= 0 ? 'ico-green' : 'ico-red') +
+      kpiCard('Service Credit Balance', ngn(k.availableServiceCreditBalance), k.trialEndsAt ? 'Trial ends ' + new Date(k.trialEndsAt).toLocaleDateString() : 'Prepaid platform credits', 'wallet', 'ico-teal') +
+    '</div>' +
+
+    /* 8 QUICK ACTIONS */
+    '<div class="card"><div class="card-head"><div><h3 class="card-title">Quick Actions</h3><p class="card-sub">Jump directly to common daily dispatch &amp; business tasks</p></div></div>' +
+      '<div class="qa-grid">' +
+        '<button class="qa-btn" onclick="openModule(\'New Delivery\')"><div class="qa-ico">'+ICONS.plus+'</div><div><div class="qa-t">Create New Delivery</div><div class="qa-s">Walk-in or online order</div></div></button>' +
+        '<button class="qa-btn" onclick="openRegisterRiderModal()"><div class="qa-ico">'+ICONS.bike+'</div><div><div class="qa-t">Register Rider</div><div class="qa-s">Add dispatch rider</div></div></button>' +
+        '<button class="qa-btn" onclick="openCreateBranchModal()"><div class="qa-ico">'+ICONS.building+'</div><div><div class="qa-t">Create Branch</div><div class="qa-s">Expand office network</div></div></button>' +
+        '<button class="qa-btn" onclick="openAddEmployeeModal()"><div class="qa-ico">'+ICONS.users+'</div><div><div class="qa-t">Add Employee</div><div class="qa-s">Assign role &amp; branch</div></div></button>' +
+        '<button class="qa-btn" onclick="openModule(\'Live Tracking\')"><div class="qa-ico">'+ICONS.pin+'</div><div><div class="qa-t">Track Delivery</div><div class="qa-s">Live status lookup</div></div></button>' +
+        '<button class="qa-btn" onclick="openCreatePricingModal()"><div class="qa-ico">'+ICONS.tag+'</div><div><div class="qa-t">Configure Pricing</div><div class="qa-s">Set delivery tariffs</div></div></button>' +
+        '<button class="qa-btn" onclick="openModule(\'Receipts\')"><div class="qa-ico">'+ICONS.printer+'</div><div><div class="qa-t">Print Receipt</div><div class="qa-s">58mm / 80mm / A4</div></div></button>' +
+        '<button class="qa-btn" onclick="shareBookingLink()"><div class="qa-ico">'+ICONS.share+'</div><div><div class="qa-t">Share Booking Link</div><div class="qa-s">Send to customers</div></div></button>' +
+      '</div>' +
+    '</div>' +
+
+    /* 7 BUSINESS INTELLIGENCE CHARTS */
+    '<div class="charts-grid">' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">Delivery Performance</h3><p class="card-sub">Total orders vs completed &amp; failed deliveries</p></div></div>' +
+        renderLineBarChart(ch.deliveryPerformance, ['totalOrders','completedOrders','failedOrders'], ['#0B6E4F','#2563EB','#DC2626'], ['Total Orders','Completed','Failed/Returned'], false) +
+      '</div>' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">Revenue Trends</h3><p class="card-sub">Delivery revenue vs collected payments</p></div></div>' +
+        renderAreaTrendChart(ch.revenueTrends, 'revenue', 'collected', '#0B6E4F', '#2563EB', 'Delivery Revenue', 'Amount Collected') +
+      '</div>' +
+    '</div>' +
+
+    '<div class="charts-grid">' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">Delivery Status Distribution</h3><p class="card-sub">Live status breakdown across orders</p></div></div>' +
+        renderDonutChart([
+          { label:'Delivered', value: st.delivered||0, color:'#0B6E4F' },
+          { label:'In Transit', value: (st.inTransit||0)+(st.pickedUp||0), color:'#2563EB' },
+          { label:'Assigned', value: st.assigned||0, color:'#7C3AED' },
+          { label:'Pending', value: st.pending||0, color:'#D97706' },
+          { label:'Failed / Returned', value: (st.failed||0)+(st.returned||0), color:'#DC2626' },
+          { label:'Cancelled', value: st.cancelled||0, color:'#94A3B8' },
+        ], 'Orders') +
+      '</div>' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">Income vs Expenses</h3><p class="card-sub">Collected revenue vs operating expenses &amp; platform fees</p></div></div>' +
+        renderLineBarChart(ch.incomeVsExpenses, ['income','expenses','platformFees'], ['#0B6E4F','#DC2626','#7C3AED'], ['Collected Income','Expenses','Platform Fees'], true) +
+      '</div>' +
+    '</div>' +
+
+    '<div class="charts-grid-3">' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">Rider Performance</h3><p class="card-sub">Completed deliveries by rider</p></div></div>' +
+        renderHorizontalBars((ch.riderPerformance||[]).map(r=>({ label: r.riderName, val: r.completed, total: r.totalOrders, failed: r.failed })), 'val', r => r.val + ' done / ' + r.total + ' total', '#0B6E4F') +
+      '</div>' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">Branch Performance</h3><p class="card-sub">Orders &amp; revenue by branch</p></div></div>' +
+        renderHorizontalBars((ch.branchPerformance||[]).map(b=>({ label: b.branchName, val: b.revenue || b.orders, orders: b.orders, rev: b.revenue })), 'val', b => b.orders + ' orders • ' + ngn(b.rev), '#2563EB') +
+      '</div>' +
+      '<div class="card"><div class="card-head"><div><h3 class="card-title">Local vs Interstate</h3><p class="card-sub">Delivery volume &amp; revenue split</p></div></div>' +
+        renderDonutChart([
+          { label:'Local (' + ngn(lv.localRevenue) + ')', value: lv.localCount||0, color:'#0B6E4F' },
+          { label:'Interstate (' + ngn(lv.interstateRevenue) + ')', value: lv.interstateCount||0, color:'#D97706' },
+        ], 'Split') +
+      '</div>' +
+    '</div>' +
+
+    /* RECENT & LIVE DELIVERIES TABLE */
+    '<div class="card">' +
+      '<div class="card-head"><div><h3 class="card-title">Recent &amp; Live Deliveries</h3><p class="card-sub">Search, filter, assign riders, update statuses, and print receipts</p></div>' +
+      '<button class="btn btn-sm btn-out" onclick="openModule(\'All Orders\')">View All Orders</button></div>' +
+      renderOrdersTableBlock(ordersRes, false) +
+    '</div>';
+
+  document.getElementById('content').innerHTML = html;
+}
+
+/* ==================== ORDERS TABLE & MOBILE CARDS ==================== */
+function renderOrdersTableBlock(res, receiptMode){
+  const items = Array.isArray(res) ? res : (res.items || []);
+  const total = Array.isArray(res) ? res.length : (res.total || 0);
+  const page = Array.isArray(res) ? 1 : (res.page || 1);
+  const totalPages = Array.isArray(res) ? 1 : (res.totalPages || 1);
+  const pref = getPrinterPrefs();
+  const fmt = pref.paperSize || '80mm';
+
+  const toolbar = '<div class="toolbar">' +
+    '<input class="search-in" id="ordSearch" value="' + esc(ORDERS_STATE.search) + '" placeholder="Search tracking ID, sender, receiver, phone, state..." onkeydown="if(event.key===\'Enter\')applyOrderFilters()"/>' +
+    '<select id="ordStatus" onchange="applyOrderFilters()">' +
+      ['ALL','ORDER_CREATED','AWAITING_PICKUP','RIDER_ASSIGNED','PACKAGE_PICKED_UP','IN_TRANSIT','OUT_FOR_DELIVERY','DELIVERED','FAILED_DELIVERY','RETURNED','CANCELLED'].map(s => '<option value="'+s+'"'+(ORDERS_STATE.status===s?' selected':'')+'>'+(s==='ALL'?'All Statuses':s.replace(/_/g,' '))+'</option>').join('') +
+    '</select>' +
+    '<select id="ordPay" onchange="applyOrderFilters()">' +
+      ['ALL','PAID','UNPAID','PART_PAYMENT'].map(s => '<option value="'+s+'"'+(ORDERS_STATE.paymentStatus===s?' selected':'')+'>'+(s==='ALL'?'All Payments':s.replace(/_/g,' '))+'</option>').join('') +
+    '</select>' +
+    '<button class="btn btn-sm" onclick="applyOrderFilters()">Search</button>' +
+  '</div>';
+
+  if (!items.length) {
+    return toolbar + '<div class="empty-state"><h4>No Delivery Orders Found</h4><p>Create a new delivery order or adjust your search filters.</p><button class="btn" onclick="openModule(\'New Delivery\')">+ Create New Delivery</button></div>';
+  }
+
+  const actionsFor = (o) => {
+    const base =
+      '<button class="btn btn-xs" onclick="openReceipt(\''+o._id+'\',\'html\',\''+fmt+'\')">Print</button> ' +
+      '<button class="btn btn-xs btn-out" onclick="openReceipt(\''+o._id+'\',\'pdf\',\''+fmt+'\')">PDF</button> ' +
+      '<button class="btn btn-xs btn-out" onclick="openReceipt(\''+o._id+'\',\'png\',\''+fmt+'\')">PNG</button> ' +
+      '<button class="btn btn-xs btn-out" onclick="shareWa(\''+esc(o.trackingNumber)+'\','+Number(o.totalAmount||0)+',\''+esc(o.status)+'\')">WhatsApp</button> ' +
+      '<button class="btn btn-xs btn-out" onclick="copyTrack(\''+esc(o.trackingNumber)+'\')">Copy</button>';
+    if (receiptMode) return base;
+    return '<button class="btn btn-xs btn-ghost" onclick="openOrderStatusModal(\''+o._id+'\',\''+esc(o.trackingNumber)+'\',\''+esc(o.status)+'\')">Update</button> ' +
+      (Number(o.outstandingAmount||0) > 0 ? '<button class="btn btn-xs btn-ghost" onclick="openRecordPaymentModal(\''+o._id+'\',\''+esc(o.trackingNumber)+'\','+Number(o.outstandingAmount||0)+')">Pay</button> ' : '') +
+      base;
+  };
+
+  const rows = items.map(o => '<tr>' +
+    '<td><strong>' + esc(o.trackingNumber) + '</strong></td>' +
+    '<td><div><strong>' + esc(o.senderName) + '</strong></div><div style="font-size:11px;color:var(--sp-muted);">To: ' + esc(o.receiverName) + '</div></td>' +
+    '<td>' + esc(o.pickupState || '—') + '</td>' +
+    '<td>' + esc(o.destinationState || '—') + '</td>' +
+    '<td>' + esc(String(o.deliveryType || 'STANDARD').replace(/_DELIVERY/g,'').replace(/_/g,' ')) + '</td>' +
+    '<td>' + esc(o.assignedRiderName || 'Unassigned') + '</td>' +
+    '<td><strong>' + ngn(o.totalAmount) + '</strong></td>' +
+    '<td>' + statusBadge(o.paymentStatus) + '</td>' +
+    '<td>' + statusBadge(o.status) + '</td>' +
+    '<td style="white-space:nowrap;font-size:11.5px;color:var(--sp-muted);">' + fmtDate(o.createdAt) + '</td>' +
+    '<td style="white-space:nowrap;">' + actionsFor(o) + '</td>' +
+  '</tr>').join('');
+
+  const mobCards = items.map(o => '<div class="mob-order-card">' +
+    '<div class="mob-order-top"><strong>' + esc(o.trackingNumber) + '</strong>' + statusBadge(o.status) + '</div>' +
+    '<div class="mob-order-grid">' +
+      '<div><span class="ml">Customer</span>' + esc(o.senderName) + ' &rarr; ' + esc(o.receiverName) + '</div>' +
+      '<div><span class="ml">Route</span>' + esc(o.pickupState) + ' &rarr; ' + esc(o.destinationState) + '</div>' +
+      '<div><span class="ml">Amount / Payment</span><strong>' + ngn(o.totalAmount) + '</strong> ' + statusBadge(o.paymentStatus) + '</div>' +
+      '<div><span class="ml">Rider / Type</span>' + esc(o.assignedRiderName || 'Unassigned') + ' • ' + esc(String(o.deliveryType||'STANDARD').replace(/_DELIVERY/g,'')) + '</div>' +
+      '<div style="grid-column:span 2;"><span class="ml">Date</span>' + fmtDate(o.createdAt) + '</div>' +
+    '</div>' +
+    '<div class="mob-order-actions">' + actionsFor(o) + '</div>' +
+  '</div>').join('');
+
+  const pager = '<div class="pager"><span>Showing ' + items.length + ' of ' + total + ' order(s) • Page ' + page + ' of ' + totalPages + '</span>' +
+    '<div style="display:flex;gap:6px;">' +
+      '<button class="btn btn-xs btn-out" ' + (page <= 1 ? 'disabled' : '') + ' onclick="goOrdersPage(' + (page - 1) + ')">Previous</button>' +
+      '<button class="btn btn-xs btn-out" ' + (page >= totalPages ? 'disabled' : '') + ' onclick="goOrdersPage(' + (page + 1) + ')">Next</button>' +
+    '</div></div>';
+
+  return toolbar +
+    '<div class="table-wrap"><table><thead><tr><th>Tracking ID</th><th>Customer</th><th>Pickup</th><th>Destination</th><th>Type</th><th>Rider</th><th>Amount</th><th>Payment</th><th>Status</th><th>Date &amp; Time</th><th>Actions</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    '<div class="mob-cards">' + mobCards + '</div>' + pager;
+}
+
+function applyOrderFilters(){
+  ORDERS_STATE.search = document.getElementById('ordSearch')?.value.trim() || '';
+  ORDERS_STATE.status = document.getElementById('ordStatus')?.value || 'ALL';
+  ORDERS_STATE.paymentStatus = document.getElementById('ordPay')?.value || 'ALL';
+  ORDERS_STATE.page = 1;
+  openModule(ACTIVE);
+}
+function goOrdersPage(p){ ORDERS_STATE.page = Math.max(1, p); openModule(ACTIVE); }
+
+async function renderOrdersView(receiptMode){
+  const [res, riders] = await Promise.all([
+    api('/orders?paginated=1&page=' + ORDERS_STATE.page + '&limit=' + ORDERS_STATE.limit +
+      (ORDERS_STATE.search ? '&search=' + encodeURIComponent(ORDERS_STATE.search) : '') +
+      (ORDERS_STATE.status !== 'ALL' ? '&status=' + encodeURIComponent(ORDERS_STATE.status) : '') +
+      (ORDERS_STATE.paymentStatus !== 'ALL' ? '&paymentStatus=' + encodeURIComponent(ORDERS_STATE.paymentStatus) : '')),
+    api('/riders').catch(()=>[]),
+  ]);
+  CACHED_RIDERS = riders;
+  const pref = getPrinterPrefs();
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">' + (receiptMode ? 'Co-Branded Receipts &amp; Printing' : 'All Delivery Orders') + '</h2>' +
+    '<p class="page-sub">' + (receiptMode ? 'Print 58mm/80mm thermal or A4 receipts, download PDF/PNG, or share via WhatsApp (Default: ' + (pref.paperSize||'80mm').toUpperCase() + ')' : 'Complete searchable, filterable delivery operations ledger') + '</p></div>' +
+    '<div style="display:flex;gap:8px;"><button class="btn" onclick="openModule(\'New Delivery\')">+ New Delivery</button>' + (receiptMode ? '<button class="btn btn-out" onclick="openModule(\'Printer Settings\')">Printer Settings</button>' : '') + '</div></div>' +
+    '<div class="card">' + renderOrdersTableBlock(res, receiptMode) + '</div>';
+}
+
+function openOrderStatusModal(orderId, tracking, currStatus){
+  const riderOpts = '<option value="">Keep current rider</option>' + CACHED_RIDERS.map(r => '<option value="'+r._id+'">'+esc(r.fullName)+' ('+esc(r.status)+')</option>').join('');
+  const statuses = ['ORDER_CREATED','AWAITING_PICKUP','RIDER_ASSIGNED','PACKAGE_PICKED_UP','IN_TRANSIT','ARRIVED_AT_DESTINATION_OFFICE','OUT_FOR_DELIVERY','DELIVERED','FAILED_DELIVERY','RETURNED','CANCELLED'];
+  openModal('Update Order — ' + tracking,
+    '<label>New Delivery Status *</label><select id="osStatus">' + statuses.map(s => '<option value="'+s+'"'+(s===currStatus?' selected':'')+'>'+s.replace(/_/g,' ')+'</option>').join('') + '</select>' +
+    '<label>Assign Rider (optional)</label><select id="osRider">' + riderOpts + '</select>' +
+    '<label>Delivery OTP (required if marking DELIVERED with OTP enabled)</label><input id="osOtp" placeholder="4-6 digit customer OTP"/>' +
+    '<label>Status Note</label><input id="osNote" placeholder="e.g. Dispatched with rider"/>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitOrderStatus(\''+orderId+'\')">Save Update</button></div>'
+  );
+}
+async function submitOrderStatus(orderId){
+  try {
+    const body = { status: osStatus.value, note: osNote.value.trim() };
+    if (osRider.value) body.assignedRiderId = osRider.value;
+    if (osOtp.value.trim()) body.deliveryOtp = osOtp.value.trim();
+    await api('/orders/' + orderId + '/status', { method:'POST', body: JSON.stringify(body) });
+    closeModal();
+    toast('Order status updated');
+    openModule(ACTIVE);
+  } catch (e) { toast(e.message, true); }
+}
+
+function openRecordPaymentModal(orderId, tracking, outstanding){
+  openModal('Confirm Payment — ' + tracking,
+    '<p style="font-size:13px;color:var(--sp-muted);margin-top:0;">Outstanding balance: <strong>' + ngn(outstanding) + '</strong></p>' +
+    '<label>Amount Received (₦) *</label><input id="rpAmt" type="number" value="' + outstanding + '"/>' +
+    '<label>Payment Method</label><select id="rpMethod"><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank Transfer</option><option value="POS">POS</option><option value="CASH_ON_DELIVERY">Cash on Delivery</option></select>' +
+    '<label>Payment Reference</label><input id="rpRef" placeholder="POS / Bank Ref (optional)"/>' +
+    '<label>Notes</label><input id="rpNotes"/>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitRecordPayment(\''+orderId+'\')">Confirm Payment</button></div>'
+  );
+}
+async function submitRecordPayment(orderId){
+  try {
+    await api('/orders/' + orderId + '/payments', { method:'POST', body: JSON.stringify({ amountNgn: Number(rpAmt.value||0), paymentMethod: rpMethod.value, paymentReference: rpRef.value.trim(), notes: rpNotes.value.trim() }) });
+    closeModal();
+    toast('Payment confirmed and receipt updated');
+    openModule(ACTIVE);
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 2. NEW DELIVERY ==================== */
+async function renderNewDeliveryView(){
+  const [branches, riders] = await Promise.all([api('/branches').catch(()=>[]), api('/riders').catch(()=>[])]);
+  CACHED_BRANCHES = branches; CACHED_RIDERS = riders;
+  const stDef = SESSION.partner?.state || '';
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Create New Delivery Order</h2><p class="page-sub">Register a walk-in, phone, or online order — or save offline drafts when network is unavailable</p></div></div>' +
+    '<div class="card"><div class="form-grid">' +
+      '<div><label>Sender Full Name *</label><input id="oSN" placeholder="e.g. Musa Abdullahi"/></div>' +
+      '<div><label>Sender Phone *</label><input id="oSP" placeholder="080..."/></div>' +
+      '<div><label>Pickup Address *</label><input id="oSA" placeholder="Street &amp; landmark"/></div>' +
+      '<div><label>Pickup State *</label><input id="oPS" value="' + esc(stDef) + '"/></div>' +
+      '<div><label>Receiver Full Name *</label><input id="oRN" placeholder="e.g. Amina Bello"/></div>' +
+      '<div><label>Receiver Phone *</label><input id="oRP" placeholder="080..."/></div>' +
+      '<div><label>Delivery Address *</label><input id="oRA" placeholder="Destination street"/></div>' +
+      '<div><label>Destination State *</label><input id="oDS" value="' + esc(stDef) + '"/></div>' +
+      '<div><label>Package Description *</label><input id="oPD" placeholder="e.g. Electronics parcel"/></div>' +
+      '<div><label>Weight (kg)</label><input id="oWT" type="number" step="0.1" value="1"/></div>' +
+      '<div><label>Delivery Type</label><select id="oDT"><option value="STANDARD_DELIVERY">Standard Delivery</option><option value="EXPRESS_DELIVERY">Express Delivery</option><option value="SAME_DAY_DELIVERY">Same-Day Delivery</option><option value="INTERSTATE_DELIVERY">Interstate Delivery</option></select></div>' +
+      '<div><label>Delivery Fee (₦) *</label><input id="oPR" type="number" value="2500"/></div>' +
+      '<div><label>Payment Method</label><select id="oPM"><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank Transfer</option><option value="POS">POS</option><option value="CASH_ON_DELIVERY">Cash on Delivery</option></select></div>' +
+      '<div><label>Payment Status</label><select id="oPST"><option value="PAID">Paid</option><option value="UNPAID">Unpaid (Invoice)</option><option value="PART_PAYMENT">Part Payment</option></select></div>' +
+      (branches.length ? '<div><label>Branch</label><select id="oBR">' + branches.map(b=>'<option value="'+b._id+'">'+esc(b.branchName)+'</option>').join('') + '</select></div>' : '') +
+      (riders.length ? '<div><label>Assign Rider (optional)</label><select id="oRD"><option value="">Assign later</option>' + riders.map(r=>'<option value="'+r._id+'">'+esc(r.fullName)+' ('+esc(r.status)+')</option>').join('') + '</select></div>' : '') +
+    '</div>' +
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">' +
+      '<button class="btn" onclick="createOrder(false)">Create Confirmed Order</button>' +
+      '<button class="btn btn-out" onclick="calculateLiveQuote()">Calculate Quote</button>' +
+      '<button class="btn btn-ghost" onclick="createOrder(true)">Save Offline Draft</button>' +
+    '</div></div>';
+}
+
+async function calculateLiveQuote(){
+  try {
+    const q = await api('/pricing/quote', { method:'POST', body: JSON.stringify({ pickupState: oPS.value, destinationState: oDS.value, weightKg: Number(oWT.value||1), deliveryType: oDT.value }) });
+    if (q && q.totalAmount != null) { oPR.value = q.totalAmount; toast('Quoted delivery fee: ' + ngn(q.totalAmount)); }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function createOrder(asDraft){
   const payload = {
-    senderName: oSN.value, senderPhone: oSP.value, senderAddress: oSA.value, pickupState: oPS.value,
-    receiverName: oRN.value, receiverPhone: oRP.value, receiverAddress: oRA.value, destinationState: oDS.value,
-    packageDescription: oPD.value, deliveryPrice: Number(oPR.value || 0), paymentMethod: oPM.value, paymentStatus: oPST.value,
+    senderName: oSN.value.trim(), senderPhone: oSP.value.trim(), senderAddress: oSA.value.trim(), pickupState: oPS.value.trim(),
+    receiverName: oRN.value.trim(), receiverPhone: oRP.value.trim(), receiverAddress: oRA.value.trim(), destinationState: oDS.value.trim(),
+    packageDescription: oPD.value.trim(), weightKg: Number(oWT.value||1), deliveryType: oDT.value,
+    deliveryPrice: Number(oPR.value||0), paymentMethod: oPM.value, paymentStatus: oPST.value,
+    ...(document.getElementById('oBR')?.value ? { branchId: document.getElementById('oBR').value } : {}),
+    ...(document.getElementById('oRD')?.value ? { assignedRiderId: document.getElementById('oRD').value } : {}),
     clientDraftId: 'dft-' + Date.now()
   };
+  if (!payload.senderName || !payload.receiverName || !payload.packageDescription) {
+    toast('Please fill in sender, receiver, and package description', true); return;
+  }
   if (asDraft || !navigator.onLine) {
     const drafts = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
     drafts.push(payload);
     localStorage.setItem(DRAFT_KEY, JSON.stringify(drafts));
     renderOfflineBar();
-    alert('Saved locally as an offline draft.');
+    toast('Saved locally as an offline draft');
     return;
   }
-  const res = await api('/orders', { method: 'POST', body: JSON.stringify(payload) });
-  alert('Order confirmed! Tracking: ' + res.order.trackingNumber + ' | Delivery OTP: ' + (res.deliveryOtp || 'N/A'));
-  openModule('All Orders');
+  try {
+    const res = await api('/orders', { method:'POST', body: JSON.stringify(payload) });
+    toast('Order ' + res.order.trackingNumber + ' confirmed! OTP: ' + (res.deliveryOtp || 'N/A'));
+    openModule('All Orders');
+  } catch (e) { toast(e.message, true); }
 }
 
-async function openReceipt(id, kind, fmt) {
+/* ==================== 3. INTERSTATE NETWORK ==================== */
+async function renderInterstateView(){
+  const [partners, collabs, orders] = await Promise.all([
+    api('/interstate/discover'),
+    api('/interstate/collaborations'),
+    api('/orders').catch(()=>[]),
+  ]);
+  window._interstatePartners = partners;
+  window._interstateOrders = orders;
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Interstate Partner Network</h2><p class="page-sub">Collaborate with approved ServicePay logistics partners across Nigerian states</p></div>' +
+    '<button class="btn" onclick="openCreateCollabModal()">+ Initiate Interstate Handover</button></div>' +
+    '<div class="card"><div class="card-head"><h3 class="card-title">Approved Network Partners (' + partners.length + ')</h3></div>' +
+      (partners.length ? '<div class="table-wrap"><table><thead><tr><th>Company</th><th>Partner ID</th><th>State / LGA</th><th>Coverage</th><th>Support Phone</th></tr></thead><tbody>' +
+        partners.map(p => '<tr><td><strong>' + esc(p.companyName) + '</strong></td><td>' + esc(p.partnerId) + '</td><td>' + esc(p.state) + ' / ' + esc(p.lga) + '</td><td>' + esc((p.coverageAreas||[]).join(', ')||'—') + '</td><td>' + esc(p.supportPhone||'—') + '</td></tr>').join('') +
+      '</tbody></table></div><div class="mob-cards">' +
+        partners.map(p => '<div class="mob-order-card"><strong>' + esc(p.companyName) + '</strong> (' + esc(p.partnerId) + ')<div style="font-size:12px;color:var(--sp-muted);margin-top:4px;">' + esc(p.state) + ' / ' + esc(p.lga) + ' • ' + esc(p.supportPhone||'—') + '</div></div>').join('') +
+      '</div>' : '<div class="empty-state"><h4>No Other Approved Partners Discovered</h4><p>Approved interstate partners will appear here automatically.</p></div>') +
+    '</div>' +
+    '<div class="card"><div class="card-head"><h3 class="card-title">Interstate Collaborations (' + collabs.length + ')</h3></div>' +
+      (collabs.length ? '<div class="table-wrap"><table><thead><tr><th>Ref</th><th>Tracking</th><th>Route</th><th>Agreed Fee</th><th>Status</th><th>Actions</th></tr></thead><tbody>' +
+        collabs.map(c => '<tr><td><strong>' + esc(c.collaborationRef) + '</strong></td><td>' + esc(c.trackingNumber) + '</td><td>' + esc(c.originState) + ' &rarr; ' + esc(c.destinationState) + '</td><td>' + ngn(c.agreedServiceChargeNgn) + '</td><td>' + statusBadge(c.status) + '</td><td style="white-space:nowrap;">' +
+          (c.status==='REQUESTED' ? '<button class="btn btn-xs" onclick="collabAction(\''+c._id+'\',\'respond\',{decision:\'ACCEPT\'})">Accept</button> <button class="btn btn-xs btn-out" onclick="collabAction(\''+c._id+'\',\'respond\',{decision:\'REJECT\'})">Reject</button>' : '') +
+          (c.status==='ACCEPTED' ? '<button class="btn btn-xs" onclick="collabAction(\''+c._id+'\',\'handover\',{})">Handover</button>' : '') +
+          (c.status==='HANDED_OVER' ? '<button class="btn btn-xs" onclick="collabAction(\''+c._id+'\',\'arrive\',{})">Mark Arrived</button>' : '') +
+          (c.status==='ARRIVED_AT_DESTINATION' ? '<button class="btn btn-xs" onclick="collabAction(\''+c._id+'\',\'complete\',{})">Complete</button>' : '') +
+        '</td></tr>').join('') +
+      '</tbody></table></div>' : '<div class="empty-state"><h4>No Interstate Collaborations Yet</h4><p>Initiate an interstate handover to partner on cross-state deliveries.</p></div>') +
+    '</div>';
+}
+function openCreateCollabModal(){
+  const ps = window._interstatePartners || [];
+  const os = window._interstateOrders || [];
+  openModal('Initiate Interstate Collaboration',
+    '<label>Select Delivery Order *</label><select id="icOrd">' + os.map(o=>'<option value="'+o._id+'">'+esc(o.trackingNumber)+' ('+esc(o.pickupState)+' &rarr; '+esc(o.destinationState)+')</option>').join('') + '</select>' +
+    '<label>Destination Partner *</label><select id="icPart">' + ps.map(p=>'<option value="'+p.partnerId+'">'+esc(p.companyName)+' ('+esc(p.state)+')</option>').join('') + '</select>' +
+    '<label>Agreed Partner Service Charge (₦)</label><input id="icFee" type="number" value="1500"/>' +
+    '<label>Handover Notes</label><input id="icNote" placeholder="Transport waybill / bus details"/>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitCreateCollab()">Send Request</button></div>'
+  );
+}
+async function submitCreateCollab(){
+  try {
+    await api('/interstate/collaborations', { method:'POST', body: JSON.stringify({ orderId: icOrd.value, destinationPartnerId: icPart.value, agreedServiceChargeNgn: Number(icFee.value||0), notes: icNote.value.trim() }) });
+    closeModal(); toast('Interstate collaboration requested'); openModule('Interstate Network');
+  } catch (e) { toast(e.message, true); }
+}
+async function collabAction(id, action, body){
+  try {
+    await api('/interstate/collaborations/' + id + '/' + action, { method:'POST', body: JSON.stringify(body) });
+    toast('Collaboration updated'); openModule('Interstate Network');
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 4. LIVE TRACKING ==================== */
+function renderLiveTrackingView(){
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Live Delivery Tracking</h2><p class="page-sub">Lookup any tracking number or share the public tracking link with your customers</p></div></div>' +
+    '<div class="card"><div class="toolbar"><input id="ltCode" class="search-in" placeholder="Enter Tracking Number (e.g. SPL-...)" onkeydown="if(event.key===\'Enter\')lookupLiveTrack()"/><button class="btn" onclick="lookupLiveTrack()">Track Package</button><button class="btn btn-out" onclick="navigator.clipboard?.writeText(\'https://servicepay.ng/track\').then(()=>toast(\'Public tracking URL copied\'))">Copy Public Tracker URL</button></div><div id="ltOut"></div></div>';
+}
+async function lookupLiveTrack(){
+  const code = document.getElementById('ltCode').value.trim();
+  if (!code) return;
+  const out = document.getElementById('ltOut');
+  out.innerHTML = '<p style="color:var(--sp-muted);">Searching tracking number...</p>';
+  try {
+    const r = await fetch(API_ROOT + '/public/track/' + encodeURIComponent(code));
+    const j = await r.json();
+    if (!r.ok || !j.success) throw new Error(j.message || 'Tracking number not found');
+    const d = j.data;
+    out.innerHTML = '<div class="card" style="background:#F8FBF9;margin-top:12px;">' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;"><div><strong>' + esc(d.trackingNumber) + '</strong> • ' + esc(d.originState) + ' &rarr; ' + esc(d.destinationState) + '</div>' + statusBadge(d.currentStatus) + '</div>' +
+      '<p style="font-size:12.5px;color:var(--sp-muted);">Partner: ' + esc(d.partnerCompanyName) + ' • POD: ' + esc(d.proofOfDeliveryStatus) + '</p>' +
+      (d.timeline||[]).map(t => '<div style="border-left:3px solid var(--sp-green);padding:4px 0 4px 12px;margin-bottom:8px;"><strong>' + esc(t.status) + '</strong><div style="font-size:11.5px;color:var(--sp-muted);">' + fmtDate(t.timestamp) + (t.note ? ' — ' + esc(t.note) : '') + '</div></div>').join('') +
+    '</div>';
+  } catch (e) { out.innerHTML = '<div class="err">' + esc(e.message) + '</div>'; }
+}
+
+/* ==================== 5. RIDERS ==================== */
+async function renderRidersView(){
+  const [rows, branches] = await Promise.all([api('/riders'), api('/branches').catch(()=>[])]);
+  CACHED_RIDERS = rows; CACHED_BRANCHES = branches;
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Dispatch Riders (' + rows.length + ')</h2><p class="page-sub">Manage your delivery fleet, vehicle types, operating areas, and availability</p></div>' +
+    '<button class="btn" onclick="openRegisterRiderModal()">+ Register Rider</button></div>' +
+    '<div class="card">' +
+      (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Rider</th><th>Code</th><th>Phone</th><th>Vehicle</th><th>Operating Area</th><th>Status</th><th>Availability</th></tr></thead><tbody>' +
+        rows.map(r => '<tr><td><strong>' + esc(r.fullName) + '</strong></td><td>' + esc(r.riderCode) + '</td><td>' + esc(r.phone) + '</td><td>' + esc(r.vehicleType) + '</td><td>' + esc(r.operatingArea||'—') + '</td><td>' + statusBadge(r.status) + '</td><td>' +
+          '<select style="width:auto;margin:0;padding:4px 8px;font-size:12px;" onchange="updateRiderStatus(\''+r._id+'\',this.value)">' +
+            ['AVAILABLE','BUSY','OFFLINE'].map(s=>'<option value="'+s+'"'+(r.status===s?' selected':'')+'>'+s+'</option>').join('') +
+          '</select></td></tr>').join('') +
+      '</tbody></table></div><div class="mob-cards">' +
+        rows.map(r => '<div class="mob-order-card"><div class="mob-order-top"><strong>' + esc(r.fullName) + '</strong>' + statusBadge(r.status) + '</div><div style="font-size:12px;color:var(--sp-muted);">' + esc(r.riderCode) + ' • ' + esc(r.phone) + ' • ' + esc(r.vehicleType) + '</div></div>').join('') +
+      '</div>' : '<div class="empty-state"><h4>No Riders Registered Yet</h4><p>Register your dispatch riders so you can assign delivery orders.</p><button class="btn" onclick="openRegisterRiderModal()">+ Register Rider</button></div>') +
+    '</div>';
+}
+function openRegisterRiderModal(){
+  openModal('Register Dispatch Rider',
+    '<label>Rider Full Name *</label><input id="rrName"/>' +
+    '<label>Phone Number *</label><input id="rrPhone"/>' +
+    '<label>Vehicle Type</label><select id="rrVeh"><option value="MOTORCYCLE">Motorcycle</option><option value="BICYCLE">Bicycle</option><option value="VAN">Van</option><option value="TRUCK">Truck</option><option value="CAR">Car</option></select>' +
+    '<label>Plate Number</label><input id="rrPlate"/>' +
+    '<label>Operating Area</label><input id="rrArea" placeholder="e.g. Ikeja / Victoria Island"/>' +
+    (CACHED_BRANCHES.length ? '<label>Assigned Branch</label><select id="rrBranch">' + CACHED_BRANCHES.map(b=>'<option value="'+b._id+'">'+esc(b.branchName)+'</option>').join('') + '</select>' : '') +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitRegisterRider()">Register Rider</button></div>'
+  );
+}
+async function submitRegisterRider(){
+  try {
+    await api('/riders', { method:'POST', body: JSON.stringify({ fullName: rrName.value.trim(), phone: rrPhone.value.trim(), vehicleType: rrVeh.value, vehiclePlateNumber: rrPlate.value.trim(), operatingArea: rrArea.value.trim(), ...(document.getElementById('rrBranch')?.value ? { branchId: document.getElementById('rrBranch').value } : {}) }) });
+    closeModal(); toast('Rider registered successfully'); openModule('Riders');
+  } catch (e) { toast(e.message, true); }
+}
+async function updateRiderStatus(id, status){
+  try { await api('/riders/' + id, { method:'PATCH', body: JSON.stringify({ status }) }); toast('Rider status updated'); openModule('Riders'); }
+  catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 6. BRANCHES ==================== */
+async function renderBranchesView(){
+  const rows = await api('/branches');
+  CACHED_BRANCHES = rows;
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Company Branches (' + rows.length + ')</h2><p class="page-sub">Manage pickup hubs, regional offices, and branch managers</p></div>' +
+    '<button class="btn" onclick="openCreateBranchModal()">+ Create Branch</button></div>' +
+    '<div class="card">' +
+      (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Branch Name</th><th>Code</th><th>Address</th><th>State / LGA</th><th>Manager</th><th>Phone</th></tr></thead><tbody>' +
+        rows.map(b => '<tr><td><strong>' + esc(b.branchName) + '</strong></td><td>' + esc(b.branchCode) + '</td><td>' + esc(b.address) + '</td><td>' + esc(b.state) + ' / ' + esc(b.lga) + '</td><td>' + esc(b.managerName||'—') + '</td><td>' + esc(b.phone||'—') + '</td></tr>').join('') +
+      '</tbody></table></div><div class="mob-cards">' +
+        rows.map(b => '<div class="mob-order-card"><strong>' + esc(b.branchName) + '</strong> (' + esc(b.branchCode) + ')<div style="font-size:12px;color:var(--sp-muted);margin-top:4px;">' + esc(b.address) + ', ' + esc(b.lga) + ', ' + esc(b.state) + '</div></div>').join('') +
+      '</div>' : '<div class="empty-state"><h4>No Branches Created Yet</h4><button class="btn" onclick="openCreateBranchModal()">+ Create Branch</button></div>') +
+    '</div>';
+}
+function openCreateBranchModal(){
+  openModal('Create Company Branch',
+    '<label>Branch Name *</label><input id="cbName" placeholder="e.g. Abuja Wuse Hub"/>' +
+    '<label>Address *</label><input id="cbAddr"/>' +
+    '<div class="form-grid"><div><label>State *</label><input id="cbState" value="' + esc(SESSION?.partner?.state||'') + '"/></div><div><label>LGA *</label><input id="cbLga"/></div></div>' +
+    '<div class="form-grid"><div><label>Branch Manager Name</label><input id="cbMgr"/></div><div><label>Branch Phone</label><input id="cbPhone"/></div></div>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitCreateBranch()">Create Branch</button></div>'
+  );
+}
+async function submitCreateBranch(){
+  try {
+    await api('/branches', { method:'POST', body: JSON.stringify({ branchName: cbName.value.trim(), address: cbAddr.value.trim(), state: cbState.value.trim(), lga: cbLga.value.trim(), managerName: cbMgr.value.trim(), phone: cbPhone.value.trim() }) });
+    closeModal(); toast('Branch created'); openModule('Branches');
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 7. EMPLOYEES ==================== */
+async function renderEmployeesView(){
+  const [rows, branches] = await Promise.all([api('/staff'), api('/branches').catch(()=>[])]);
+  CACHED_BRANCHES = branches;
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Company Employees (' + rows.length + ')</h2><p class="page-sub">Role-based staff accounts with strict branch and permission isolation</p></div>' +
+    '<button class="btn" onclick="openAddEmployeeModal()">+ Add Employee</button></div>' +
+    '<div class="card">' +
+      (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Full Name</th><th>Email</th><th>Phone</th><th>Role</th><th>Branch</th><th>Status</th></tr></thead><tbody>' +
+        rows.map(s => '<tr><td><strong>' + esc(s.fullName) + '</strong></td><td>' + esc(s.email) + '</td><td>' + esc(s.phone||'—') + '</td><td>' + statusBadge(fmtRole(s.role)) + '</td><td>' + esc(s.branchName||'All Branches') + '</td><td>' + statusBadge(s.status) + '</td></tr>').join('') +
+      '</tbody></table></div><div class="mob-cards">' +
+        rows.map(s => '<div class="mob-order-card"><div class="mob-order-top"><strong>' + esc(s.fullName) + '</strong>' + statusBadge(fmtRole(s.role)) + '</div><div style="font-size:12px;color:var(--sp-muted);">' + esc(s.email) + ' • ' + esc(s.branchName||'All Branches') + '</div></div>').join('') +
+      '</div>' : '<div class="empty-state"><h4>No Employees Found</h4><button class="btn" onclick="openAddEmployeeModal()">+ Add Employee</button></div>') +
+    '</div>';
+}
+function openAddEmployeeModal(){
+  openModal('Add Company Employee',
+    '<label>Full Name *</label><input id="aeName"/>' +
+    '<label>Email Address *</label><input id="aeEmail" type="email"/>' +
+    '<label>Phone Number *</label><input id="aePhone"/>' +
+    '<label>Role *</label><select id="aeRole"><option value="LOGISTICS_PARTNER_MANAGER">Company Manager</option><option value="LOGISTICS_PARTNER_BRANCH_MANAGER">Branch Manager</option><option value="LOGISTICS_PARTNER_STAFF">Counter / Dispatch Staff</option><option value="LOGISTICS_PARTNER_ACCOUNTANT">Accountant</option><option value="LOGISTICS_PARTNER_RIDER">Rider</option></select>' +
+    (CACHED_BRANCHES.length ? '<label>Assigned Branch</label><select id="aeBranch"><option value="">Company-wide</option>' + CACHED_BRANCHES.map(b=>'<option value="'+b._id+'">'+esc(b.branchName)+'</option>').join('') + '</select>' : '') +
+    '<label>Initial Password (min 8 chars) *</label><input id="aePass" type="password"/>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitAddEmployee()">Create Employee</button></div>'
+  );
+}
+async function submitAddEmployee(){
+  try {
+    await api('/staff', { method:'POST', body: JSON.stringify({ fullName: aeName.value.trim(), email: aeEmail.value.trim(), phone: aePhone.value.trim(), role: aeRole.value, password: aePass.value, ...(document.getElementById('aeBranch')?.value ? { branchId: document.getElementById('aeBranch').value } : {}) }) });
+    closeModal(); toast('Employee account created'); openModule('Employees');
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 8. CUSTOMERS ==================== */
+async function renderCustomersView(){
+  const rows = await api('/customers');
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Partner Customers (' + rows.length + ')</h2><p class="page-sub">Automatically maintained directory of your senders and receivers</p></div></div>' +
+    '<div class="card">' +
+      (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Customer Name</th><th>Phone</th><th>Total Orders</th><th>Completed</th><th>Outstanding Balance</th></tr></thead><tbody>' +
+        rows.map(c => '<tr><td><strong>' + esc(c.fullName) + '</strong></td><td>' + esc(c.phone) + '</td><td>' + (c.totalOrders||0) + '</td><td>' + (c.completedOrders||0) + '</td><td><strong>' + ngn(c.outstandingBalance) + '</strong></td></tr>').join('') +
+      '</tbody></table></div><div class="mob-cards">' +
+        rows.map(c => '<div class="mob-order-card"><strong>' + esc(c.fullName) + '</strong> (' + esc(c.phone) + ')<div style="font-size:12px;color:var(--sp-muted);margin-top:4px;">Orders: ' + (c.totalOrders||0) + ' • Completed: ' + (c.completedOrders||0) + ' • Outstanding: ' + ngn(c.outstandingBalance) + '</div></div>').join('') +
+      '</div>' : '<div class="empty-state"><h4>No Customers Recorded Yet</h4><p>Customers are automatically added when you create delivery orders.</p></div>') +
+    '</div>';
+}
+
+/* ==================== 9. FINANCIAL REPORTS ==================== */
+async function renderFinancialReportsView(){
+  const d = await api('/dashboard' + dashQuery());
+  const k = d.kpis || {};
+  const ch = d.charts || {};
+  window._lastFinData = d;
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Financial Reports &amp; Profit Analysis</h2><p class="page-sub">Partner delivery revenue, collections, operating expenses, and ServicePay platform fees</p></div>' +
+    '<button class="btn btn-out" onclick="exportFinancialCsv()">Export CSV Report</button></div>' +
+    renderDateBar() +
+    '<div class="kpi-grid">' +
+      kpiCard('Delivery Revenue', ngn(k.totalDeliveryRevenue), 'Excludes cancelled orders', 'cash', 'ico-green') +
+      kpiCard('Amount Collected', ngn(k.totalCollectedPayments), 'Confirmed payments', 'check', 'ico-teal') +
+      kpiCard('Outstanding Payments', ngn(k.outstandingCustomerPayments), 'Pending customer invoices', 'alert', 'ico-amber') +
+      kpiCard('Operating Expenses', ngn(k.operatingExpenses), 'Fuel, repairs, office costs', 'receipt', 'ico-red') +
+      kpiCard('ServicePay Platform Fees', ngn(k.servicePayPlatformFees), 'Billed platform fees', 'tag', 'ico-purple') +
+      kpiCard('Estimated Net Profit', ngn(k.estimatedBusinessProfit), 'Collected − Expenses − Fees', 'chart', (k.estimatedBusinessProfit||0)>=0?'ico-green':'ico-red') +
+    '</div>' +
+    '<div class="charts-grid">' +
+      '<div class="card"><div class="card-head"><h3 class="card-title">Revenue Trends</h3></div>' + renderAreaTrendChart(ch.revenueTrends,'revenue','collected','#0B6E4F','#2563EB','Revenue','Collected') + '</div>' +
+      '<div class="card"><div class="card-head"><h3 class="card-title">Income vs Expenses</h3></div>' + renderLineBarChart(ch.incomeVsExpenses,['income','expenses','platformFees'],['#0B6E4F','#DC2626','#7C3AED'],['Income','Expenses','Platform Fees'],true) + '</div>' +
+    '</div>';
+}
+function exportFinancialCsv(){
+  const d = window._lastFinData;
+  if (!d) return;
+  const k = d.kpis || {};
+  const lines = [
+    'Metric,Value (NGN)',
+    'Total Delivery Revenue,' + (k.totalDeliveryRevenue||0),
+    'Amount Collected,' + (k.totalCollectedPayments||0),
+    'Outstanding Customer Payments,' + (k.outstandingCustomerPayments||0),
+    'Operating Expenses,' + (k.operatingExpenses||0),
+    'ServicePay Platform Fees,' + (k.servicePayPlatformFees||0),
+    'Estimated Net Profit,' + (k.estimatedBusinessProfit||0),
+    'Available Service Credit Balance,' + (k.availableServiceCreditBalance||0),
+  ];
+  const blob = new Blob([lines.join('\n')], { type:'text/csv' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'servicepay-partner-financial-report-' + DATE_RANGE + '.csv';
+  a.click();
+  toast('CSV financial report downloaded');
+}
+
+/* ==================== 10. REVENUE ==================== */
+async function renderRevenueView(){
+  const [payments, dash] = await Promise.all([api('/payments'), api('/dashboard' + dashQuery())]);
+  const k = dash.kpis || {};
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Revenue &amp; Confirmed Collections</h2><p class="page-sub">Detailed ledger of customer delivery payments recorded by your team</p></div>' +
+    '<button class="btn btn-out" onclick="openModule(\'All Orders\')">Confirm Order Payment</button></div>' +
+    '<div class="kpi-grid">' +
+      kpiCard('Delivery Revenue', ngn(k.totalDeliveryRevenue), 'Selected period', 'cash', 'ico-green') +
+      kpiCard('Total Collected', ngn(k.totalCollectedPayments), 'Confirmed payments', 'check', 'ico-teal') +
+      kpiCard('COD Collected', ngn(k.cashOnDeliveryCollections), 'Cash on delivery', 'wallet', 'ico-blue') +
+      kpiCard('Outstanding Invoices', ngn(k.outstandingCustomerPayments), 'Uncollected balance', 'alert', 'ico-amber') +
+    '</div>' +
+    '<div class="card"><div class="card-head"><h3 class="card-title">Payment Records (' + payments.length + ')</h3></div>' +
+      (payments.length ? '<div class="table-wrap"><table><thead><tr><th>Tracking ID</th><th>Amount</th><th>Method</th><th>Reference</th><th>Confirmed By</th><th>Date</th></tr></thead><tbody>' +
+        payments.map(p => '<tr><td><strong>' + esc(p.trackingNumber) + '</strong></td><td><strong>' + ngn(p.amountNgn) + '</strong></td><td>' + esc(p.paymentMethod) + '</td><td>' + esc(p.paymentReference||'—') + '</td><td>' + esc(p.confirmedByName||'—') + '</td><td>' + fmtDate(p.confirmedAt || p.createdAt) + '</td></tr>').join('') +
+      '</tbody></table></div><div class="mob-cards">' +
+        payments.map(p => '<div class="mob-order-card"><div class="mob-order-top"><strong>' + esc(p.trackingNumber) + '</strong><strong>' + ngn(p.amountNgn) + '</strong></div><div style="font-size:12px;color:var(--sp-muted);">' + esc(p.paymentMethod) + ' • ' + fmtDate(p.confirmedAt || p.createdAt) + '</div></div>').join('') +
+      '</div>' : '<div class="empty-state"><h4>No Payment Records Yet</h4><p>Confirmed order payments will appear here automatically.</p></div>') +
+    '</div>';
+}
+
+/* ==================== 11. EXPENSES ==================== */
+async function renderExpensesView(){
+  const rows = await api('/expenses');
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Operating Expenses (' + rows.length + ')</h2><p class="page-sub">Track fuel, maintenance, salaries, rent, and branch operating expenses</p></div>' +
+    '<button class="btn" onclick="openRecordExpenseModal()">+ Record Expense</button></div>' +
+    '<div class="card">' +
+      (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Title</th><th>Category</th><th>Amount</th><th>Recorded By</th><th>Date</th></tr></thead><tbody>' +
+        rows.map(e => '<tr><td><strong>' + esc(e.title) + '</strong></td><td>' + statusBadge(e.category) + '</td><td><strong>' + ngn(e.amountNgn) + '</strong></td><td>' + esc(e.recordedByName||'—') + '</td><td>' + fmtDate(e.expenseDate||e.createdAt) + '</td></tr>').join('') +
+      '</tbody></table></div><div class="mob-cards">' +
+        rows.map(e => '<div class="mob-order-card"><div class="mob-order-top"><strong>' + esc(e.title) + '</strong><strong>' + ngn(e.amountNgn) + '</strong></div><div style="font-size:12px;color:var(--sp-muted);">' + esc(e.category) + ' • ' + fmtDate(e.expenseDate||e.createdAt) + '</div></div>').join('') +
+      '</div>' : '<div class="empty-state"><h4>No Operating Expenses Recorded</h4><button class="btn" onclick="openRecordExpenseModal()">+ Record Expense</button></div>') +
+    '</div>';
+}
+function openRecordExpenseModal(){
+  openModal('Record Operating Expense',
+    '<label>Expense Title *</label><input id="exTitle" placeholder="e.g. Dispatch Bike Fuel"/>' +
+    '<label>Category</label><select id="exCat"><option value="FUEL">Fuel</option><option value="VEHICLE_MAINTENANCE">Vehicle Maintenance</option><option value="SALARY">Salary / Wages</option><option value="RENT">Office Rent</option><option value="PACKAGING">Packaging</option><option value="UTILITIES">Utilities</option><option value="OTHER">Other</option></select>' +
+    '<label>Amount (₦) *</label><input id="exAmt" type="number"/>' +
+    '<label>Notes</label><textarea id="exNotes" rows="2"></textarea>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitExpense()">Save Expense</button></div>'
+  );
+}
+async function submitExpense(){
+  try {
+    await api('/expenses', { method:'POST', body: JSON.stringify({ title: exTitle.value.trim(), category: exCat.value, amountNgn: Number(exAmt.value||0), notes: exNotes.value.trim() }) });
+    closeModal(); toast('Expense recorded'); openModule('Expenses');
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 12. SERVICE CREDITS ==================== */
+async function renderServiceCreditsView(){
+  const b = await api('/billing');
+  const ledger = b.ledger || [];
+  const fees = b.fees || [];
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">ServicePay Platform Service Credits</h2><p class="page-sub">Prepaid platform fee credits, free trial status, and fee deduction ledger</p></div></div>' +
+    '<div class="kpi-grid">' +
+      kpiCard('Available Credit Balance', ngn(b.availableServiceCreditBalance), 'Non-transferable platform credits', 'wallet', 'ico-green') +
+      kpiCard('Outstanding Platform Fees', ngn(b.outstandingPlatformFees), 'Pending settlement', 'alert', 'ico-amber') +
+      kpiCard('Free Trial Ends', b.trialEndsAt ? new Date(b.trialEndsAt).toLocaleDateString() : 'N/A', 'Current billing cycle', 'clock', 'ico-blue') +
+      kpiCard('Billing Model', String(b.config?.billingModel || 'PER_ORDER').replace(/_/g,' '), 'Fee: ' + ngn(b.config?.feeAmountNgn ?? 50), 'tag', 'ico-purple') +
+    '</div>' +
+    '<div class="card"><div class="card-head"><h3 class="card-title">Credit Ledger (' + ledger.length + ')</h3></div>' +
+      (ledger.length ? '<div class="table-wrap"><table><thead><tr><th>Type</th><th>Amount</th><th>Channel / Ref</th><th>Notes</th><th>Date</th></tr></thead><tbody>' +
+        ledger.map(l => '<tr><td>' + statusBadge(l.entryType) + '</td><td><strong>' + ngn(l.amountNgn) + '</strong></td><td>' + esc(l.paymentChannel||'—') + ' ' + esc(l.externalPaymentRef||'') + '</td><td>' + esc(l.notes||'—') + '</td><td>' + fmtDate(l.createdAt) + '</td></tr>').join('') +
+      '</tbody></table></div>' : '<div class="empty-state"><h4>No Credit Transactions Yet</h4><p>Contact ServicePay Head Office to top up your platform service credits.</p></div>') +
+    '</div>' +
+    '<div class="card"><div class="card-head"><h3 class="card-title">Platform Fee History (' + fees.length + ')</h3></div>' +
+      (fees.length ? '<div class="table-wrap"><table><thead><tr><th>Tracking</th><th>Fee</th><th>Status</th><th>Date</th></tr></thead><tbody>' +
+        fees.map(f => '<tr><td>' + esc(f.trackingNumber||'—') + '</td><td>' + ngn(f.feeAmountNgn) + '</td><td>' + statusBadge(f.status) + '</td><td>' + fmtDate(f.createdAt) + '</td></tr>').join('') +
+      '</tbody></table></div>' : '<div class="empty-state"><h4>No Platform Fees Billed Yet</h4></div>') +
+    '</div>';
+}
+
+/* ==================== 13. PRICING ==================== */
+async function renderPricingView(){
+  const rows = await api('/pricing');
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Custom Delivery Pricing (' + rows.length + ')</h2><p class="page-sub">Define local, interstate, weight-based, and express delivery tariffs</p></div>' +
+    '<button class="btn" onclick="openCreatePricingModal()">+ Configure Pricing Rule</button></div>' +
+    '<div class="card">' +
+      (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Rule Name</th><th>Type</th><th>Origin &rarr; Destination</th><th>Base Price</th><th>Per Kg</th><th>Status</th></tr></thead><tbody>' +
+        rows.map(p => '<tr><td><strong>' + esc(p.ruleName) + '</strong></td><td>' + esc(p.pricingType) + '</td><td>' + esc(p.originState||'Any') + ' &rarr; ' + esc(p.destinationState||'Any') + '</td><td><strong>' + ngn(p.basePriceNgn) + '</strong></td><td>' + ngn(p.perKgRateNgn||0) + '</td><td>' + statusBadge(p.isActive===false?'INACTIVE':'ACTIVE') + '</td></tr>').join('') +
+      '</tbody></table></div>' : '<div class="empty-state"><h4>No Custom Pricing Rules Configured</h4><p>Add your company pricing rules to auto-quote deliveries.</p><button class="btn" onclick="openCreatePricingModal()">+ Configure Pricing Rule</button></div>') +
+    '</div>';
+}
+function openCreatePricingModal(){
+  openModal('Configure Delivery Pricing Rule',
+    '<label>Rule Name *</label><input id="prRule" placeholder="e.g. Lagos Intra-City Standard"/>' +
+    '<label>Pricing Type</label><select id="prTypeSel"><option value="FLAT_LOCAL">Flat Local</option><option value="INTERSTATE">Interstate Route</option><option value="WEIGHT_BASED">Weight Based</option><option value="EXPRESS">Express</option></select>' +
+    '<div class="form-grid"><div><label>Origin State</label><input id="prOrig" value="' + esc(SESSION?.partner?.state||'') + '"/></div><div><label>Destination State</label><input id="prDest" value="' + esc(SESSION?.partner?.state||'') + '"/></div></div>' +
+    '<div class="form-grid"><div><label>Base Price (₦) *</label><input id="prBase" type="number" value="2500"/></div><div><label>Per Kg Add-on (₦)</label><input id="prKg" type="number" value="0"/></div></div>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitPricingRule()">Save Pricing Rule</button></div>'
+  );
+}
+async function submitPricingRule(){
+  try {
+    await api('/pricing', { method:'POST', body: JSON.stringify({ ruleName: prRule.value.trim(), pricingType: prTypeSel.value, originState: prOrig.value.trim(), destinationState: prDest.value.trim(), basePriceNgn: Number(prBase.value||0), perKgRateNgn: Number(prKg.value||0) }) });
+    closeModal(); toast('Pricing rule saved'); openModule('Pricing');
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 14. PRINTER SETTINGS ==================== */
+function renderPrinterSettingsView(){
   const p = getPrinterPrefs();
-  const r = await fetch(API_ROOT + '/portal/orders/' + id + '/receipt.' + kind + '?format=' + encodeURIComponent(fmt || p.paperSize || '80mm') + '&copies=' + (p.copies || 1), { headers: { Authorization: 'Bearer ' + TOKEN } });
-  const blob = await r.blob();
-  const url = URL.createObjectURL(blob);
-  window.open(url, '_blank');
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Physical Receipt Printer Settings</h2><p class="page-sub">Configure 58mm / 80mm thermal roll printers or A4 office printers across desktop and Android</p></div></div>' +
+    '<div class="card"><div class="form-grid">' +
+      '<div><label>Printer Type</label><select id="prType"><option value="THERMAL_BLUETOOTH"'+(p.printerType==='THERMAL_BLUETOOTH'?' selected':'')+'>Bluetooth Thermal Printer</option><option value="THERMAL_USB"'+(p.printerType==='THERMAL_USB'?' selected':'')+'>USB Thermal Printer</option><option value="WIFI_PRINTER"'+(p.printerType==='WIFI_PRINTER'?' selected':'')+'>Wi-Fi / Network Printer</option><option value="A4_OFFICE"'+(p.printerType==='A4_OFFICE'?' selected':'')+'>A4 Office Printer</option></select></div>' +
+      '<div><label>Paper Size / Receipt Format</label><select id="prSize"><option value="58mm"'+(p.paperSize==='58mm'?' selected':'')+'>58mm Thermal Roll</option><option value="80mm"'+(p.paperSize==='80mm'||!p.paperSize?' selected':'')+'>80mm Thermal Roll</option><option value="a4"'+(p.paperSize==='a4'?' selected':'')+'>A4 Full Page</option></select></div>' +
+      '<div><label>Number of Copies</label><input id="prCopies" type="number" min="1" max="5" value="' + (p.copies||1) + '"/></div>' +
+      '<div><label>Default Printer Name</label><input id="prName" value="' + esc(p.defaultPrinter||'') + '" placeholder="e.g. Xprinter XP-80C / Sunmi V2"/></div>' +
+    '</div>' +
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;"><button class="btn" onclick="savePrinterPrefs()">Save Printer Settings</button><button class="btn btn-dark" onclick="runTestPrint()">Test Print Receipt</button></div></div>';
+}
+function savePrinterPrefs(){
+  const prefs = { printerType: prType.value, paperSize: prSize.value, copies: Number(prCopies.value||1), defaultPrinter: prName.value.trim() };
+  localStorage.setItem(PRINTER_KEY, JSON.stringify(prefs));
+  toast('Printer settings saved (' + prefs.paperSize.toUpperCase() + ')');
+}
+function runTestPrint(){
+  const p = getPrinterPrefs();
+  const w = window.open('', '_blank', 'width=420,height=600');
+  w.document.write('<html><head><title>Test Print</title><style>@page{size:' + (p.paperSize==='a4'?'A4':(p.paperSize||'80mm')+' auto') + ';margin:2mm;}body{font-family:monospace;color:#000;background:#fff;padding:6px;}</style></head><body><h3>' + esc(SESSION.partner.companyName) + '</h3><div>ServicePay Logistics Partner Network</div><hr/><div>TEST PRINT OK</div><div>Format: ' + (p.paperSize||'80mm').toUpperCase() + '</div><div>Printer: ' + esc(p.defaultPrinter||p.printerType||'System Print') + '</div><div>Date: ' + new Date().toLocaleString() + '</div><hr/><div>Powered by ServicePay Technology</div><script>window.onload=function(){window.print();};<\/script></body></html>');
+  w.document.close();
 }
 
-function shareWa(code, amount, status) {
+/* ==================== 15. COMPLAINTS ==================== */
+async function renderComplaintsView(){
+  const rows = await api('/complaints');
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Customer Complaints (' + rows.length + ')</h2><p class="page-sub">Track, investigate, and resolve delivery complaints with full audit history</p></div>' +
+    '<button class="btn" onclick="openLogComplaintModal()">+ Log Complaint</button></div>' +
+    '<div class="card">' +
+      (rows.length ? '<div class="table-wrap"><table><thead><tr><th>Reference</th><th>Tracking</th><th>Customer</th><th>Category</th><th>Status</th><th>Action</th></tr></thead><tbody>' +
+        rows.map(c => '<tr><td><strong>' + esc(c.complaintReference) + '</strong></td><td>' + esc(c.trackingNumber||'—') + '</td><td>' + esc(c.customerName) + '</td><td>' + esc(c.category) + '</td><td>' + statusBadge(c.status) + '</td><td>' +
+          (c.status!=='RESOLVED' ? '<button class="btn btn-xs" onclick="resolveComplaint(\''+c._id+'\')">Mark Resolved</button>' : '<span style="font-size:11.5px;color:var(--sp-muted);">Resolved</span>') +
+        '</td></tr>').join('') +
+      '</tbody></table></div>' : '<div class="empty-state"><h4>No Complaints Logged</h4><p>All customer complaints and resolutions will appear here.</p></div>') +
+    '</div>';
+}
+function openLogComplaintModal(){
+  openModal('Log Customer Complaint',
+    '<label>Customer Name *</label><input id="cmName"/>' +
+    '<label>Customer Phone</label><input id="cmPhone"/>' +
+    '<label>Tracking Number</label><input id="cmTrack"/>' +
+    '<label>Category</label><select id="cmCat"><option value="DELAYED_DELIVERY">Delayed Delivery</option><option value="DAMAGED_PACKAGE">Damaged Package</option><option value="MISSING_ITEM">Missing Item</option><option value="RIDER_CONDUCT">Rider Conduct</option><option value="BILLING">Billing</option><option value="OTHER">Other</option></select>' +
+    '<label>Description *</label><textarea id="cmDesc" rows="3"></textarea>' +
+    '<div class="modal-foot"><button class="btn btn-out" onclick="closeModal()">Cancel</button><button class="btn" onclick="submitComplaint()">Log Complaint</button></div>'
+  );
+}
+async function submitComplaint(){
+  try {
+    await api('/complaints', { method:'POST', body: JSON.stringify({ customerName: cmName.value.trim(), customerPhone: cmPhone.value.trim(), trackingNumber: cmTrack.value.trim(), category: cmCat.value, description: cmDesc.value.trim() }) });
+    closeModal(); toast('Complaint logged'); openModule('Complaints');
+  } catch (e) { toast(e.message, true); }
+}
+async function resolveComplaint(id){
+  try {
+    await api('/complaints/' + id, { method:'PATCH', body: JSON.stringify({ status: 'RESOLVED', resolutionNotes: 'Resolved via Partner Portal' }) });
+    toast('Complaint marked resolved'); openModule('Complaints');
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 16. NOTIFICATIONS ==================== */
+async function renderNotificationsView(){
+  const rows = await api('/notifications');
+  const unread = rows.filter(n => !n.readAt).length;
+  updateUnreadBadge(unread);
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Notifications (' + rows.length + ')</h2><p class="page-sub">Operational alerts, security updates, and Head Office messages</p></div>' +
+    (unread > 0 ? '<button class="btn btn-out" onclick="markAllNotifsRead()">Mark All Read</button>' : '') + '</div>' +
+    '<div class="card">' +
+      (rows.length ? rows.map(n => '<div style="padding:12px 0;border-bottom:1px solid var(--sp-border);display:flex;justify-content:space-between;gap:10px;align-items:flex-start;"><div><strong>' + esc(n.title) + '</strong> ' + (!n.readAt ? '<span class="badge b-green">NEW</span>' : '') + '<div style="font-size:12.8px;color:var(--sp-muted);margin-top:3px;">' + esc(n.message) + '</div></div><span style="font-size:11.5px;color:var(--sp-muted);white-space:nowrap;">' + fmtDate(n.createdAt) + '</span></div>').join('')
+      : '<div class="empty-state"><h4>No Notifications</h4><p>You are all caught up.</p></div>') +
+    '</div>';
+}
+async function markAllNotifsRead(){
+  try { await api('/notifications/mark-read', { method:'POST' }); toast('All notifications marked as read'); openModule('Notifications'); }
+  catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 17. COMPANY SETTINGS ==================== */
+function renderCompanySettingsView(){
+  const p = SESSION.partner || {};
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">Company Settings &amp; Security</h2><p class="page-sub">Manage your partner profile, public online booking page, and account password</p></div></div>' +
+    '<div class="card"><div class="card-head"><h3 class="card-title">Company Identity &amp; Public Booking</h3></div>' +
+      '<p style="font-size:13px;margin-top:0;"><strong>' + esc(p.companyName) + '</strong> • Partner ID: <strong>' + esc(p.partnerId) + '</strong> • Status: ' + statusBadge(p.status) + '</p>' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:16px;"><span style="font-size:12.5px;color:var(--sp-muted);">Public Booking Link:</span><a target="_blank" href="/logistics/' + esc(p.slug) + '"><strong>' + esc(getBookingUrl()) + '</strong></a><button class="btn btn-xs btn-out" onclick="copyBookingLink()">Copy</button><button class="btn btn-xs" onclick="shareBookingLink()">Share</button></div>' +
+      '<div class="form-grid">' +
+        '<div><label>Support Phone</label><input id="csPhone" value="' + esc(p.supportPhone||'') + '"/></div>' +
+        '<div><label>Office Address</label><input id="csAddr" value="' + esc(p.officeAddress||'') + '"/></div>' +
+        '<div><label>Company Logo URL</label><input id="csLogo" value="' + esc(p.companyLogoUrl||'') + '"/></div>' +
+        '<div><label>Coverage Areas (comma separated)</label><input id="csCov" value="' + esc((p.coverageAreas||[]).join(', ')) + '"/></div>' +
+      '</div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;"><button class="btn" onclick="saveCompanySettings()">Save Company Settings</button><button class="btn btn-out" onclick="showForcePasswordChange(true)">Change My Password</button></div>' +
+    '</div>';
+}
+async function saveCompanySettings(){
+  try {
+    const updated = await api('/company-settings', { method:'PATCH', body: JSON.stringify({
+      supportPhone: csPhone.value.trim(),
+      officeAddress: csAddr.value.trim(),
+      companyLogoUrl: csLogo.value.trim(),
+      coverageAreas: csCov.value.split(',').map(s=>s.trim()).filter(Boolean),
+    }) });
+    SESSION.partner = updated;
+    toast('Company settings saved');
+    bootPortal();
+  } catch (e) { toast(e.message, true); }
+}
+
+/* ==================== 18. SUPPORT ==================== */
+function renderSupportView(){
+  document.getElementById('content').innerHTML =
+    '<div class="page-head"><div><h2 class="page-title">ServicePay Partner Support</h2><p class="page-sub">Direct Head Office assistance for your logistics business</p></div></div>' +
+    '<div class="charts-grid">' +
+      '<div class="card"><h3 class="card-title">Head Office Partner Desk</h3><p style="font-size:13px;color:var(--sp-muted);line-height:1.55;">Contact ServicePay Head Office Support for service credit top-ups, custom billing configuration, branch expansion, interstate onboarding, or thermal printer assistance.</p>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="btn" onclick="openModule(\'Complaints\')">Log Support / Complaint Ticket</button><button class="btn btn-out" onclick="openModule(\'Service Credits\')">View Billing &amp; Credits</button></div></div>' +
+      '<div class="card"><h3 class="card-title">Account Summary</h3><p style="font-size:13px;color:var(--sp-muted);line-height:1.7;">Company: <strong>' + esc(SESSION.partner.companyName) + '</strong><br/>Partner ID: <strong>' + esc(SESSION.partner.partnerId) + '</strong><br/>Logged-in User: <strong>' + esc(SESSION.member.fullName) + '</strong> (' + esc(fmtRole(SESSION.member.role)) + ')<br/>Public Booking URL: <a target="_blank" href="/logistics/' + esc(SESSION.partner.slug) + '">' + esc(getBookingUrl()) + '</a></p></div>' +
+    '</div>';
+}
+
+/* ==================== RECEIPT & SHARE HELPERS ==================== */
+async function openReceipt(id, kind, fmt){
+  try {
+    const p = getPrinterPrefs();
+    const r = await fetch(API_ROOT + '/portal/orders/' + id + '/receipt.' + kind + '?format=' + encodeURIComponent(fmt || p.paperSize || '80mm') + '&copies=' + (p.copies || 1), { headers: { Authorization: 'Bearer ' + TOKEN } });
+    if (!r.ok) throw new Error('Unable to generate receipt');
+    const blob = await r.blob();
+    window.open(URL.createObjectURL(blob), '_blank');
+  } catch (e) { toast(e.message, true); }
+}
+function shareWa(code, amount, status){
   const txt = encodeURIComponent(SESSION.partner.companyName + '\nTracking: ' + code + '\nStatus: ' + status + '\nAmount: NGN ' + amount + '\nTrack: https://servicepay.ng/track?code=' + encodeURIComponent(code) + '\nPowered by ServicePay Technology');
   window.open('https://wa.me/?text=' + txt, '_blank');
 }
-
-function copyTrack(code) {
+function copyTrack(code){
   const u = 'https://servicepay.ng/track?code=' + encodeURIComponent(code);
-  navigator.clipboard && navigator.clipboard.writeText(u).then(() => alert('Tracking link copied: ' + u));
+  if (navigator.clipboard) navigator.clipboard.writeText(u).then(() => toast('Tracking link copied!'));
+  else prompt('Copy tracking link:', u);
 }
 
+window.addEventListener('online', () => { renderOfflineBar(); toast('Connection restored'); });
 if (TOKEN) bootPortal();
-
-    window.shareReceipt = async function(tracking, orderId) {
-    const trackUrl = "https://servicepay.ng/track?code=" + encodeURIComponent(tracking);
-    const text = "ServicePay Logistics Receipt — Track delivery " + tracking + ": " + trackUrl;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: "Delivery Receipt " + tracking, text, url: trackUrl });
-        return;
-      }
-    } catch (e) {
-      if (e && e.name === "AbortError") return;
-    }
-    try {
-      await navigator.clipboard.writeText(text);
-      alert("Receipt tracking link copied to clipboard:\n" + trackUrl);
-    } catch (e) {
-      prompt("Copy receipt tracking link:", trackUrl);
-    }
-    };
-    
 </script>
 </body>
 </html>
