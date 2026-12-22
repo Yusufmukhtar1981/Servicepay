@@ -91,14 +91,21 @@ async function getDashboardSummary(req) {
   };
   const riderFilter = riderService.buildRiderScopeFilter(req);
 
-  const [orders, expenses, riders, openComplaints, recentOrders, identity] = await Promise.all([
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const todayEnd = new Date();
+  todayEnd.setHours(23, 59, 59, 999);
+  const todayDeliveryFilter = buildDeliveryTerritoryFilter(req, { createdAt: { $gte: todayStart, $lte: todayEnd } });
+
+  const [orders, todayDeliveriesCount, expenses, riders, openComplaints, recentOrders, identity] = await Promise.all([
     Delivery.find(deliveryFilter)
       .select(
-        "trackingNumber orderSource deliveryScope status paymentStatus paymentMethod deliveryFee pricingType riderCommissionAmount riderCommissionValue riderCommissionPercentageConfigured servicepayProfit assignedRiderId riderName pickupState deliveryState branchId officeId officeSnapshot managerSnapshot createdAt deliveredAt"
+        "trackingNumber senderName senderPhone receiverName receiverPhone orderSource deliveryScope status paymentStatus paymentMethod deliveryFee pricingType riderCommissionAmount riderCommissionValue riderCommissionPercentageConfigured servicepayProfit assignedRiderId riderName pickupState deliveryState branchId officeId officeSnapshot managerSnapshot createdAt deliveredAt"
       )
       .lean(),
+    Delivery.countDocuments(todayDeliveryFilter),
     DeliveryExpense.find(expenseFilter).lean(),
-    User.find(riderFilter).select("_id fullName name status isAvailable isOnline state branchId deliveryOfficeId").lean(),
+    User.find(riderFilter).select("_id fullName name status availabilityStatus isAvailable isOnline state branchId deliveryOfficeId").lean(),
     DeliveryComplaint.countDocuments({
       ...buildTerritorySubFilter(req),
       status: { $in: ["OPEN", "IN_REVIEW", "ESCALATED"] },
@@ -106,7 +113,7 @@ async function getDashboardSummary(req) {
     Delivery.find(deliveryFilter)
       .sort({ createdAt: -1 })
       .limit(12)
-      .select("trackingNumber senderName receiverName pickupState deliveryState status paymentStatus paymentMethod orderSource deliveryScope deliveryFee riderName officeSnapshot managerSnapshot createdAt")
+      .select("trackingNumber senderName senderPhone receiverName receiverPhone pickupAddress deliveryAddress pickupState deliveryState status paymentStatus paymentMethod orderSource deliveryScope deliveryFee riderName officeSnapshot managerSnapshot createdAt")
       .lean(),
     officeService.getAuthenticatedManagerAndOffice(req),
   ]);
@@ -117,6 +124,12 @@ async function getDashboardSummary(req) {
   };
   let onlineOrders = 0;
   let offlineOrders = 0;
+  let onlineRevenue = 0;
+  let offlineRevenue = 0;
+  let localCount = 0;
+  let interstateCount = 0;
+  let localRevenue = 0;
+  let interstateRevenue = 0;
   let totalRevenue = 0;
   let collectedPayments = 0;
   let outstandingPayments = 0;
@@ -125,6 +138,8 @@ async function getDashboardSummary(req) {
   let companyEarnings = 0;
   const byPaymentMethod = { CASH: 0, POS: 0, BANK_TRANSFER: 0, WALLET: 0 };
   const dailyMap = new Map();
+  const uniqueCustomerKeys = new Set();
+  const riderPerfMap = new Map();
   let overdueUnassigned = 0;
   let unconfirmedOfflinePayments = 0;
   const nowMs = Date.now();
@@ -134,22 +149,44 @@ async function getDashboardSummary(req) {
     if (Object.prototype.hasOwnProperty.call(statusCounts, st)) statusCounts[st] += 1;
 
     const src = String(o.orderSource || (o.counter ? "OFFLINE_OFFICE" : "ONLINE_APP")).toUpperCase();
-    if (src === "ONLINE_APP") onlineOrders += 1;
-    else offlineOrders += 1;
-
     const fee = Number(o.deliveryFee || 0);
+    if (src === "ONLINE_APP") {
+      onlineOrders += 1;
+      if (st !== "CANCELLED") onlineRevenue += fee;
+    } else {
+      offlineOrders += 1;
+      if (st !== "CANCELLED") offlineRevenue += fee;
+    }
+
+    const isInterstate =
+      String(o.deliveryScope || "").toUpperCase() === "INTERSTATE" ||
+      (o.pickupState && o.deliveryState && normalizeState(o.pickupState) !== normalizeState(o.deliveryState));
+    if (isInterstate) {
+      interstateCount += 1;
+      if (st !== "CANCELLED") interstateRevenue += fee;
+    } else {
+      localCount += 1;
+      if (st !== "CANCELLED") localRevenue += fee;
+    }
+
+    const cKey = String(o.senderPhone || o.senderName || "").trim().toLowerCase();
+    if (cKey) uniqueCustomerKeys.add(cKey);
+    const rKey = String(o.receiverPhone || o.receiverName || "").trim().toLowerCase();
+    if (rKey) uniqueCustomerKeys.add(rKey);
+
     const payStatus = String(o.paymentStatus || "UNPAID").toUpperCase();
     const payMethod = String(o.paymentMethod || o.counter?.payment?.method || "WALLET").toUpperCase();
 
+    let orderRiderShare = 0;
     if (st !== "CANCELLED") totalRevenue += fee;
     if (payStatus === "PAID") {
       collectedPayments += fee;
       if (Object.prototype.hasOwnProperty.call(byPaymentMethod, payMethod)) {
         byPaymentMethod[payMethod] += fee;
       }
-      const rShare = riderShareForOrder(o);
-      riderEarnings += rShare;
-      companyEarnings += Math.max(0, fee - rShare);
+      orderRiderShare = riderShareForOrder(o);
+      riderEarnings += orderRiderShare;
+      companyEarnings += Math.max(0, fee - orderRiderShare);
     } else if (payStatus === "REFUNDED") {
       refundedAmount += fee;
     } else if (st !== "CANCELLED") {
@@ -157,15 +194,27 @@ async function getDashboardSummary(req) {
       if (src !== "ONLINE_APP") unconfirmedOfflinePayments += 1;
     }
 
+    if (o.assignedRiderId) {
+      const rid = String(o.assignedRiderId);
+      const rp = riderPerfMap.get(rid) || { riderId: rid, riderName: o.riderName || "Rider", totalAssigned: 0, delivered: 0, failed: 0, earned: 0 };
+      rp.totalAssigned += 1;
+      if (st === "DELIVERED") rp.delivered += 1;
+      if (st === "FAILED") rp.failed += 1;
+      rp.earned = roundMoney(rp.earned + orderRiderShare);
+      riderPerfMap.set(rid, rp);
+    }
+
     if (st === "PENDING" && !o.assignedRiderId && o.createdAt && nowMs - new Date(o.createdAt).getTime() > 30 * 60 * 1000) {
       overdueUnassigned += 1;
     }
 
     const dayKey = new Date(o.createdAt || Date.now()).toISOString().slice(0, 10);
-    const bucket = dailyMap.get(dayKey) || { date: dayKey, orders: 0, delivered: 0, revenue: 0 };
+    const bucket = dailyMap.get(dayKey) || { date: dayKey, orders: 0, delivered: 0, failed: 0, revenue: 0, collected: 0, expenses: 0 };
     bucket.orders += 1;
     if (st === "DELIVERED") bucket.delivered += 1;
-    if (payStatus === "PAID") bucket.revenue = roundMoney(bucket.revenue + fee);
+    if (st === "FAILED" || st === "RETURNED") bucket.failed += 1;
+    if (st !== "CANCELLED") bucket.revenue = roundMoney(bucket.revenue + fee);
+    if (payStatus === "PAID") bucket.collected = roundMoney(bucket.collected + fee);
     dailyMap.set(dayKey, bucket);
   }
 
@@ -177,12 +226,44 @@ async function getDashboardSummary(req) {
     if (e.category === "FUEL") fuelExpenses += amt;
     else if (e.category === "MAINTENANCE") maintenanceExpenses += amt;
     else otherExpenses += amt;
+    const dayKey = new Date(e.incurredAt || e.createdAt || Date.now()).toISOString().slice(0, 10);
+    const bucket = dailyMap.get(dayKey) || { date: dayKey, orders: 0, delivered: 0, failed: 0, revenue: 0, collected: 0, expenses: 0 };
+    bucket.expenses = roundMoney(bucket.expenses + amt);
+    dailyMap.set(dayKey, bucket);
   }
   const totalExpenses = roundMoney(fuelExpenses + maintenanceExpenses + otherExpenses);
   const netProfit = roundMoney(companyEarnings - totalExpenses);
 
-  const activeRiders = riders.filter((r) => String(r.status || "ACTIVE").toUpperCase() === "ACTIVE" && (r.isAvailable || r.isOnline)).length;
+  const onlineRiders = riders.filter((r) => {
+    const st = String(r.status || "ACTIVE").toUpperCase();
+    const av = String(r.availabilityStatus || "").toUpperCase();
+    return st === "ACTIVE" && (av === "ONLINE" || av === "BUSY" || r.isOnline || r.isAvailable);
+  }).length;
+  const availableRiders = riders.filter((r) => {
+    const st = String(r.status || "ACTIVE").toUpperCase();
+    const av = String(r.availabilityStatus || "").toUpperCase();
+    return st === "ACTIVE" && (av === "ONLINE" || (!av && r.isAvailable));
+  }).length;
+  const activeRiders = onlineRiders;
   const inactiveRiders = Math.max(0, riders.length - activeRiders);
+
+  for (const r of riders) {
+    const rid = String(r._id);
+    if (!riderPerfMap.has(rid)) {
+      riderPerfMap.set(rid, {
+        riderId: rid,
+        riderName: r.fullName || r.name || "Rider",
+        totalAssigned: 0,
+        delivered: 0,
+        failed: 0,
+        earned: 0,
+      });
+    } else if (r.fullName || r.name) {
+      riderPerfMap.get(rid).riderName = r.fullName || r.name;
+    }
+  }
+  const sortedDaily = [...dailyMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+  const riderPerformance = [...riderPerfMap.values()].sort((a, b) => b.delivered - a.delivered || b.totalAssigned - a.totalAssigned);
 
   const alerts = [];
   if (overdueUnassigned > 0) {
@@ -207,12 +288,16 @@ async function getDashboardSummary(req) {
     commissionControl: commissionControl.status(),
     kpis: {
       totalDeliveries: orders.length,
+      todayDeliveries: todayDeliveriesCount,
       onlineOrders,
       offlineOrders,
       statusCounts,
       activeRiders,
+      onlineRiders,
+      availableRiders,
       inactiveRiders,
       totalRiders: riders.length,
+      totalCustomers: uniqueCustomerKeys.size,
       totalRevenue: roundMoney(totalRevenue),
       collectedPayments: roundMoney(collectedPayments),
       outstandingPayments: roundMoney(outstandingPayments),
@@ -231,7 +316,26 @@ async function getDashboardSummary(req) {
         WALLET: roundMoney(byPaymentMethod.WALLET),
       },
     },
-    chartSeries: [...dailyMap.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    chartSeries: sortedDaily,
+    charts: {
+      deliveryPerformance: sortedDaily.map((d) => ({ date: d.date, orders: d.orders, delivered: d.delivered, failed: d.failed })),
+      revenueTrends: sortedDaily.map((d) => ({ date: d.date, revenue: d.revenue, collected: d.collected })),
+      statusDistribution: statusCounts,
+      onlineVsOffline: {
+        onlineCount: onlineOrders,
+        offlineCount: offlineOrders,
+        onlineRevenue: roundMoney(onlineRevenue),
+        offlineRevenue: roundMoney(offlineRevenue),
+      },
+      revenueVsExpenses: sortedDaily.map((d) => ({ date: d.date, revenue: d.collected, expenses: d.expenses, netRevenue: roundMoney(d.collected - d.expenses) })),
+      riderPerformance,
+      localVsInterstate: {
+        localCount,
+        interstateCount,
+        localRevenue: roundMoney(localRevenue),
+        interstateRevenue: roundMoney(interstateRevenue),
+      },
+    },
     recentOrders,
     alerts,
   };
@@ -257,6 +361,10 @@ async function listOrders(req) {
       { senderPhone: q },
       { receiverName: q },
       { receiverPhone: q },
+      { pickupAddress: q },
+      { deliveryAddress: q },
+      { pickupState: q },
+      { deliveryState: q },
       { packageName: q },
       { riderName: q },
     ];
@@ -1882,6 +1990,65 @@ async function listAuditLogs(req) {
     .lean();
 }
 
+async function listOfficeCustomers(req) {
+  const filter = buildDeliveryTerritoryFilter(req);
+  const search = cleanText(req.query?.search, 100).toLowerCase();
+  const orders = await Delivery.find(filter)
+    .select("senderName senderPhone receiverName receiverPhone deliveryFee paymentStatus status createdAt")
+    .sort({ createdAt: -1 })
+    .limit(1000)
+    .lean();
+
+  const map = new Map();
+  for (const o of orders) {
+    const key = String(o.senderPhone || o.senderName || "").trim().toLowerCase();
+    if (!key) continue;
+    const rec = map.get(key) || {
+      name: o.senderName || "Walk-in Customer",
+      phone: o.senderPhone || "",
+      totalOrders: 0,
+      completedOrders: 0,
+      totalSpent: 0,
+      outstandingBalance: 0,
+      lastOrderAt: o.createdAt || null,
+    };
+    rec.totalOrders += 1;
+    if (String(o.status || "").toUpperCase() === "DELIVERED") rec.completedOrders += 1;
+    const fee = Number(o.deliveryFee || 0);
+    if (String(o.status || "").toUpperCase() !== "CANCELLED") {
+      rec.totalSpent = roundMoney(rec.totalSpent + fee);
+      if (String(o.paymentStatus || "").toUpperCase() !== "PAID") {
+        rec.outstandingBalance = roundMoney(rec.outstandingBalance + fee);
+      }
+    }
+    map.set(key, rec);
+  }
+  let rows = [...map.values()];
+  if (search) {
+    rows = rows.filter((c) => c.name.toLowerCase().includes(search) || c.phone.toLowerCase().includes(search));
+  }
+  return rows.sort((a, b) => b.totalOrders - a.totalOrders);
+}
+
+async function listOfficeEmployees(req) {
+  const ctx = getTerritoryContext(req);
+  const filter = { role: { $in: ["DELIVERY_MANAGER", "BRANCH_MANAGER", "STAFF"] } };
+  if (ctx.isHeadOffice) {
+    if (ctx.officeId && mongoose.isValidObjectId(ctx.officeId)) {
+      filter.deliveryOfficeId = new mongoose.Types.ObjectId(ctx.officeId);
+    }
+  } else if (ctx.assignedOfficeId && mongoose.isValidObjectId(ctx.assignedOfficeId)) {
+    filter.deliveryOfficeId = new mongoose.Types.ObjectId(ctx.assignedOfficeId);
+  } else {
+    return [];
+  }
+  return User.find(filter)
+    .select("_id fullName name email phone role status managerCode state lga deliveryOfficeId branchId createdAt")
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .lean();
+}
+
 async function listAvailableBranches(req) {
   const ctx = getTerritoryContext(req);
   const filter = { status: "ACTIVE" };
@@ -1942,4 +2109,6 @@ module.exports = {
   getOfficePerformanceComparison: officeService.getOfficePerformanceComparison,
   listAuditLogs,
   listAvailableBranches,
+  listOfficeCustomers,
+  listOfficeEmployees,
 };
