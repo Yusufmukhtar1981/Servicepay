@@ -4,7 +4,7 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/user.model");
 const { passwordLoginIdentifier } = require("../services/passwordLoginIdentifier.service");
-const { createCustomerRefreshSession, classifyDevice } = require("../services/customerRefreshSession.service");
+const { createCustomerRefreshSession } = require("../services/customerRefreshSession.service");
 const AppSettings = require("../models/appSettings.model");
 const AccountRestriction = require("../models/accountRestriction.model");
 const FintechWatchlist = require("../models/fintechWatchlist.model");
@@ -383,23 +383,12 @@ const recordLoginSecurityEvent = async (req, {
       // Failed and revoked sessions remain actionable by default.
       workflowStatus: outcome === "SUCCESS" ? "RESOLVED" : "OPEN",
     });
-    if (user?.role === "CUSTOMER" && outcome === "FAILED") {
-      const elevated = failures >= 4;
-      await createInAppNotification({
-        userId: user._id, type: "SECURITY", category: "SECURITY", action: "SECURITY",
-        title: elevated ? "Repeated sign-in attempts" : "Unsuccessful sign-in attempt",
-        message: elevated ? "Several attempts to sign in to your account failed. Review your security activity if this was not you."
-          : "A sign-in attempt did not complete. If this was not you, review your security activity.",
-        dedupeKey: `security:${user._id}:login:${elevated ? "repeated" : "failed"}:${Math.floor(Date.now() / 900000)}`,
-      });
-    }
   } catch (error) {
     console.error("LOGIN SECURITY EVENT ERROR:", error.message);
   }
 };
 
-const loginIsRestricted = exports.loginIsRestricted = async (user) => {
-  if (user.role === "CUSTOMER" && user.customerLoginLockedUntil > new Date()) return true;
+const loginIsRestricted = async (user) => {
   const identifiers = [
     String(user._id || "").toLowerCase(),
     String(user.phone || "").trim().toLowerCase(),
@@ -1002,18 +991,12 @@ fullName: cleanFullName,
       registrationSession = null;
     }
 
-    // Queue asynchronous dual virtual account provisioning (Paystack Wema Bank + SecureWaveNG)
-    // without delaying customer registration, login, or dashboard loading.
     try {
-      const dualProvisioning = require("../services/dualVirtualAccountProvisioning.service");
-      dualProvisioning.queueDualProvisioningForCustomer(user._id, {
-        source: "REGISTRATION",
-      });
-    } catch (_) {
-      // Never block customer registration if background queueing fails.
-    }
+        const dualProvisioning = require("../services/dualVirtualAccountProvisioning.service");
+        dualProvisioning.queueDualProvisioningForCustomer(user._id, { source: "REGISTRATION" });
+      } catch (_) {}
 
-    return res.status(201).json({
+        return res.status(201).json({
       success: true,
       message:
         "Account created successfully.",
@@ -1115,7 +1098,7 @@ exports.loginUser = async (
      * We must explicitly request it with +password.
      */
     const matches = identity ? await User.find(identity.filter)
-      .select("+password +authTokenVersion +customerLoginLockedUntil +customerEmailFactorEnabled")
+      .select("+password +authTokenVersion")
       .limit(2) : [];
     const user = matches.length === 1 ? matches[0] : null;
 
@@ -1320,25 +1303,13 @@ exports.loginUser = async (
       });
     }
 
-    if (user.role === "CUSTOMER" && user.customerEmailFactorEnabled === true) {
-      const factor = require("../services/customerEmailFactor.service");
-      const challenge = await factor.start(user._id, "SIGN_IN", {
-        restricted: loginIsRestricted, expectedVersion: Number(user.authTokenVersion || 0),
-      });
-      res.set("Cache-Control", "no-store");
-      return res.status(428).json({ success: false, code: "LOGIN_EMAIL_OTP_REQUIRED",
-        message: "Enter the code sent to your verified email to sign in. Update ServicePay if no code entry screen appears.",
-        ...challenge });
-    }
-
     // Independent reads/writes after all eligibility checks: do not bypass
     // audit persistence or tenant membership validation to shorten login.
-    const [, session, schoolMemberships] = await Promise.all([
+    const [, refreshToken, schoolMemberships] = await Promise.all([
       recordLoginSecurityEvent(req, {
         user, identifier: cleanLoginValue, outcome: "SUCCESS",
       }),
-      createCustomerRefreshSession({ restricted: loginIsRestricted })
-        .issuePair(user, { deviceLabel: classifyDevice(req.headers["user-agent"]) }),
+      createCustomerRefreshSession({ restricted: loginIsRestricted }).issue(user),
       activeEduPaySchoolMemberships(user._id),
     ]);
     const schoolMembership =
@@ -1347,17 +1318,13 @@ exports.loginUser = async (
       success: true,
       message:
         "Login successful.",
-      token: session?.token ?? generateToken(user._id, user.authTokenVersion),
-      ...(session ? { refreshToken: session.refreshToken } : {}),
+      token: generateToken(user._id, user.authTokenVersion),
+      ...(refreshToken ? { refreshToken } : {}),
       user: formatUser(user),
       schoolMembership,
       schoolMemberships,
     });
   } catch (error) {
-    if (String(error.code || "").startsWith("LOGIN_EMAIL_") || error.code === "LOGIN_VERIFIED_EMAIL_REQUIRED") {
-      res.set("Cache-Control", "no-store");
-      return res.status(error.statusCode || 503).json({ success: false, code: error.code, message: error.message });
-    }
     console.error(
       "Login error:",
       error
@@ -1369,28 +1336,6 @@ exports.loginUser = async (
         "Unable to sign in at the moment.",
       error: error.message,
     });
-  }
-};
-
-exports.verifyCustomerEmailSignIn = async (req, res) => {
-  const factor = require("../services/customerEmailFactor.service");
-  res.set("Cache-Control", "no-store");
-  try {
-    const { user } = await factor.verify(req.body?.challenge, req.body?.code, ["SIGN_IN"],
-      { restricted: loginIsRestricted });
-    const [session, schoolMemberships] = await Promise.all([
-      createCustomerRefreshSession({ restricted: loginIsRestricted }).issuePair(user, {
-        emailOtp: true, deviceLabel: classifyDevice(req.headers["user-agent"]),
-      }),
-      activeEduPaySchoolMemberships(user._id),
-    ]);
-    await recordLoginSecurityEvent(req, { user, identifier: String(user._id), outcome: "SUCCESS" });
-    return res.json({ success: true, ...session, user: formatUser(user), schoolMemberships,
-      schoolMembership: schoolMemberships.length === 1 ? schoolMemberships[0] : null });
-  } catch (error) {
-    return res.status(error.statusCode || 503).json({ success: false,
-      code: error.code || "LOGIN_EMAIL_UNAVAILABLE",
-      message: error.statusCode ? error.message : "Email verification is temporarily unavailable." });
   }
 };
 
@@ -1831,7 +1776,7 @@ exports.changePassword = async (
       user._id,
       { $inc: { authTokenVersion: 1 } },
       { new: true }
-    ).select("+authTokenVersion +customerEmailFactorEnabled");
+    ).select("+authTokenVersion");
     await createInAppNotification({
       userId: user._id,
       title: "Password changed",
@@ -1844,17 +1789,12 @@ exports.changePassword = async (
       action: "SECURITY",
       dedupeKey: `security:${user._id}:password:${user.passwordChangedAt.toISOString()}`,
     }).catch(() => null);
-    if (user.role === "CUSTOMER") {
-      await require("../services/customerSecurity.service").recordChange(user._id, "PASSWORD_CHANGED");
-    }
 
     return res.status(200).json({
       success: true,
       message:
         "Password changed successfully.",
-      ...(versionedUser.role === "CUSTOMER" && versionedUser.customerEmailFactorEnabled === true
-        ? { requiresSignIn: true }
-        : { token: generateToken(user._id, versionedUser.authTokenVersion) }),
+      token: generateToken(user._id, versionedUser.authTokenVersion),
     });
   } catch (error) {
     console.error(
@@ -2269,7 +2209,7 @@ exports.resetPassword = async (req, res) => {
       $inc: { authTokenVersion: 1 },
       $unset: { passwordResetToken: 1, passwordResetExpires: 1, customerRefreshSessions: 1,
         accountRecoveryState: 1 },
-    }, { returnDocument: "after" }).select("+authTokenVersion +customerEmailFactorEnabled");
+    }, { returnDocument: "after" }).select("+authTokenVersion");
     if (!versionedUser) {
       return res.status(400).json({ success: false,
         message: "This password reset link is invalid or has expired." });
@@ -2279,9 +2219,7 @@ exports.resetPassword = async (req, res) => {
       success: true,
       message:
         "Password reset successfully. You can now log in with your new password.",
-      ...(versionedUser.role === "CUSTOMER" && versionedUser.customerEmailFactorEnabled === true
-        ? { requiresSignIn: true }
-        : { token: generateToken(user._id, versionedUser.authTokenVersion) }),
+      token: generateToken(user._id, versionedUser.authTokenVersion),
     });
   } catch (error) {
     console.error(
