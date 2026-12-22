@@ -164,6 +164,16 @@ async function authenticatePartner(req, res, next) {
     req.partnerMember = member;
     req.partner = partner;
     req.tenantPartnerId = partner.partnerId;
+
+    // Enforce mandatory first-login password change before any Partner Dashboard access!
+    const allowedWhileMustChange = req.path === "/change-password" || req.path === "/me";
+    if (member.mustChangePassword && !allowedWhileMustChange) {
+      return res.status(403).json({
+        success: false,
+        message: "You must change your temporary password before accessing the Partner Dashboard.",
+        code: "PASSWORD_CHANGE_REQUIRED",
+      });
+    }
     return next();
   } catch (err) {
     return res.status(401).json({ success: false, message: "Invalid or expired partner token." });

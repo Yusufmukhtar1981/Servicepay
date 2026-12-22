@@ -87,6 +87,9 @@ test("LPN co-branded receipts render unpaid invoice vs paid receipt and valid A4
   }
   const svg = receiptSvc.buildReceiptSvgImage({ partner, order: paidOrder, receipt });
   assert.ok(svg.startsWith("<svg") && svg.includes("Alpha Express Logistics Ltd"));
+  const png = receiptSvc.generateReceiptPngBuffer({ partner, order: paidOrder, receipt });
+  assert.ok(Buffer.isBuffer(png) && png.length > 500 && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])));
+  assert.ok(paidHtml.includes("https://servicepay.ng/track?code=SPL-TEST-001"));
 });
 
 test("LPN two-company end-to-end lifecycle: feature flag, tenant isolation, deduplication, status/POD enforcement, idempotent billing, privacy-safe tracking", async (t) => {

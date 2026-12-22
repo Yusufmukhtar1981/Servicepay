@@ -172,6 +172,22 @@ async function createPartnerInternal({ body, source, actor }) {
     throw httpErr(400, "You must accept the ServicePay Logistics Partner Agreement to apply.");
   }
 
+  // Duplicate partner application detection (email or CAC registration number)
+  const dupOr = [{ email }];
+  const cac = String(body.cacRegistrationNumber || "").trim();
+  if (cac) dupOr.push({ cacRegistrationNumber: cac });
+  const existingPartner = await LogisticsPartner.findOne({
+    $or: dupOr,
+    status: { $in: ["PENDING_REVIEW", "APPROVED", "ACTIVE", "SUSPENDED"] },
+  }).lean();
+  if (existingPartner) {
+    throw httpErr(
+      409,
+      "A logistics partner account or pending application already exists with this email or CAC registration number.",
+      "DUPLICATE_PARTNER_APPLICATION"
+    );
+  }
+
   const partnerId = makeCode("SP-LPN");
   const baseSlug = slugify(companyName);
   const existingSlug = await LogisticsPartner.findOne({ slug: baseSlug }).lean();
@@ -241,16 +257,25 @@ async function createPartnerInternal({ body, source, actor }) {
     restrictNewOrdersWhenCreditsLow: settings.restrictNewOrdersWhenCreditsLow !== false,
   });
 
-  // Create Owner Membership
-  const temporaryPassword = String(body.ownerPassword || "").trim() || `Sp@${crypto.randomBytes(4).toString("hex")}9`;
+  // Create Owner Membership with mandatory first-login temporary password workflow
+  const rawTempPass = String(body.temporaryPassword || body.ownerPassword || "").trim();
+  if (rawTempPass && rawTempPass.length < 8) {
+    throw httpErr(400, "Temporary password must be at least 8 characters.");
+  }
+  const temporaryPassword = rawTempPass || `Sp@${crypto.randomBytes(4).toString("hex")}9`;
+  const tempExpiryHours = Math.max(1, Math.min(336, Number(body.tempPasswordExpiryHours || 72)));
+  const loginIdentifier = String(body.loginIdentifier || email).trim().toLowerCase();
   const activationToken = generateSecureToken(18);
   const ownerMember = await PartnerMembership.create({
     partnerId,
     branchId: hqBranch._id,
     fullName: ownerFullName,
+    loginIdentifier,
     email,
     phone: ownerPhone,
     passwordHash: await hashPassword(temporaryPassword),
+    mustChangePassword: true,
+    tempPasswordExpiresAt: isHoCreated ? new Date(Date.now() + tempExpiryHours * 3600000) : null,
     role: "LOGISTICS_PARTNER_OWNER",
     permissions: resolvePermissions("LOGISTICS_PARTNER_OWNER"),
     status: isHoCreated ? "ACTIVE" : "PENDING_ACTIVATION",
@@ -267,14 +292,15 @@ async function createPartnerInternal({ body, source, actor }) {
     action: isHoCreated ? "PARTNER_CREATED_BY_HEAD_OFFICE" : "PARTNER_APPLICATION_SUBMITTED",
     entityType: "LogisticsPartner",
     entityId: partner._id,
-    summary: `${companyName} (${partnerId}) registered via ${source}`,
+    summary: `${companyName} (${partnerId}) registered via ${source} (mustChangePassword=true)`,
   });
 
   return {
     partner: partner.toObject(),
     hqBranch: hqBranch.toObject(),
     ownerEmail: email,
-    ...(isHoCreated ? { temporaryPassword, activationToken } : {}),
+    loginIdentifier,
+    ...(isHoCreated ? { temporaryPassword, tempPasswordExpiresAt: ownerMember.tempPasswordExpiresAt, activationToken } : {}),
   };
 }
 
@@ -302,6 +328,7 @@ async function headOfficeUpdatePartnerStatus({ params, body = {}, user }) {
   partner.statusReason = String(body.reason || "").trim();
 
   let activationToken = null;
+  let temporaryPassword = null;
   if (["APPROVED", "ACTIVE"].includes(nextStatus)) {
     if (!partner.approvedAt) {
       partner.approvedAt = new Date();
@@ -313,15 +340,23 @@ async function headOfficeUpdatePartnerStatus({ params, body = {}, user }) {
       partner.trialEndsAt = new Date(Date.now() + (billing?.freeTrialDays ?? 30) * 86400000);
     }
     activationToken = generateSecureToken(18);
+    const setPatch = {
+      status: "ACTIVE",
+      activationTokenHash: hashToken(activationToken),
+      activationTokenExpiresAt: new Date(Date.now() + 7 * 86400000),
+    };
+    if (body.temporaryPassword || body.generateTemporaryPassword) {
+      const rawTp = String(body.temporaryPassword || "").trim() || `Sp@${crypto.randomBytes(4).toString("hex")}9`;
+      if (rawTp.length < 8) throw httpErr(400, "Temporary password must be at least 8 characters.");
+      temporaryPassword = rawTp;
+      const expiryHrs = Math.max(1, Math.min(336, Number(body.tempPasswordExpiryHours || 72)));
+      setPatch.passwordHash = await hashPassword(rawTp);
+      setPatch.mustChangePassword = true;
+      setPatch.tempPasswordExpiresAt = new Date(Date.now() + expiryHrs * 3600000);
+    }
     await PartnerMembership.updateMany(
       { partnerId: partner.partnerId, role: "LOGISTICS_PARTNER_OWNER" },
-      {
-        $set: {
-          status: "ACTIVE",
-          activationTokenHash: hashToken(activationToken),
-          activationTokenExpiresAt: new Date(Date.now() + 7 * 86400000),
-        },
-      }
+      { $set: setPatch }
     );
     await notifyPartner({
       partnerId: partner.partnerId,
@@ -353,23 +388,73 @@ async function headOfficeUpdatePartnerStatus({ params, body = {}, user }) {
     summary: `Partner ${partner.partnerId} status changed ${prev} -> ${nextStatus}`,
   });
 
-  return { partner: partner.toObject(), ...(activationToken ? { activationToken } : {}) };
+  return {
+    partner: partner.toObject(),
+    ...(activationToken ? { activationToken } : {}),
+    ...(temporaryPassword ? { temporaryPassword } : {}),
+  };
+}
+
+async function headOfficeResetPartnerPassword({ params, body = {}, user }) {
+  const partnerId = String(params.partnerId || "").toUpperCase();
+  const partner = await LogisticsPartner.findOne({ partnerId }).lean();
+  if (!partner) throw httpErr(404, "Logistics partner not found.");
+
+  const rawTp = String(body.temporaryPassword || "").trim() || `Sp@${crypto.randomBytes(4).toString("hex")}9`;
+  if (rawTp.length < 8) throw httpErr(400, "Temporary password must be at least 8 characters.");
+  const expiryHrs = Math.max(1, Math.min(336, Number(body.tempPasswordExpiryHours || 72)));
+  const expiresAt = new Date(Date.now() + expiryHrs * 3600000);
+
+  const memberFilter = body.email
+    ? { partnerId, email: String(body.email).trim().toLowerCase() }
+    : { partnerId, role: "LOGISTICS_PARTNER_OWNER" };
+  const member = await PartnerMembership.findOne(memberFilter);
+  if (!member) throw httpErr(404, "Partner account member not found.");
+
+  member.passwordHash = await hashPassword(rawTp);
+  member.mustChangePassword = true;
+  member.tempPasswordExpiresAt = expiresAt;
+  member.tokenVersion = (member.tokenVersion || 1) + 1; // Revoke all previous sessions!
+  await member.save();
+
+  await writeAudit({
+    partnerId,
+    actor: user,
+    action: "PARTNER_PASSWORD_RESET_BY_HEAD_OFFICE",
+    entityType: "PartnerMembership",
+    entityId: member._id,
+    summary: `Head Office reset temporary password for ${member.email} (sessions revoked, mustChangePassword=true)`,
+  });
+
+  return {
+    partnerId,
+    email: member.email,
+    loginIdentifier: member.loginIdentifier || member.email,
+    temporaryPassword: rawTp,
+    tempPasswordExpiresAt: expiresAt,
+    mustChangePassword: true,
+    sessionsRevoked: true,
+  };
 }
 
 async function partnerLogin({ body = {} }) {
-  const email = String(body.email || "").trim().toLowerCase();
+  const identifier = String(body.loginIdentifier || body.email || "").trim().toLowerCase();
   const password = String(body.password || "");
   const partnerIdFilter = String(body.partnerId || "").trim().toUpperCase();
-  if (!email || !password) throw httpErr(400, "Email and password are required.");
+  if (!identifier || !password) throw httpErr(400, "Email/login identifier and password are required.");
 
-  const query = { email };
+  const query = { $or: [{ email: identifier }, { loginIdentifier: identifier }] };
   if (partnerIdFilter) query.partnerId = partnerIdFilter;
   const member = await PartnerMembership.findOne(query);
-  if (!member) throw httpErr(401, "Invalid email or password.");
+  if (!member) throw httpErr(401, "Invalid login credentials.");
 
   const ok = await verifyPassword(password, member.passwordHash);
-  if (!ok) throw httpErr(401, "Invalid email or password.");
+  if (!ok) throw httpErr(401, "Invalid login credentials.");
   if (member.status !== "ACTIVE") throw httpErr(403, `Account status is ${member.status}. Please activate or contact your administrator.`);
+
+  if (member.mustChangePassword && member.tempPasswordExpiresAt && new Date(member.tempPasswordExpiresAt) < new Date()) {
+    throw httpErr(401, "Your temporary password has expired. Please request a new temporary password from ServicePay Head Office.", "TEMP_PASSWORD_EXPIRED");
+  }
 
   const partner = await LogisticsPartner.findOne({ partnerId: member.partnerId }).lean();
   if (!partner || !["APPROVED", "ACTIVE"].includes(partner.status)) {
@@ -384,19 +469,110 @@ async function partnerLogin({ body = {} }) {
 
   return {
     token,
+    mustChangePassword: Boolean(member.mustChangePassword),
     member: {
       _id: member._id,
       fullName: member.fullName,
+      loginIdentifier: member.loginIdentifier || member.email,
       email: member.email,
       phone: member.phone,
       role: member.role,
       permissions: member.permissions,
+      mustChangePassword: Boolean(member.mustChangePassword),
       branchId: member.branchId,
       branchName: branch?.branchName || "",
       branchAddress: branch?.address || "",
     },
     partner,
   };
+}
+
+async function changePartnerPassword({ partnerMember, body = {} }) {
+  const currentPassword = String(body.currentPassword || "");
+  const newPassword = String(body.newPassword || "");
+  if (!currentPassword || newPassword.length < 8) {
+    throw httpErr(400, "Current password and a new password of at least 8 characters are required.");
+  }
+  if (currentPassword === newPassword) {
+    throw httpErr(400, "New password must be different from your temporary or current password.", "SAME_PASSWORD_REJECTED");
+  }
+
+  const member = await PartnerMembership.findById(partnerMember._id);
+  if (!member) throw httpErr(404, "Partner account not found.");
+  const ok = await verifyPassword(currentPassword, member.passwordHash);
+  if (!ok) throw httpErr(401, "Current password is incorrect.");
+
+  member.passwordHash = await hashPassword(newPassword);
+  member.mustChangePassword = false;
+  member.tempPasswordExpiresAt = null;
+  member.passwordChangedAt = new Date();
+  member.tokenVersion = (member.tokenVersion || 1) + 1; // Issue fresh session token, revoke old sessions
+  await member.save();
+
+  await writeAudit({
+    partnerId: member.partnerId,
+    actor: member,
+    action: "PARTNER_PASSWORD_CHANGED",
+    entityType: "PartnerMembership",
+    entityId: member._id,
+    summary: `Partner user ${member.email} changed password successfully`,
+  });
+
+  const newToken = signPartnerJwt(member);
+  return { changed: true, mustChangePassword: false, token: newToken };
+}
+
+async function requestPartnerPasswordReset({ body = {} }) {
+  const identifier = String(body.loginIdentifier || body.email || "").trim().toLowerCase();
+  if (!identifier) throw httpErr(400, "Email or login identifier is required.");
+  const member = await PartnerMembership.findOne({ $or: [{ email: identifier }, { loginIdentifier: identifier }] });
+  if (!member) {
+    return { requested: true, message: "If an account exists for that email, a password reset instruction has been generated." };
+  }
+  const resetToken = generateSecureToken(20);
+  member.resetTokenHash = hashToken(resetToken);
+  member.resetTokenExpiresAt = new Date(Date.now() + 3600000);
+  await member.save();
+  await writeAudit({
+    partnerId: member.partnerId,
+    actor: member,
+    action: "PARTNER_FORGOT_PASSWORD_REQUESTED",
+    entityType: "PartnerMembership",
+    entityId: member._id,
+    summary: `Password reset requested for ${member.email}`,
+  });
+  return {
+    requested: true,
+    message: "Password reset initiated. Contact ServicePay Head Office if you need an immediate temporary password.",
+  };
+}
+
+async function completePartnerPasswordReset({ body = {} }) {
+  const token = String(body.resetToken || "").trim();
+  const newPassword = String(body.newPassword || "");
+  if (!token || newPassword.length < 8) throw httpErr(400, "Valid reset token and a new password (min 8 chars) are required.");
+  const member = await PartnerMembership.findOne({
+    resetTokenHash: hashToken(token),
+    resetTokenExpiresAt: { $gt: new Date() },
+  });
+  if (!member) throw httpErr(400, "Invalid or expired password reset token.");
+  member.passwordHash = await hashPassword(newPassword);
+  member.mustChangePassword = false;
+  member.tempPasswordExpiresAt = null;
+  member.resetTokenHash = "";
+  member.resetTokenExpiresAt = null;
+  member.passwordChangedAt = new Date();
+  member.tokenVersion = (member.tokenVersion || 1) + 1;
+  await member.save();
+  await writeAudit({
+    partnerId: member.partnerId,
+    actor: member,
+    action: "PARTNER_PASSWORD_RESET_COMPLETED",
+    entityType: "PartnerMembership",
+    entityId: member._id,
+    summary: `Password reset completed for ${member.email}`,
+  });
+  return { reset: true };
 }
 
 async function activatePartnerAccount({ body = {} }) {
@@ -1224,6 +1400,257 @@ async function getPartnerPerformanceRankings({ query = {} }) {
   return { period: query.period || "monthly", rankings: rows };
 }
 
+// ============================================================================
+// INTERSTATE LOGISTICS PARTNER NETWORK (SINGLE TRACKING REF, NO DOUBLE FEES)
+// ============================================================================
+
+async function ensureInterstateEnabled() {
+  const s = await getOrInitPlatformSettings();
+  if (!s.interstateNetworkEnabled) {
+    throw httpErr(403, "Interstate Partner Network is currently disabled by ServicePay Head Office.", "INTERSTATE_NETWORK_DISABLED");
+  }
+}
+
+async function discoverInterstatePartners({ tenantPartnerId, query = {} }) {
+  await ensureInterstateEnabled();
+  const filter = {
+    partnerId: { $ne: tenantPartnerId },
+    status: { $in: ["APPROVED", "ACTIVE"] },
+  };
+  if (query.state) filter.state = new RegExp(String(query.state).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+  if (query.lga) filter.lga = new RegExp(String(query.lga).trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+
+  // Only expose authorized public business contact info (never private financial or customer data!)
+  const list = await LogisticsPartner.find(filter)
+    .select("partnerId companyName companyLogoUrl officeAddress state lga coverageAreas supportPhone interstateOptIn")
+    .sort({ companyName: 1 })
+    .lean();
+  return list;
+}
+
+async function createInterstateCollaboration({ tenantPartnerId, partnerMember, body = {} }) {
+  await ensureInterstateEnabled();
+  const destinationPartnerId = String(body.destinationPartnerId || "").trim().toUpperCase();
+  if (!destinationPartnerId || destinationPartnerId === tenantPartnerId) {
+    throw httpErr(400, "A valid destination logistics partner is required.");
+  }
+  const destPartner = await LogisticsPartner.findOne({ partnerId: destinationPartnerId, status: { $in: ["APPROVED", "ACTIVE"] } }).lean();
+  if (!destPartner) throw httpErr(404, "Destination logistics partner not found or inactive.");
+
+  const order = await PartnerDeliveryOrder.findOne({ _id: body.orderId, partnerId: tenantPartnerId });
+  if (!order) throw httpErr(404, "Order not found in your organization.");
+
+  const collab = await PartnerCollaboration.create({
+    collaborationRef: makeCode("INT"),
+    originPartnerId: tenantPartnerId,
+    destinationPartnerId,
+    orderId: order._id,
+    trackingNumber: order.trackingNumber,
+    originState: order.pickupState,
+    destinationState: order.destinationState,
+    originBranchId: body.originBranchId || order.branchId || null,
+    agreedServiceChargeNgn: Math.max(0, Number(body.agreedServiceChargeNgn || 0)),
+    status: "REQUESTED",
+    chainOfCustody: [
+      {
+        stage: "COLLABORATION_REQUESTED",
+        partnerId: tenantPartnerId,
+        actorName: partnerMember.fullName,
+        note: `Requested interstate collaboration with ${destPartner.companyName} (Agreed charge: NGN ${Number(body.agreedServiceChargeNgn || 0)})`,
+      },
+    ],
+  });
+
+  await notifyPartner({
+    partnerId: destinationPartnerId,
+    eventType: "INTERSTATE_REQUEST",
+    title: "New Interstate Delivery Collaboration Request",
+    message: `Tracking ${order.trackingNumber} (${order.pickupState} -> ${order.destinationState}), agreed charge NGN ${collab.agreedServiceChargeNgn}.`,
+    metadata: { collaborationId: collab._id, trackingNumber: order.trackingNumber },
+  });
+
+  return collab.toObject();
+}
+
+async function respondInterstateCollaboration({ tenantPartnerId, partnerMember, params, body = {} }) {
+  await ensureInterstateEnabled();
+  const collab = await PartnerCollaboration.findOne({ _id: params.id, destinationPartnerId: tenantPartnerId });
+  if (!collab) throw httpErr(404, "Interstate collaboration request not found.");
+  if (collab.status !== "REQUESTED") throw httpErr(400, `Cannot respond to collaboration in status ${collab.status}.`);
+
+  const decision = String(body.decision || "").toUpperCase();
+  if (!["ACCEPTED", "REJECTED"].includes(decision)) throw httpErr(400, "Decision must be ACCEPTED or REJECTED.");
+  collab.status = decision;
+  if (body.destinationBranchId) collab.destinationBranchId = body.destinationBranchId;
+  if (body.agreedServiceChargeNgn !== undefined) collab.agreedServiceChargeNgn = Math.max(0, Number(body.agreedServiceChargeNgn));
+  collab.chainOfCustody.push({
+    stage: decision,
+    partnerId: tenantPartnerId,
+    actorName: partnerMember.fullName,
+    note: String(body.note || `Destination partner ${decision.toLowerCase()} request`),
+  });
+  await collab.save();
+
+  await notifyPartner({
+    partnerId: collab.originPartnerId,
+    eventType: `INTERSTATE_${decision}`,
+    title: `Interstate Request ${decision}`,
+    message: `Collaboration ${collab.collaborationRef} (${collab.trackingNumber}) was ${decision.toLowerCase()}.`,
+  });
+  return collab.toObject();
+}
+
+async function recordInterstateHandover({ tenantPartnerId, partnerMember, params, body = {} }) {
+  await ensureInterstateEnabled();
+  const collab = await PartnerCollaboration.findOne({ _id: params.id, originPartnerId: tenantPartnerId });
+  if (!collab) throw httpErr(404, "Interstate collaboration not found.");
+  if (collab.status !== "ACCEPTED") throw httpErr(400, "Collaboration must be ACCEPTED before recording handover.");
+
+  collab.status = "HANDED_OVER";
+  collab.handoverPhotoUrls = Array.isArray(body.handoverPhotoUrls) ? body.handoverPhotoUrls : [];
+  collab.handoverNotes = String(body.notes || "Package handed over for interstate transit").trim();
+  collab.chainOfCustody.push({
+    stage: "HANDED_OVER",
+    partnerId: tenantPartnerId,
+    actorName: partnerMember.fullName,
+    note: collab.handoverNotes,
+  });
+  await collab.save();
+
+  await PartnerDeliveryOrder.updateOne({ _id: collab.orderId }, { $set: { status: "IN_TRANSIT" } });
+  await PartnerDeliveryStatusHistory.create({
+    partnerId: collab.originPartnerId,
+    orderId: collab.orderId,
+    trackingNumber: collab.trackingNumber,
+    fromStatus: "PACKAGE_PICKED_UP",
+    toStatus: "IN_TRANSIT",
+    actorMemberId: partnerMember._id,
+    actorName: partnerMember.fullName,
+    actorRole: partnerMember.role,
+    notes: `Interstate handover (${collab.collaborationRef}): ${collab.handoverNotes}`,
+  });
+
+  return collab.toObject();
+}
+
+async function recordInterstateArrival({ tenantPartnerId, partnerMember, params, body = {} }) {
+  await ensureInterstateEnabled();
+  const collab = await PartnerCollaboration.findOne({ _id: params.id, destinationPartnerId: tenantPartnerId });
+  if (!collab) throw httpErr(404, "Interstate collaboration not found.");
+  if (!["HANDED_OVER", "ACCEPTED"].includes(collab.status)) throw httpErr(400, "Package must be handed over first.");
+
+  collab.status = "ARRIVED";
+  collab.arrivedAt = new Date();
+  if (body.destinationRiderId) {
+    const rider = await PartnerRider.findOne({ _id: body.destinationRiderId, partnerId: tenantPartnerId }).lean();
+    if (!rider) throw httpErr(404, "Destination rider not found in your organization.");
+    collab.destinationRiderId = rider._id;
+    collab.destinationRiderName = rider.fullName;
+  }
+  collab.chainOfCustody.push({
+    stage: "ARRIVED_AT_DESTINATION_OFFICE",
+    partnerId: tenantPartnerId,
+    actorName: partnerMember.fullName,
+    note: collab.destinationRiderName
+      ? `Arrived at destination office & assigned to rider ${collab.destinationRiderName}`
+      : "Arrived at destination partner office",
+  });
+  await collab.save();
+
+  const nextOrderStatus = collab.destinationRiderId ? "OUT_FOR_DELIVERY" : "ARRIVED_AT_DESTINATION_OFFICE";
+  await PartnerDeliveryOrder.updateOne({ _id: collab.orderId }, { $set: { status: nextOrderStatus } });
+  await PartnerDeliveryStatusHistory.create({
+    partnerId: collab.originPartnerId,
+    orderId: collab.orderId,
+    trackingNumber: collab.trackingNumber,
+    fromStatus: "IN_TRANSIT",
+    toStatus: nextOrderStatus,
+    actorMemberId: partnerMember._id,
+    actorName: partnerMember.fullName,
+    actorRole: partnerMember.role,
+    notes: `Destination partner confirmed arrival (${collab.collaborationRef})`,
+  });
+
+  return collab.toObject();
+}
+
+async function completeInterstateDelivery({ tenantPartnerId, partnerMember, params, body = {} }) {
+  await ensureInterstateEnabled();
+  const collab = await PartnerCollaboration.findOne({ _id: params.id, destinationPartnerId: tenantPartnerId });
+  if (!collab) throw httpErr(404, "Interstate collaboration not found.");
+  if (!["ARRIVED", "HANDED_OVER"].includes(collab.status)) throw httpErr(400, "Collaboration must be ARRIVED or HANDED_OVER before completion.");
+
+  const order = await PartnerDeliveryOrder.findById(collab.orderId);
+  if (!order) throw httpErr(404, "Underlying delivery order not found.");
+  const originPartner = await LogisticsPartner.findOne({ partnerId: collab.originPartnerId }).lean();
+
+  const pod = body.proofOfDelivery || {};
+  const receiverName = String(pod.receiverName || body.receiverName || "").trim();
+  if (!receiverName) throw httpErr(400, "receiverName is required in proofOfDelivery.");
+
+  const podDoc = await PartnerProofOfDelivery.create({
+    partnerId: collab.originPartnerId,
+    orderId: order._id,
+    trackingNumber: order.trackingNumber,
+    receiverName,
+    verificationMethod: pod.otp && hashToken(pod.otp) === order.deliveryOtpHash ? "OTP" : "RECEIVER_CONFIRMATION",
+    otpVerified: Boolean(pod.otp && hashToken(pod.otp) === order.deliveryOtpHash),
+    notes: `Interstate final delivery by destination partner ${tenantPartnerId} (${collab.collaborationRef})`,
+    recordedByName: partnerMember.fullName,
+    deliveredAt: new Date(),
+  });
+
+  order.status = "DELIVERED";
+  order.deliveredAt = new Date();
+  await order.save();
+
+  // Single idempotent platform fee deduction on the originating order — NEVER double-charges!
+  const billingResult = await chargePlatformFeeOnce({ partner: originPartner, order });
+
+  collab.status = "COMPLETED";
+  collab.completedAt = new Date();
+  collab.chainOfCustody.push({
+    stage: "DELIVERED",
+    partnerId: tenantPartnerId,
+    actorName: partnerMember.fullName,
+    note: `Delivered to ${receiverName}`,
+  });
+  await collab.save();
+
+  await PartnerDeliveryStatusHistory.create({
+    partnerId: collab.originPartnerId,
+    orderId: order._id,
+    trackingNumber: order.trackingNumber,
+    fromStatus: "OUT_FOR_DELIVERY",
+    toStatus: "DELIVERED",
+    actorMemberId: partnerMember._id,
+    actorName: partnerMember.fullName,
+    actorRole: partnerMember.role,
+    notes: `Interstate delivery completed to ${receiverName} (${collab.collaborationRef})`,
+  });
+
+  return { collaboration: collab.toObject(), order: order.toObject(), proofOfDelivery: podDoc.toObject(), billing: billingResult };
+}
+
+async function reportInterstateDispute({ tenantPartnerId, partnerMember, params, body = {} }) {
+  await ensureInterstateEnabled();
+  const collab = await PartnerCollaboration.findOne({
+    _id: params.id,
+    $or: [{ originPartnerId: tenantPartnerId }, { destinationPartnerId: tenantPartnerId }],
+  });
+  if (!collab) throw httpErr(404, "Interstate collaboration not found.");
+  collab.status = "DISPUTED";
+  collab.disputeReason = String(body.reason || "Dispute reported").trim();
+  collab.chainOfCustody.push({
+    stage: "DISPUTED",
+    partnerId: tenantPartnerId,
+    actorName: partnerMember.fullName,
+    note: collab.disputeReason,
+  });
+  await collab.save();
+  return collab.toObject();
+}
+
 module.exports = {
   ALLOWED_TRANSITIONS,
   getOrInitPlatformSettings,
@@ -1231,8 +1658,12 @@ module.exports = {
   submitPublicPartnerApplication,
   headOfficeCreatePartner,
   headOfficeUpdatePartnerStatus,
+  headOfficeResetPartnerPassword,
   partnerLogin,
   activatePartnerAccount,
+  changePartnerPassword,
+  requestPartnerPasswordReset,
+  completePartnerPasswordReset,
   createBranch,
   createStaffMember,
   createRider,
@@ -1247,4 +1678,11 @@ module.exports = {
   submitPublicPartnerBooking,
   getHeadOfficeOverview,
   getPartnerPerformanceRankings,
+  discoverInterstatePartners,
+  createInterstateCollaboration,
+  respondInterstateCollaboration,
+  recordInterstateHandover,
+  recordInterstateArrival,
+  completeInterstateDelivery,
+  reportInterstateDispute,
 };

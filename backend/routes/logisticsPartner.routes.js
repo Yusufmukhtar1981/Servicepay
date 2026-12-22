@@ -70,6 +70,8 @@ router.post("/public/booking/:slug/orders", wrap((req) => lpn.submitPublicPartne
 // Partner Portal Auth
 router.post("/auth/login", wrap((req) => lpn.partnerLogin({ body: req.body })));
 router.post("/auth/activate", wrap((req) => lpn.activatePartnerAccount({ body: req.body })));
+router.post("/auth/forgot-password", wrap((req) => lpn.requestPartnerPasswordReset({ body: req.body })));
+router.post("/auth/reset-password", wrap((req) => lpn.completePartnerPasswordReset({ body: req.body })));
 
 // ============================================================================
 // 2. AUTHENTICATED PARTNER PORTAL ENDPOINTS (STRICT SERVER-SIDE TENANT ISOLATION)
@@ -78,7 +80,8 @@ router.post("/auth/activate", wrap((req) => lpn.activatePartnerAccount({ body: r
 const p = express.Router();
 p.use(authenticatePartner);
 
-p.get("/me", wrap(async (req) => ({ member: req.partnerMember, partner: req.partner })));
+p.get("/me", wrap(async (req) => ({ member: req.partnerMember, partner: req.partner, mustChangePassword: Boolean(req.partnerMember?.mustChangePassword) })));
+p.post("/change-password", wrap((req) => lpn.changePartnerPassword({ partnerMember: req.partnerMember, body: req.body })));
 p.patch("/company-settings", requirePartnerPermission("MANAGE_COMPANY_SETTINGS"), wrap(async (req) => {
   const allowed = ["companyLogoUrl", "supportPhone", "officeAddress", "coverageAreas", "bankAccount", "podConfig", "interstateOptIn"];
   const patch = {};
@@ -212,6 +215,20 @@ p.get("/orders/:id/receipt.svg", requirePartnerPermission("PRINT_RECEIPTS"), asy
   }
 });
 
+p.get("/orders/:id/receipt.png", requirePartnerPermission("PRINT_RECEIPTS"), async (req, res) => {
+  try {
+    const order = await PartnerDeliveryOrder.findOne({ _id: req.params.id, partnerId: req.tenantPartnerId }).lean();
+    if (!order) return res.status(404).json({ success: false, message: "Order not found." });
+    const receipt = await PartnerReceipt.findOne({ partnerId: req.tenantPartnerId, orderId: order._id }).lean();
+    const png = receiptSvc.generateReceiptPngBuffer({ partner: req.partner, order, receipt });
+    res.set("Content-Type", "image/png");
+    res.set("Content-Disposition", `attachment; filename="receipt-${order.trackingNumber}.png"`);
+    return res.status(200).send(png);
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+});
+
 // Payments, Expenses & Financial Export
 p.post("/orders/:id/payments", requirePartnerPermission("CONFIRM_PAYMENTS"), wrap(async (req) => {
   const order = await PartnerDeliveryOrder.findOne({ _id: req.params.id, partnerId: req.tenantPartnerId });
@@ -295,7 +312,8 @@ p.patch("/complaints/:id", wrap(async (req) => {
   return c.toObject();
 }));
 
-// Optional Interstate Partner Collaborations (disabled by default until Head Office enables)
+// Interstate Partner Network (complete collaboration lifecycle)
+p.get("/interstate/discover", wrap((req) => lpn.discoverInterstatePartners({ tenantPartnerId: req.tenantPartnerId, query: req.query })));
 p.get("/interstate/collaborations", wrap(async (req) => {
   const s = await lpn.getOrInitPlatformSettings();
   if (!s.interstateNetworkEnabled) {
@@ -306,6 +324,12 @@ p.get("/interstate/collaborations", wrap(async (req) => {
   }
   return PartnerCollaboration.find({ $or: [{ originPartnerId: req.tenantPartnerId }, { destinationPartnerId: req.tenantPartnerId }] }).sort({ createdAt: -1 }).lean();
 }));
+p.post("/interstate/collaborations", wrap((req) => lpn.createInterstateCollaboration(req)));
+p.post("/interstate/collaborations/:id/respond", wrap((req) => lpn.respondInterstateCollaboration(req)));
+p.post("/interstate/collaborations/:id/handover", wrap((req) => lpn.recordInterstateHandover(req)));
+p.post("/interstate/collaborations/:id/arrive", wrap((req) => lpn.recordInterstateArrival(req)));
+p.post("/interstate/collaborations/:id/complete", wrap((req) => lpn.completeInterstateDelivery(req)));
+p.post("/interstate/collaborations/:id/dispute", wrap((req) => lpn.reportInterstateDispute(req)));
 
 // Notifications & Audit Logs
 p.get("/notifications", wrap((req) => PartnerNotification.find({ partnerId: req.tenantPartnerId }).sort({ createdAt: -1 }).limit(100).lean()));
@@ -325,6 +349,8 @@ ho.patch("/settings", wrap(lpn.updatePlatformSettings));
 ho.get("/rankings", wrap(lpn.getPartnerPerformanceRankings));
 ho.post("/partners", wrap(lpn.headOfficeCreatePartner));
 ho.patch("/partners/:partnerId/status", wrap(lpn.headOfficeUpdatePartnerStatus));
+ho.post("/partners/:partnerId/reset-password", wrap(lpn.headOfficeResetPartnerPassword));
+ho.get("/interstate", wrap(() => PartnerCollaboration.find().sort({ createdAt: -1 }).limit(150).lean()));
 ho.post("/partners/:partnerId/credits", wrap((req) => lpn.creditPartnerServiceCredits({
   partnerId: req.params.partnerId,
   amountNgn: req.body.amountNgn,
