@@ -97,27 +97,33 @@ function buildDeliveryTerritoryFilter(req, extra = {}) {
 
   const orClauses = [];
   if (ctx.assignedOfficeId && mongoose.isValidObjectId(ctx.assignedOfficeId)) {
-    orClauses.push({ officeId: new mongoose.Types.ObjectId(ctx.assignedOfficeId) });
-  }
-  if (ctx.branchIds.length > 0) {
-    const objectIds = ctx.branchIds.map((id) => new mongoose.Types.ObjectId(id));
-    orClauses.push({ branchId: { $in: objectIds } });
-    orClauses.push({ "counter.branch._id": { $in: objectIds } });
-  }
-  if (ctx.states.length > 0) {
-    // Only match orders in assigned state if they don't belong to a DIFFERENT delivery office!
-    const stateClause = {
-      $or: [{ pickupState: { $in: ctx.states } }, { deliveryState: { $in: ctx.states } }],
-    };
-    if (ctx.assignedOfficeId && mongoose.isValidObjectId(ctx.assignedOfficeId)) {
+    const officeObjId = new mongoose.Types.ObjectId(ctx.assignedOfficeId);
+    // STRICT OFFICE-LEVEL ISOLATION: A Delivery Manager assigned to an office may ONLY see
+    // orders belonging to their verified officeId (or legacy unassigned orders in their explicit branchId
+    // that do not belong to any other office). Same-state orders of another office are NEVER visible.
+    orClauses.push({ officeId: officeObjId });
+    if (ctx.branchIds.length > 0) {
+      const branchObjIds = ctx.branchIds.map((id) => new mongoose.Types.ObjectId(id));
       orClauses.push({
         $and: [
-          stateClause,
-          { $or: [{ officeId: null }, { officeId: { $exists: false } }, { officeId: new mongoose.Types.ObjectId(ctx.assignedOfficeId) }] },
+          { $or: [{ officeId: null }, { officeId: { $exists: false } }] },
+          { $or: [{ branchId: { $in: branchObjIds } }, { "counter.branch._id": { $in: branchObjIds } }] },
         ],
       });
-    } else {
-      orClauses.push(stateClause);
+    }
+  } else {
+    if (ctx.branchIds.length > 0) {
+      const objectIds = ctx.branchIds.map((id) => new mongoose.Types.ObjectId(id));
+      orClauses.push({ branchId: { $in: objectIds } });
+      orClauses.push({ "counter.branch._id": { $in: objectIds } });
+    }
+    if (ctx.states.length > 0) {
+      orClauses.push({
+        $and: [
+          { $or: [{ officeId: null }, { officeId: { $exists: false } }] },
+          { $or: [{ pickupState: { $in: ctx.states } }, { deliveryState: { $in: ctx.states } }] },
+        ],
+      });
     }
   }
   if (orClauses.length === 0) {
@@ -206,6 +212,10 @@ function parseDateRange(query = {}) {
   start.setHours(0, 0, 0, 0);
   if (period === "daily" || period === "today") {
     // today 00:00
+  } else if (period === "yesterday") {
+    start.setDate(start.getDate() - 1);
+    end = new Date(start);
+    end.setHours(23, 59, 59, 999);
   } else if (period === "weekly") {
     start.setDate(start.getDate() - 6);
   } else if (period === "yearly") {
