@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'widgets/servicepay_brand_logo.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'forgot_password_screen.dart';
 import 'login_routing.dart';
+import 'email_security_code_dialog.dart';
 import 'register_screen.dart';
 import 'servicepay_theme.dart';
 import 'services/biometric_auth_service.dart';
@@ -15,6 +18,7 @@ import 'services/api_service.dart';
 import 'services/session_store.dart';
 import 'services/login_identifier.dart';
 import 'services/transaction_authorization_service.dart';
+import 'services/progressive_login_validation.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({
@@ -22,10 +26,21 @@ class LoginScreen extends StatefulWidget {
     this.biometricService,
     this.returnToCaller = false,
     this.expectedCustomerId,
+    this.progressiveLoginResponse,
+    this.externalUrlLauncher,
   });
   final BiometricAuthService? biometricService;
   final bool returnToCaller;
   final String? expectedCustomerId;
+  final String? progressiveLoginResponse;
+  final Future<bool> Function(Uri uri)? externalUrlLauncher;
+
+  static final Uri becomeLogisticsPartnerUri =
+      Uri.parse('https://servicepay.ng/become-a-logistics-partner');
+  static final Uri partnerLoginUri =
+      Uri.parse('https://servicepay.ng/partners');
+  static final Uri trackDeliveryUri =
+      Uri.parse('https://servicepay.ng/track');
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -43,6 +58,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool hidePassword = true;
   bool isLoading = false;
   bool biometricAvailable = false;
+  bool get _allowsBiometricSignIn => !widget.returnToCaller;
   late final BiometricAuthService _biometrics =
       widget.biometricService ?? BiometricAuthService();
 
@@ -56,9 +72,15 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.progressiveLoginResponse != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(login(progressiveResponse: widget.progressiveLoginResponse));
+      });
+    }
     // Presentation only: the sign-in surface always uses the customer theme.
     ServicePayThemeSelection.select(ServicePayThemeAudience.customer);
     () async {
+      if (!_allowsBiometricSignIn) return;
       if (!await BiometricAuthService.hasEnrollmentMarker()) return;
       final available =
           await _biometrics.isSupported() && await _biometrics.isEnrolled();
@@ -67,18 +89,24 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _biometricLogin() async {
-    if (isLoading) return;
+    if (isLoading || !_allowsBiometricSignIn) return;
     setState(() => isLoading = true);
     try {
       final result = await _biometrics.login();
       if (result == null) {
-        showMessage('Biometric sign in was cancelled or is unavailable.');
+        showMessage(_biometrics.lastErrorMessage ??
+            'Biometric sign-in was cancelled or is unavailable. '
+                'Try again or use your password.');
         return;
       }
       // Keep profile/session state identical to a password login. In
       // particular, role routing alone must never leave stale customer data
       // in local storage after a biometric account switch.
-      await saveLoginData(result.token, result.user);
+      await saveLoginData(result.token, result.user,
+          refreshToken: result.refreshToken);
+      // Hydrate transaction biometric state in the background so enabled
+      // transaction approvals are ready immediately after restart.
+      unawaited(TransactionAuthorizationService.hydrateForSession(result.token));
       final role = loginRoleFromResponse(result.user, result.user);
       if (mounted) {
         Navigator.pushAndRemoveUntil(
@@ -295,8 +323,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> saveLoginData(
     String token,
-    Map<String, dynamic> user,
-  ) async {
+    Map<String, dynamic> user, {
+    String? refreshToken,
+  }) async {
     if (token.trim().isEmpty) {
       throw Exception(
         'Login token was not received.',
@@ -307,7 +336,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     await clearOldLoginData(prefs);
 
-    await SessionStore.writeToken(token);
+    await SessionStore.writeSession(token, refreshToken: refreshToken);
 
     await prefs.setString(
       'user_id',
@@ -465,9 +494,9 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
-  Future<void> login() async {
+  Future<void> login({String? progressiveResponse}) async {
     if (isLoading) return;
-    if (!validateFields()) {
+    if (progressiveResponse == null && !validateFields()) {
       return;
     }
 
@@ -480,7 +509,12 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final Uri endpoint = Uri.parse('$baseUrl/auth/login');
 
-      final http.Response response = await http
+      final handoff = progressiveResponse == null
+          ? null
+          : jsonDecode(progressiveResponse) as Map<String, dynamic>;
+      final http.Response response = handoff != null
+          ? http.Response(handoff['body'] as String, handoff['status'] as int)
+          : await http
           .post(
             endpoint,
             headers: const {
@@ -520,11 +554,27 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      final Map<String, dynamic> result = Map<String, dynamic>.from(
+      var result = Map<String, dynamic>.from(
         decodedResponse,
       );
 
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (response.statusCode == 428 &&
+          result['code'] == 'LOGIN_EMAIL_OTP_REQUIRED' &&
+          result['challenge'] is String) {
+        if (!mounted) return;
+        final challenge = result['challenge'] as String;
+        passwordController.clear();
+        final verified = await showEmailSecurityCodeDialog(context, verify: (code) async {
+          final reply = await http.post(
+            Uri.parse('$baseUrl/auth/login/email-code'),
+            headers: const {'Content-Type': 'application/json', 'Accept': 'application/json'},
+            body: jsonEncode({'challenge': challenge, 'code': code}),
+          ).timeout(const Duration(seconds: 20));
+          return Map<String, dynamic>.from(jsonDecode(reply.body) as Map);
+        });
+        if (verified == null || !mounted) return;
+        result = verified;
+      } else if (response.statusCode < 200 || response.statusCode >= 300) {
         final String serverMessage = result['message']?.toString().trim() ?? '';
 
         showMessage(
@@ -603,13 +653,25 @@ class _LoginScreenState extends State<LoginScreen> {
                       widget.expectedCustomerId))) {
         throw Exception('Sign in with the same customer account to continue.');
       }
+      if (progressiveResponse != null) {
+        await validateProgressiveLogin(token: token, user: user);
+        if (!mounted) return;
+        final persisted = await SessionStore.writeSessionVerified(token,
+            refreshToken: result['refreshToken'] is String
+                ? result['refreshToken'] as String
+                : null);
+        if (!persisted) {
+          await SessionStore.clear();
+          throw Exception('Secure sign-in storage is unavailable. Please try signing in again.');
+        }
+      }
       await saveLoginData(
         token,
         user,
+        refreshToken:
+            result['refreshToken'] is String ? result['refreshToken'] : null,
       );
-      await SessionStore.writeSession(token,
-          refreshToken:
-              result['refreshToken'] is String ? result['refreshToken'] : null);
+      unawaited(TransactionAuthorizationService.hydrateForSession(token));
 
       if (!mounted) {
         return;
@@ -648,7 +710,10 @@ class _LoginScreenState extends State<LoginScreen> {
     } on http.ClientException catch (error) {
       showMessage(ApiService.formatNetworkError(error));
     } catch (error) {
-      debugPrint('Login error: $error');
+      debugPrint(
+        'Login error: $error',
+      );
+
       showMessage(ApiService.formatNetworkError(error));
     } finally {
       if (mounted) {
@@ -714,15 +779,210 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  Future<void> _openLogisticsNetworkUrl(Uri uri, String label) async {
+    try {
+      if (widget.externalUrlLauncher != null) {
+        final bool opened = await widget.externalUrlLauncher!(uri);
+        if (!opened && mounted) {
+          showMessage('Unable to open $label right now. Please try again.');
+        }
+        return;
+      }
+      bool opened = false;
+      if (kIsWeb) {
+        opened = await launchUrl(
+          uri,
+          webOnlyWindowName: '_self',
+        );
+        if (!opened) {
+          opened = await launchUrl(uri, mode: LaunchMode.platformDefault);
+        }
+      } else {
+        // Android / mobile: prefer secure in-app browser (Chrome Custom Tabs)
+        // so the hardware/system back button returns directly to LoginScreen.
+        opened = await launchUrl(
+          uri,
+          mode: LaunchMode.inAppBrowserView,
+        );
+        if (!opened) {
+          opened = await launchUrl(
+            uri,
+            mode: LaunchMode.externalApplication,
+          );
+        }
+      }
+      if (!opened && mounted) {
+        showMessage('Unable to open $label right now. Please try again.');
+      }
+    } catch (_) {
+      if (mounted) {
+        showMessage('Unable to open $label right now. Please try again.');
+      }
+    }
+  }
+
+  Widget _buildLogisticsNetworkSection() {
+    return Container(
+      key: const Key('servicepay-logistics-network-section'),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+      decoration: BoxDecoration(
+        color: ServicePayColors.brandSoft.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: ServicePayColors.border,
+          width: 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: const [
+              Icon(
+                Icons.hub_rounded,
+                size: 16,
+                color: ServicePayColors.brand,
+              ),
+              SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  'ServicePay Logistics Network',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: ServicePayColors.ink,
+                    letterSpacing: 0.1,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 11),
+          SizedBox(
+            height: 46,
+            child: ElevatedButton.icon(
+              key: const Key('logistics-become-partner-btn'),
+              onPressed: () => _openLogisticsNetworkUrl(
+                LoginScreen.becomeLogisticsPartnerUri,
+                'Become a Logistics Partner',
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: ServicePayColors.brand,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+              icon: const Icon(Icons.handshake_rounded, size: 19),
+              label: const FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'Become a Logistics Partner',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 9),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 42,
+                  child: OutlinedButton.icon(
+                    key: const Key('logistics-partner-login-btn'),
+                    onPressed: () => _openLogisticsNetworkUrl(
+                      LoginScreen.partnerLoginUri,
+                      'Partner Login',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: ServicePayColors.brand,
+                      backgroundColor: ServicePayColors.surface,
+                      side: const BorderSide(
+                        color: ServicePayColors.brand,
+                        width: 1.25,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    icon: const Icon(Icons.business_center_rounded, size: 17),
+                    label: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Partner Login',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: SizedBox(
+                  height: 42,
+                  child: OutlinedButton.icon(
+                    key: const Key('logistics-track-delivery-btn'),
+                    onPressed: () => _openLogisticsNetworkUrl(
+                      LoginScreen.trackDeliveryUri,
+                      'Track Delivery',
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: ServicePayColors.brand,
+                      backgroundColor: ServicePayColors.surface,
+                      side: const BorderSide(
+                        color: ServicePayColors.brand,
+                        width: 1.25,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                    ),
+                    icon: const Icon(Icons.local_shipping_rounded, size: 17),
+                    label: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Track Delivery',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(
     BuildContext context,
   ) {
     return Scaffold(
       backgroundColor: ServicePayColors.canvas,
+      resizeToAvoidBottomInset: true,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            physics: const ClampingScrollPhysics(),
             padding: const EdgeInsets.all(
               22,
             ),
@@ -1027,6 +1287,10 @@ class _LoginScreenState extends State<LoginScreen> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
+                        const SizedBox(
+                          height: 16,
+                        ),
+                        _buildLogisticsNetworkSection(),
                       ],
                     ),
                   ),
