@@ -13,4 +13,7 @@ router.post("/dual/bulk/start", controller.startDualBulk);
 router.post("/dual/bulk/pause", controller.pauseDualBulk);
 router.post("/dual/bulk/resume", controller.resumeDualBulk);
 router.post("/dual/customers/:customerId/provision", controller.provisionDualCustomer);
+router.post("/dual/customers/:customerId/sync", controller.syncDualCustomer);
+router.post("/dual/customers/:customerId/request-action", controller.requestCustomerAction);
+router.get("/dual/paystack-allocation", controller.paystackAllocation);
 module.exports = router;

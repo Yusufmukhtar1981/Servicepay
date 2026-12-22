@@ -126,9 +126,12 @@ exports.updateDualConfig = wrap(async (req, res) => {
 
 exports.startDualBulk = wrap(async (req, res) => {
   await access.assertActor(req, access.CAPABILITIES.virtualAccountsBulk);
+  const rawProviders = Array.isArray(req.body?.providers) ? req.body.providers : null;
   const bulk = await dualProvisioning.startBulkProvisioning({
     actor: req.user,
     batchSize: req.body?.batchSize,
+    providers: rawProviders,
+    mode: req.body?.mode || "ELIGIBLE",
     reason: req.body?.reason || "Started existing-customer dual virtual account bulk provisioning",
   });
   return res.status(202).json({ success: true, data: { bulk } });
@@ -177,4 +180,42 @@ exports.provisionDualCustomer = wrap(async (req, res) => {
     forceRetry: Boolean(req.body?.forceRetry),
   });
   return res.json({ success: true, data: { customerId, results } });
+});
+
+exports.syncDualCustomer = wrap(async (req, res) => {
+  await access.assertActor(req, access.CAPABILITIES.virtualAccountsGenerate);
+  const { customerId } = req.params;
+  if (!/^[a-f0-9]{24}$/i.test(String(customerId || ""))) {
+    throw fail(400, "Invalid customer ID.");
+  }
+  const results = await dualProvisioning.provisionDualForCustomer({
+    userId: customerId,
+    providers: ["PAYSTACK", "SECUREWAVENG"],
+    source: "SYNC_EXISTING",
+    actor: req.user,
+    reason: req.body?.reason || "Head Office synchronized existing virtual accounts",
+    forceRetry: true,
+  });
+  return res.json({ success: true, data: { customerId, results } });
+});
+
+exports.requestCustomerAction = wrap(async (req, res) => {
+  await access.assertActor(req, access.CAPABILITIES.virtualAccountsGenerate);
+  const { customerId } = req.params;
+  if (!/^[a-f0-9]{24}$/i.test(String(customerId || ""))) {
+    throw fail(400, "Invalid customer ID.");
+  }
+  const result = await dualProvisioning.sendCustomerActionRequest({
+    customerId,
+    actor: req.user,
+    kind: req.body?.kind || "CONSENT",
+    provider: req.body?.provider || "PAYSTACK",
+    customMessage: req.body?.message || "",
+  });
+  return res.json({ success: true, data: result });
+});
+
+exports.paystackAllocation = wrap(async (req, res) => {
+  const data = await dualProvisioning.getPaystackAllocationOverview();
+  return res.json({ success: true, data });
 });

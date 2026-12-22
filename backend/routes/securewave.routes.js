@@ -5,6 +5,7 @@ const router = express.Router();
 const {
   getBanks,
   getMyVirtualAccount,
+  authorizeVirtualAccountConsent,
   validateAccountName,
   generateVirtualAccount,
 } = require(
@@ -52,6 +53,12 @@ router.post(
   "/virtual-account",
   protect,
   generateVirtualAccount
+);
+
+router.post(
+  "/virtual-account/authorize-consent",
+  protect,
+  authorizeVirtualAccountConsent
 );
 
 router.post(

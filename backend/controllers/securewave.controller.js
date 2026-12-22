@@ -290,7 +290,7 @@ exports.getMyVirtualAccount = async (req, res) => {
     const customer = await User.findById(
       authenticatedUserId
     ).select(
-      "fullName email phone role status virtualAccount virtualAccountsByProvider"
+      "fullName email phone role status virtualAccount virtualAccountConsent virtualAccountsByProvider"
     );
 
     if (!customer) {
@@ -341,15 +341,29 @@ exports.getMyVirtualAccount = async (req, res) => {
           : null;
     const paystackAccount = formatVirtualAccount(paystackSource);
 
-    // Non-blocking background auto-provisioning for any eligible missing account
+    const consentRecorded = Boolean(
+      customer.virtualAccount?.consentRecordedAt ||
+      customer.virtualAccountConsent?.acceptedAt ||
+      customer.virtualAccountConsent?.accepted === true
+    );
+
+    // Non-blocking background auto-provisioning for any eligible, currently available missing account
+    const availableProviderIds = new Set(
+      (Array.isArray(availableProviders) ? availableProviders : []).map((p) =>
+        String(p?.provider || "").trim().toUpperCase()
+      )
+    );
     const missingProviders = [];
     if (
+      consentRecorded &&
+      availableProviderIds.has("PAYSTACK") &&
       paystackAccount.status === "NOT_CREATED" &&
       !paystackAccount.accountNumber
     ) {
       missingProviders.push("PAYSTACK");
     }
     if (
+      availableProviderIds.has("SECUREWAVENG") &&
       securewaveAccount.status === "NOT_CREATED" &&
       !securewaveAccount.accountNumber
     ) {
@@ -377,6 +391,7 @@ exports.getMyVirtualAccount = async (req, res) => {
         : "Virtual account has not been created yet.",
       data: {
         hasVirtualAccount: hasAnyActiveAccount,
+        consentRecorded,
         customerName: customer.fullName,
         virtualAccount,
         availableProviders,
@@ -393,6 +408,55 @@ exports.getMyVirtualAccount = async (req, res) => {
       success: false,
       message:
         "Unable to fetch virtual account.",
+    });
+  }
+};
+
+/*
+ * POST /api/securewave/virtual-account/authorize-consent
+ * One-time explicit in-app customer authorization that automatically starts provisioning.
+ */
+exports.authorizeVirtualAccountConsent = async (req, res) => {
+  try {
+    const userId = getAuthenticatedUserId(req);
+    if (!userId) {
+      return res.status(401).json({ success: false, message: "Authentication required." });
+    }
+    if (req.body?.consentAccepted !== true) {
+      return res.status(400).json({
+        success: false,
+        message: "Please confirm authorization (consentAccepted: true) to proceed.",
+      });
+    }
+    const dualProvisioning = require("../services/dualVirtualAccountProvisioning.service");
+    const out = await dualProvisioning.recordCustomerVirtualAccountConsent({
+      userId,
+      source: String(req.body?.source || "IN_APP_PROMPT").slice(0, 40),
+    });
+    const updatedUser = await User.findById(userId)
+      .select("fullName virtualAccount virtualAccountConsent virtualAccountsByProvider")
+      .lean();
+    const psRec = dualProvisioning.getProviderAccountRecord(updatedUser, "PAYSTACK");
+    const swRec = dualProvisioning.getProviderAccountRecord(updatedUser, "SECUREWAVENG");
+
+    return res.status(200).json({
+      success: true,
+      message: "Authorization saved and virtual account provisioning completed.",
+      data: {
+        consentRecorded: true,
+        consentRecordedAt: out.consentRecordedAt,
+        provisioningResults: out.results,
+        accountsByProvider: {
+          PAYSTACK: formatVirtualAccount(psRec),
+          SECUREWAVENG: formatVirtualAccount(swRec),
+        },
+      },
+    });
+  } catch (error) {
+    logProviderFailure("securewave.virtual_account.authorize_consent_failed", error);
+    return res.status(error?.statusCode || 500).json({
+      success: false,
+      message: error?.message || "Unable to complete virtual account authorization.",
     });
   }
 };
@@ -572,7 +636,21 @@ exports.generateVirtualAccount = async (
           deletedAt: null,
           $or: [
             { "virtualAccountsByProvider.PAYSTACK.status": { $exists: false } },
-            { "virtualAccountsByProvider.PAYSTACK.status": { $in: [null, "NOT_CREATED", "FAILED"] } },
+            {
+              "virtualAccountsByProvider.PAYSTACK.status": {
+                $in: [
+                  null,
+                  "NOT_CREATED",
+                  "FAILED",
+                  "CONSENT_REQUIRED",
+                  "KYC_REQUIRED",
+                  "MISSING_CUSTOMER_INFORMATION",
+                  "IDENTITY_VERIFICATION_REQUIRED",
+                  "PROVIDER_UNAVAILABLE",
+                  "PROVIDER_LIMIT_REACHED",
+                ],
+              },
+            },
           ],
           "virtualAccountsByProvider.PAYSTACK.accountNumber": { $in: [null, ""] },
         },

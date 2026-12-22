@@ -166,7 +166,7 @@ function assertCompliance({ customer, consentAccepted }) {
       "Paystack Dedicated Virtual Accounts require confirmed financial-services approval.",
       {
         statusCode: 503,
-        code: "COMPLIANCE_REQUIREMENT_UNMET",
+        code: "PROVIDER_UNAVAILABLE",
         provider: ID,
         definitePreCreationRejection: true,
       }
@@ -174,13 +174,15 @@ function assertCompliance({ customer, consentAccepted }) {
   }
 
   const hasConsent =
-    consentAccepted === true || Boolean(customer?.virtualAccount?.consentRecordedAt);
+    consentAccepted === true ||
+    Boolean(customer?.virtualAccount?.consentRecordedAt) ||
+    Boolean(customer?.virtualAccountConsent?.acceptedAt);
   if (!hasConsent) {
     throw createProviderError(
       "Explicit customer consent is required before creating a Paystack Dedicated Virtual Account.",
       {
         statusCode: 400,
-        code: "COMPLIANCE_REQUIREMENT_UNMET",
+        code: "CONSENT_REQUIRED",
         provider: ID,
         definitePreCreationRejection: true,
       }
@@ -188,11 +190,12 @@ function assertCompliance({ customer, consentAccepted }) {
   }
 }
 
-async function fetchOrCreatePaystackCustomer({ email, firstName, lastName, phoneNumber }) {
+async function fetchOrCreatePaystackCustomer({ email, firstName, lastName, phoneNumber, providerCustomerId = null }) {
+  const lookupKey = String(providerCustomerId || email || "").trim();
   try {
     const existing = await paystackRequest({
       method: "GET",
-      endpoint: `/customer/${encodeURIComponent(email)}`,
+      endpoint: `/customer/${encodeURIComponent(lookupKey)}`,
       timeout: 20000,
     });
     if (existing?.data?.customer_code) {
@@ -296,11 +299,19 @@ async function createVirtualAccount({
 }) {
   assertCompliance({ customer, kycProfile, consentAccepted });
 
+  const existingProviderCustomerId =
+    customer?.virtualAccountsByProvider?.PAYSTACK?.providerCustomerId ||
+    (String(customer?.virtualAccount?.provider || "").toUpperCase() === "PAYSTACK"
+      ? customer?.virtualAccount?.providerCustomerId
+      : null) ||
+    null;
+
   const psCustomer = await fetchOrCreatePaystackCustomer({
     email,
     firstName,
     lastName,
     phoneNumber,
+    providerCustomerId: existingProviderCustomerId,
   });
 
   if (!psCustomer?.customer_code) {
@@ -385,6 +396,20 @@ async function createVirtualAccount({
     });
   } catch (error) {
     const rawMsg = String(error?.message || "");
+    if (error.statusCode === 429 || /limit|quota|maximum.*account|allocation.*reached|too many/i.test(rawMsg)) {
+      const limitErr = createProviderError(
+        `Paystack virtual account allocation or rate limit reached: ${rawMsg}`,
+        {
+          statusCode: error.statusCode === 429 ? 429 : 400,
+          code: "PROVIDER_LIMIT_REACHED",
+          provider: ID,
+          providerResponse: error.providerResponse || null,
+          definitePreCreationRejection: true,
+        }
+      );
+      limitErr.endpoint = "/dedicated_account";
+      throw limitErr;
+    }
     if (
       (error.statusCode === 400 || error.statusCode === 403 || error.statusCode === 422) &&
       /identif|validat|bvn|kyc/i.test(rawMsg)
@@ -401,6 +426,23 @@ async function createVirtualAccount({
       );
       validationErr.endpoint = "/dedicated_account";
       throw validationErr;
+    }
+    if (
+      (error.statusCode === 400 || error.statusCode === 422) &&
+      /phone|email|first.?name|last.?name/i.test(rawMsg)
+    ) {
+      const infoErr = createProviderError(
+        `Missing or invalid customer information for Paystack: ${rawMsg}`,
+        {
+          statusCode: 400,
+          code: "MISSING_CUSTOMER_INFORMATION",
+          provider: ID,
+          providerResponse: error.providerResponse || null,
+          definitePreCreationRejection: true,
+        }
+      );
+      infoErr.endpoint = "/dedicated_account";
+      throw infoErr;
     }
     throw error;
   }
@@ -587,6 +629,54 @@ async function healthCheck() {
   }
 }
 
+async function checkDvaAllocationInfo() {
+  const started = Date.now();
+  try {
+    const [listResp, providersResp] = await Promise.all([
+      paystackRequest({
+        method: "GET",
+        endpoint: "/dedicated_account",
+        params: { active: true, currency: "NGN", perPage: 1, page: 1 },
+        timeout: 15000,
+      }),
+      paystackRequest({
+        method: "GET",
+        endpoint: "/dedicated_account/available_providers",
+        timeout: 15000,
+      }).catch(() => null),
+    ]);
+    const totalAllocated = Number(listResp?.meta?.total ?? (Array.isArray(listResp?.data) ? listResp.data.length : 0));
+    const providers = Array.isArray(providersResp?.data)
+      ? providersResp.data.map((p) => ({
+          providerSlug: p.provider_slug || "",
+          bankName: p.bank_name || "",
+          bankId: p.bank_id ?? null,
+        }))
+      : [];
+    return {
+      ok: true,
+      totalActiveDedicatedAccounts: totalAllocated,
+      preferredBank: getPreferredBank(),
+      availableBanks: providers,
+      latencyMs: Date.now() - started,
+      checkedAt: new Date().toISOString(),
+      note:
+        "Paystack does not expose a merchant maximum-allocation quota field via public API; monitor PROVIDER_LIMIT_REACHED responses or Paystack Dashboard Settings -> Dedicated Virtual Accounts.",
+    };
+  } catch (error) {
+    const classified = classifyProviderFailure(error);
+    return {
+      ok: false,
+      totalActiveDedicatedAccounts: null,
+      preferredBank: getPreferredBank(),
+      availableBanks: [],
+      error: error?.message || "Unable to query Paystack DVA allocation.",
+      category: classified.category,
+      checkedAt: new Date().toISOString(),
+    };
+  }
+}
+
 module.exports = {
   id: ID,
   displayName: DISPLAY_NAME,
@@ -594,6 +684,7 @@ module.exports = {
   extractVirtualAccount,
   createVirtualAccount,
   checkAccountStatus,
+  checkDvaAllocationInfo,
   verifyWebhookSignature,
   verifyTransactionPayment,
   healthCheck,
