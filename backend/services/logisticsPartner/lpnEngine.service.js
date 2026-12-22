@@ -65,6 +65,86 @@ function makeCode(prefix) {
   return `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
 }
 
+function generateStrongTempPassword() {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const symbols = "@#$%&*!";
+  const all = upper + lower + digits + symbols;
+  const pick = (set) => set[crypto.randomInt(0, set.length)];
+  const raw = [
+    pick(upper),
+    pick(upper),
+    pick(lower),
+    pick(lower),
+    pick(digits),
+    pick(digits),
+    pick(symbols),
+    ...Array.from({ length: 5 }, () => pick(all)),
+  ];
+  for (let i = raw.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [raw[i], raw[j]] = [raw[j], raw[i]];
+  }
+  return `Sp@${raw.join("")}`;
+}
+
+function validateStrongPassword(password, label = "Temporary password") {
+  const pwd = String(password || "");
+  if (pwd.length < 8) {
+    throw httpErr(400, `${label} must be at least 8 characters long.`, "WEAK_PASSWORD");
+  }
+  const hasUpper = /[A-Z]/.test(pwd);
+  const hasLower = /[a-z]/.test(pwd);
+  const hasDigit = /\d/.test(pwd);
+  const hasSymbol = /[^A-Za-z0-9]/.test(pwd);
+  if (!hasUpper || !hasLower || !hasDigit || !hasSymbol) {
+    throw httpErr(
+      400,
+      `${label} must include at least one uppercase letter, lowercase letter, number, and symbol.`,
+      "WEAK_PASSWORD"
+    );
+  }
+  return pwd;
+}
+
+function sanitizeDocumentEntry(doc = {}) {
+  const rawUrl = String(doc.url || "").trim();
+  let mimeType = String(doc.mimeType || "").trim();
+  let dataBase64 = String(doc.dataBase64 || "").trim();
+  let storedUrl = rawUrl;
+
+  // If caller uploaded a data: URI in url or dataBase64, store it privately in dataBase64 (never public URL)
+  const dataUriMatch = /^data:([^;]+);base64,(.+)$/i.exec(rawUrl || dataBase64);
+  if (dataUriMatch) {
+    mimeType = mimeType || dataUriMatch[1];
+    dataBase64 = dataUriMatch[2];
+    storedUrl = "";
+  }
+  return {
+    docType: String(doc.docType || "BUSINESS_DOC").trim().toUpperCase(),
+    fileName: String(doc.fileName || "document").trim(),
+    mimeType: mimeType || "application/octet-stream",
+    url: storedUrl,
+    dataBase64,
+    uploadedAt: doc.uploadedAt ? new Date(doc.uploadedAt) : new Date(),
+    verified: Boolean(doc.verified),
+  };
+}
+
+function stripPrivateDocPayload(docs = [], partnerId = "") {
+  return (Array.isArray(docs) ? docs : []).map((d, index) => ({
+    index,
+    docType: d.docType || "BUSINESS_DOC",
+    fileName: d.fileName || `document-${index + 1}`,
+    mimeType: d.mimeType || "application/octet-stream",
+    uploadedAt: d.uploadedAt || null,
+    verified: Boolean(d.verified),
+    hasPrivateContent: Boolean(d.dataBase64 || d.url),
+    secureDownloadPath: `/api/logistics-partners/admin/partners/${partnerId}/documents/${index}`,
+  }));
+}
+
 function maskPhonePublic(phone) {
   const s = String(phone || "").replace(/\s+/g, "");
   if (s.length <= 5) return "***";
@@ -203,9 +283,13 @@ async function createPartnerInternal({ body, source, actor }) {
     slug,
     companyName,
     companyLogoUrl: String(body.companyLogoUrl || "").trim(),
+    companyDescription: String(body.companyDescription || "").trim(),
     cacRegistrationNumber: String(body.cacRegistrationNumber || "").trim(),
     courierLicenceDetails: String(body.courierLicenceDetails || "").trim(),
-    registrationDocuments: Array.isArray(body.registrationDocuments) ? body.registrationDocuments : [],
+    ownerIdentificationInfo: String(body.ownerIdentificationInfo || "").trim(),
+    registrationDocuments: Array.isArray(body.registrationDocuments)
+      ? body.registrationDocuments.map(sanitizeDocumentEntry)
+      : [],
     ownerFullName,
     ownerPhone,
     email,
@@ -259,11 +343,10 @@ async function createPartnerInternal({ body, source, actor }) {
 
   // Create Owner Membership with mandatory first-login temporary password workflow
   const rawTempPass = String(body.temporaryPassword || body.ownerPassword || "").trim();
-  if (rawTempPass && rawTempPass.length < 8) {
-    throw httpErr(400, "Temporary password must be at least 8 characters.");
-  }
-  const temporaryPassword = rawTempPass || `Sp@${crypto.randomBytes(4).toString("hex")}9`;
-  const tempExpiryHours = Math.max(1, Math.min(336, Number(body.tempPasswordExpiryHours || 72)));
+  const temporaryPassword = rawTempPass
+    ? validateStrongPassword(rawTempPass, "Temporary password")
+    : generateStrongTempPassword();
+  const tempExpiryHours = Math.max(1, Math.min(336, Number(body.tempPasswordExpiryHours || 24)));
   const loginIdentifier = String(body.loginIdentifier || email).trim().toLowerCase();
   const activationToken = generateSecureToken(18);
   const ownerMember = await PartnerMembership.create({
@@ -285,6 +368,17 @@ async function createPartnerInternal({ body, source, actor }) {
 
   hqBranch.managerMemberId = ownerMember._id;
   await hqBranch.save();
+
+  if (!isHoCreated) {
+    // Internal Head Office notification for every new public partner application
+    await notifyPartner({
+      partnerId: "HEAD_OFFICE",
+      eventType: "NEW_PARTNER_APPLICATION",
+      title: "New Logistics Partner Application Pending Approval",
+      message: `${companyName} (${partnerId}) in ${state} / ${lga} submitted by ${ownerFullName} (${email}).`,
+      metadata: { partnerId, companyName, state, lga, email },
+    });
+  }
 
   await writeAudit({
     partnerId,
@@ -325,38 +419,74 @@ async function headOfficeUpdatePartnerStatus({ params, body = {}, user }) {
 
   const prev = partner.status;
   partner.status = nextStatus;
-  partner.statusReason = String(body.reason || "").trim();
+  partner.statusReason = String(body.reason || body.approvalNotes || "").trim();
+  if (body.approvalNotes !== undefined) {
+    partner.approvalNotes = String(body.approvalNotes || "").trim();
+  }
 
   let activationToken = null;
   let temporaryPassword = null;
+  let tempPasswordExpiresAt = null;
   if (["APPROVED", "ACTIVE"].includes(nextStatus)) {
+    partner.additionalInfoRequested = false;
     if (!partner.approvedAt) {
       partner.approvedAt = new Date();
       partner.approvedBy = user?._id || null;
     }
-    const billing = await PartnerBillingConfiguration.findOne({ partnerId: partner.partnerId }).lean();
-    if (!partner.trialStartsAt && (billing?.freeTrialDays ?? 30) > 0) {
-      partner.trialStartsAt = new Date();
-      partner.trialEndsAt = new Date(Date.now() + (billing?.freeTrialDays ?? 30) * 86400000);
+
+    // Update billing & free trial if supplied during approval
+    const billingPatch = {};
+    if (body.platformFeeNgn !== undefined && body.platformFeeNgn !== null && `${body.platformFeeNgn}`.trim() !== "") {
+      billingPatch.platformFeeNgn = Math.max(0, Number(body.platformFeeNgn));
     }
+    if (body.freeTrialDays !== undefined && body.freeTrialDays !== null && `${body.freeTrialDays}`.trim() !== "") {
+      billingPatch.freeTrialDays = Math.max(0, Number(body.freeTrialDays));
+    }
+    let billing = await PartnerBillingConfiguration.findOne({ partnerId: partner.partnerId }).lean();
+    if (Object.keys(billingPatch).length > 0) {
+      billingPatch.updatedBy = user?._id || null;
+      billing = await PartnerBillingConfiguration.findOneAndUpdate(
+        { partnerId: partner.partnerId },
+        { $set: billingPatch },
+        { upsert: true, returnDocument: "after" }
+      ).lean();
+    }
+
+    const effectiveTrialDays = Number(
+      body.freeTrialDays !== undefined && body.freeTrialDays !== null && `${body.freeTrialDays}`.trim() !== ""
+        ? body.freeTrialDays
+        : (billing?.freeTrialDays ?? 30)
+    );
+    if ((!partner.trialStartsAt || prev === "PENDING_REVIEW") && effectiveTrialDays > 0) {
+      partner.trialStartsAt = new Date();
+      partner.trialEndsAt = new Date(Date.now() + effectiveTrialDays * 86400000);
+    } else if (body.freeTrialDays !== undefined && effectiveTrialDays === 0) {
+      partner.trialEndsAt = null;
+    }
+
     activationToken = generateSecureToken(18);
     const setPatch = {
       status: "ACTIVE",
       activationTokenHash: hashToken(activationToken),
       activationTokenExpiresAt: new Date(Date.now() + 7 * 86400000),
     };
+    const incPatch = {};
     if (body.temporaryPassword || body.generateTemporaryPassword) {
-      const rawTp = String(body.temporaryPassword || "").trim() || `Sp@${crypto.randomBytes(4).toString("hex")}9`;
-      if (rawTp.length < 8) throw httpErr(400, "Temporary password must be at least 8 characters.");
+      const rawTp = String(body.temporaryPassword || "").trim()
+        ? validateStrongPassword(body.temporaryPassword, "Temporary password")
+        : generateStrongTempPassword();
       temporaryPassword = rawTp;
-      const expiryHrs = Math.max(1, Math.min(336, Number(body.tempPasswordExpiryHours || 72)));
+      const expiryHrs = Math.max(1, Math.min(336, Number(body.tempPasswordExpiryHours || 24)));
+      tempPasswordExpiresAt = new Date(Date.now() + expiryHrs * 3600000);
       setPatch.passwordHash = await hashPassword(rawTp);
       setPatch.mustChangePassword = true;
-      setPatch.tempPasswordExpiresAt = new Date(Date.now() + expiryHrs * 3600000);
+      setPatch.tempPasswordExpiresAt = tempPasswordExpiresAt;
+      incPatch.tokenVersion = 1;
     }
+    const updateDoc = Object.keys(incPatch).length ? { $set: setPatch, $inc: incPatch } : { $set: setPatch };
     await PartnerMembership.updateMany(
       { partnerId: partner.partnerId, role: "LOGISTICS_PARTNER_OWNER" },
-      { $set: setPatch }
+      updateDoc
     );
     await notifyPartner({
       partnerId: partner.partnerId,
@@ -372,7 +502,7 @@ async function headOfficeUpdatePartnerStatus({ params, body = {}, user }) {
     );
     await notifyPartner({
       partnerId: partner.partnerId,
-      eventType: "PARTNER_SUSPENDED",
+      eventType: `PARTNER_${nextStatus}`,
       title: `Partner Account ${nextStatus}`,
       message: partner.statusReason || `Account status updated to ${nextStatus} by Head Office.`,
     });
@@ -385,13 +515,13 @@ async function headOfficeUpdatePartnerStatus({ params, body = {}, user }) {
     action: "PARTNER_STATUS_UPDATED",
     entityType: "LogisticsPartner",
     entityId: partner._id,
-    summary: `Partner ${partner.partnerId} status changed ${prev} -> ${nextStatus}`,
+    summary: `Partner ${partner.partnerId} status changed ${prev} -> ${nextStatus}${partner.statusReason ? ` (Reason: ${partner.statusReason})` : ""}`,
   });
 
   return {
     partner: partner.toObject(),
     ...(activationToken ? { activationToken } : {}),
-    ...(temporaryPassword ? { temporaryPassword } : {}),
+    ...(temporaryPassword ? { temporaryPassword, tempPasswordExpiresAt } : {}),
   };
 }
 
@@ -400,10 +530,12 @@ async function headOfficeResetPartnerPassword({ params, body = {}, user }) {
   const partner = await LogisticsPartner.findOne({ partnerId }).lean();
   if (!partner) throw httpErr(404, "Logistics partner not found.");
 
-  const rawTp = String(body.temporaryPassword || "").trim() || `Sp@${crypto.randomBytes(4).toString("hex")}9`;
-  if (rawTp.length < 8) throw httpErr(400, "Temporary password must be at least 8 characters.");
-  const expiryHrs = Math.max(1, Math.min(336, Number(body.tempPasswordExpiryHours || 72)));
+  const rawTp = String(body.temporaryPassword || "").trim()
+    ? validateStrongPassword(body.temporaryPassword, "Temporary password")
+    : generateStrongTempPassword();
+  const expiryHrs = Math.max(1, Math.min(336, Number(body.tempPasswordExpiryHours || 24)));
   const expiresAt = new Date(Date.now() + expiryHrs * 3600000);
+  const reason = String(body.reason || "Temporary password reset by Head Office").trim();
 
   const memberFilter = body.email
     ? { partnerId, email: String(body.email).trim().toLowerCase() }
@@ -417,13 +549,21 @@ async function headOfficeResetPartnerPassword({ params, body = {}, user }) {
   member.tokenVersion = (member.tokenVersion || 1) + 1; // Revoke all previous sessions!
   await member.save();
 
+  await notifyPartner({
+    partnerId,
+    recipientMemberId: member._id,
+    eventType: "PASSWORD_RESET_BY_HEAD_OFFICE",
+    title: "Temporary Password Issued by Head Office",
+    message: `ServicePay Head Office reset your partner portal password. All previous sessions have been signed out. You must set a new password upon login. Expires: ${expiresAt.toISOString()}.`,
+  });
+
   await writeAudit({
     partnerId,
     actor: user,
     action: "PARTNER_PASSWORD_RESET_BY_HEAD_OFFICE",
     entityType: "PartnerMembership",
     entityId: member._id,
-    summary: `Head Office reset temporary password for ${member.email} (sessions revoked, mustChangePassword=true)`,
+    summary: `Head Office reset temporary password for ${member.email} (expiry=${expiryHrs}h, sessions revoked, mustChangePassword=true; Reason: ${reason})`,
   });
 
   return {
@@ -432,9 +572,195 @@ async function headOfficeResetPartnerPassword({ params, body = {}, user }) {
     loginIdentifier: member.loginIdentifier || member.email,
     temporaryPassword: rawTp,
     tempPasswordExpiresAt: expiresAt,
+    expiryHours: expiryHrs,
     mustChangePassword: true,
     sessionsRevoked: true,
   };
+}
+
+async function headOfficeForcePasswordChange({ params, body = {}, user }) {
+  const partnerId = String(params.partnerId || "").toUpperCase();
+  const partner = await LogisticsPartner.findOne({ partnerId }).lean();
+  if (!partner) throw httpErr(404, "Logistics partner not found.");
+  const reason = String(body.reason || "Mandatory password change enforced by Head Office").trim();
+  const memberFilter = body.email
+    ? { partnerId, email: String(body.email).trim().toLowerCase() }
+    : { partnerId, role: "LOGISTICS_PARTNER_OWNER" };
+  const member = await PartnerMembership.findOne(memberFilter);
+  if (!member) throw httpErr(404, "Partner account member not found.");
+
+  member.mustChangePassword = true;
+  member.tokenVersion = (member.tokenVersion || 1) + 1;
+  await member.save();
+
+  await notifyPartner({
+    partnerId,
+    recipientMemberId: member._id,
+    eventType: "FORCE_PASSWORD_CHANGE",
+    title: "Password Change Required",
+    message: `ServicePay Head Office requires you to update your Partner Portal password on your next login. Reason: ${reason}`,
+  });
+
+  await writeAudit({
+    partnerId,
+    actor: user,
+    action: "PARTNER_FORCE_PASSWORD_CHANGE",
+    entityType: "PartnerMembership",
+    entityId: member._id,
+    summary: `Forced password change & revoked sessions for ${member.email} (Reason: ${reason})`,
+  });
+  return { partnerId, email: member.email, mustChangePassword: true, sessionsRevoked: true };
+}
+
+async function headOfficeRevokePartnerSessions({ params, body = {}, user }) {
+  const partnerId = String(params.partnerId || "").toUpperCase();
+  const partner = await LogisticsPartner.findOne({ partnerId }).lean();
+  if (!partner) throw httpErr(404, "Logistics partner not found.");
+  const reason = String(body.reason || "Active sessions revoked by Head Office").trim();
+  const res = await PartnerMembership.updateMany(
+    { partnerId },
+    { $inc: { tokenVersion: 1 } }
+  );
+  await notifyPartner({
+    partnerId,
+    eventType: "SESSIONS_REVOKED",
+    title: "All Active Sessions Signed Out",
+    message: `ServicePay Head Office signed out all active Partner Portal sessions. Reason: ${reason}`,
+  });
+  await writeAudit({
+    partnerId,
+    actor: user,
+    action: "PARTNER_SESSIONS_REVOKED",
+    entityType: "LogisticsPartner",
+    entityId: partner._id,
+    summary: `Revoked active sessions for ${res.modifiedCount || 0} member(s) in ${partnerId} (Reason: ${reason})`,
+  });
+  return { partnerId, sessionsRevoked: true, affectedMembers: res.modifiedCount || 0 };
+}
+
+async function headOfficeRequestAdditionalInfo({ params, body = {}, user }) {
+  const partnerId = String(params.partnerId || "").toUpperCase();
+  const partner = await LogisticsPartner.findOne({ partnerId });
+  if (!partner) throw httpErr(404, "Logistics partner not found.");
+  const note = String(body.note || body.reason || "").trim();
+  if (!note) throw httpErr(400, "Please specify what additional information or documents are required.");
+
+  partner.additionalInfoRequested = true;
+  partner.additionalInfoRequestNote = note;
+  partner.additionalInfoRequestedAt = new Date();
+  await partner.save();
+
+  await notifyPartner({
+    partnerId,
+    eventType: "ADDITIONAL_INFO_REQUESTED",
+    title: "Additional Information Requested by Head Office",
+    message: note,
+  });
+  await writeAudit({
+    partnerId,
+    actor: user,
+    action: "PARTNER_ADDITIONAL_INFO_REQUESTED",
+    entityType: "LogisticsPartner",
+    entityId: partner._id,
+    summary: `Head Office requested additional info from ${partnerId}: ${note}`,
+  });
+  return { partner: partner.toObject(), additionalInfoRequested: true, note };
+}
+
+async function headOfficeEditPartnerDetails({ params, body = {}, user }) {
+  const partnerId = String(params.partnerId || "").toUpperCase();
+  const partner = await LogisticsPartner.findOne({ partnerId });
+  if (!partner) throw httpErr(404, "Logistics partner not found.");
+
+  const editable = [
+    "companyName",
+    "companyLogoUrl",
+    "companyDescription",
+    "cacRegistrationNumber",
+    "courierLicenceDetails",
+    "ownerFullName",
+    "ownerPhone",
+    "ownerIdentificationInfo",
+    "supportPhone",
+    "officeAddress",
+    "state",
+    "lga",
+    "maxBranchesAllowed",
+    "interstateOptIn",
+    "approvalNotes",
+  ];
+  const before = {};
+  const after = {};
+  for (const field of editable) {
+    if (body[field] !== undefined) {
+      before[field] = partner[field];
+      partner[field] = typeof body[field] === "string" ? body[field].trim() : body[field];
+      after[field] = partner[field];
+    }
+  }
+  if (body.coverageAreas !== undefined) {
+    before.coverageAreas = partner.coverageAreas;
+    partner.coverageAreas = Array.isArray(body.coverageAreas)
+      ? body.coverageAreas
+      : String(body.coverageAreas || "").split(",").map((s) => s.trim()).filter(Boolean);
+    after.coverageAreas = partner.coverageAreas;
+  }
+  if (body.freeTrialDays !== undefined) {
+    const days = Math.max(0, Number(body.freeTrialDays || 0));
+    before.trialEndsAt = partner.trialEndsAt;
+    if (days > 0) {
+      partner.trialStartsAt = partner.trialStartsAt || new Date();
+      partner.trialEndsAt = new Date(Date.now() + days * 86400000);
+    } else {
+      partner.trialEndsAt = null;
+    }
+    after.trialEndsAt = partner.trialEndsAt;
+    await PartnerBillingConfiguration.findOneAndUpdate(
+      { partnerId },
+      { $set: { freeTrialDays: days, updatedBy: user?._id || null } },
+      { upsert: true }
+    );
+  }
+  await partner.save();
+
+  const reason = String(body.reason || "Partner details updated by Head Office").trim();
+  await writeAudit({
+    partnerId,
+    actor: user,
+    action: "PARTNER_DETAILS_UPDATED",
+    entityType: "LogisticsPartner",
+    entityId: partner._id,
+    summary: `Updated details for ${partner.companyName} (${partnerId}) — ${reason}`,
+    before,
+    after,
+  });
+  return partner.toObject();
+}
+
+async function headOfficeSendPartnerNotification({ params, body = {}, user }) {
+  const partnerId = String(params.partnerId || "").toUpperCase();
+  const partner = await LogisticsPartner.findOne({ partnerId }).lean();
+  if (!partner) throw httpErr(404, "Logistics partner not found.");
+  const title = String(body.title || "").trim();
+  const message = String(body.message || "").trim();
+  if (!title || !message) throw httpErr(400, "Notification title and message are required.");
+
+  await notifyPartner({
+    partnerId,
+    eventType: "HEAD_OFFICE_MESSAGE",
+    title,
+    message,
+    metadata: { sentBy: user?.email || user?.fullName || "Head Office" },
+  });
+  await writeAudit({
+    partnerId,
+    actor: user,
+    action: "HEAD_OFFICE_NOTIFICATION_SENT",
+    entityType: "LogisticsPartner",
+    entityId: partner._id,
+    summary: `Sent notification "${title}" to ${partnerId}`,
+  });
+  return { sent: true, partnerId, title };
 }
 
 async function partnerLogin({ body = {} }) {
@@ -1313,8 +1639,13 @@ async function submitPublicPartnerBooking({ slug, body = {} }) {
 // HEAD OFFICE CONTROL CENTER & PERFORMANCE RANKINGS
 // ============================================================================
 
-async function getHeadOfficeOverview() {
-  const [settings, partners, totalBranches, totalRiders, totalEmployees, totalCustomers, orders, fees, credits] = await Promise.all([
+async function getHeadOfficePendingCount() {
+  const pendingApplications = await LogisticsPartner.countDocuments({ status: "PENDING_REVIEW" });
+  return { pendingApplications };
+}
+
+async function getHeadOfficeOverview({ query = {} } = {}) {
+  const [settings, allPartners, totalBranches, totalRiders, totalEmployees, totalCustomers, orders, fees, credits, hoNotifications] = await Promise.all([
     getOrInitPlatformSettings(),
     LogisticsPartner.find().sort({ createdAt: -1 }).lean(),
     PartnerBranch.countDocuments(),
@@ -1324,21 +1655,71 @@ async function getHeadOfficeOverview() {
     PartnerDeliveryOrder.find().select("status deliveryType partnerId createdAt deliveredAt").lean(),
     PartnerPlatformFee.find().lean(),
     PartnerServiceCreditLedger.find({ entryType: "CREDIT_PURCHASE" }).lean(),
+    PartnerNotification.find({ partnerId: "HEAD_OFFICE" }).sort({ createdAt: -1 }).limit(30).lean(),
   ]);
 
   const now = new Date();
   const totalPlatformRevenue = fees.filter((f) => f.status === "DEDUCTED").reduce((s, f) => s + Number(f.feeAmountNgn || 0), 0);
-  const outstandingPlatformFees = partners.reduce((s, p) => s + Number(p.outstandingPlatformFees || 0), 0);
+  const outstandingPlatformFees = allPartners.reduce((s, p) => s + Number(p.outstandingPlatformFees || 0), 0);
   const serviceCreditPurchases = credits.reduce((s, c) => s + Number(c.amountNgn || 0), 0);
+
+  // Build filter options from actual production partners
+  const availableStates = [...new Set(allPartners.map((p) => String(p.state || "").trim()).filter(Boolean))].sort();
+  const availableLgas = [...new Set(allPartners.map((p) => String(p.lga || "").trim()).filter(Boolean))].sort();
+
+  // Apply search & filters without changing global KPIs
+  const q = String(query.q || "").trim().toLowerCase();
+  const statusFilter = String(query.status || "").trim().toUpperCase();
+  const stateFilter = String(query.state || "").trim().toLowerCase();
+  const lgaFilter = String(query.lga || "").trim().toLowerCase();
+  const fromDate = query.from ? new Date(query.from) : null;
+  const toDate = query.to ? new Date(query.to) : null;
+  if (toDate && !Number.isNaN(toDate.getTime())) toDate.setHours(23, 59, 59, 999);
+
+  const filteredPartners = allPartners
+    .filter((p) => {
+      if (statusFilter && statusFilter !== "ALL") {
+        if (statusFilter === "APPROVED_OR_ACTIVE") {
+          if (!["APPROVED", "ACTIVE"].includes(p.status)) return false;
+        } else if (p.status !== statusFilter) {
+          return false;
+        }
+      }
+      if (stateFilter && String(p.state || "").trim().toLowerCase() !== stateFilter) return false;
+      if (lgaFilter && String(p.lga || "").trim().toLowerCase() !== lgaFilter) return false;
+      if (fromDate && !Number.isNaN(fromDate.getTime()) && new Date(p.createdAt) < fromDate) return false;
+      if (toDate && !Number.isNaN(toDate.getTime()) && new Date(p.createdAt) > toDate) return false;
+      if (q) {
+        const hay = [
+          p.companyName,
+          p.ownerFullName,
+          p.email,
+          p.ownerPhone,
+          p.supportPhone,
+          p.partnerId,
+          p.cacRegistrationNumber,
+        ]
+          .map((v) => String(v || "").toLowerCase())
+          .join(" ");
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    })
+    .map((p) => ({
+      ...p,
+      registrationDocuments: stripPrivateDocPayload(p.registrationDocuments, p.partnerId),
+    }));
 
   return {
     settings: settings.toObject(),
     kpis: {
-      totalRegisteredPartners: partners.length,
-      activePartners: partners.filter((p) => ["ACTIVE", "APPROVED"].includes(p.status)).length,
-      pendingApplications: partners.filter((p) => p.status === "PENDING_REVIEW").length,
-      suspendedPartners: partners.filter((p) => p.status === "SUSPENDED").length,
-      partnersOnFreeTrial: partners.filter((p) => p.trialEndsAt && new Date(p.trialEndsAt) > now).length,
+      totalRegisteredPartners: allPartners.length,
+      pendingApplications: allPartners.filter((p) => p.status === "PENDING_REVIEW").length,
+      approvedPartners: allPartners.filter((p) => ["APPROVED", "ACTIVE"].includes(p.status)).length,
+      activePartners: allPartners.filter((p) => p.status === "ACTIVE").length,
+      suspendedPartners: allPartners.filter((p) => p.status === "SUSPENDED").length,
+      rejectedApplications: allPartners.filter((p) => p.status === "REJECTED").length,
+      partnersOnFreeTrial: allPartners.filter((p) => p.trialEndsAt && new Date(p.trialEndsAt) > now).length,
       totalPartnerBranches: totalBranches,
       totalPartnerRiders: totalRiders,
       totalPartnerEmployees: totalEmployees,
@@ -1351,8 +1732,189 @@ async function getHeadOfficeOverview() {
       serviceCreditPurchases: Number(serviceCreditPurchases.toFixed(2)),
       outstandingPlatformFees: Number(outstandingPlatformFees.toFixed(2)),
     },
-    partners,
+    availableStates,
+    availableLgas,
+    headOfficeNotifications: hoNotifications,
+    partners: filteredPartners,
   };
+}
+
+async function getHeadOfficePartnerFullDetails({ params, query = {} }) {
+  const partnerId = String(params.partnerId || "").toUpperCase();
+  const partnerDoc = await LogisticsPartner.findOne({ partnerId }).lean();
+  if (!partnerDoc) throw httpErr(404, "Logistics partner not found.");
+
+  const period = String(query.period || "all").toLowerCase();
+  const hasDateFilter = ["daily", "today", "weekly", "week", "monthly", "month", "yearly", "year", "custom"].includes(period);
+  let rangeStart = null;
+  let rangeEnd = null;
+  if (hasDateFilter) {
+    const mapped = period === "daily" ? "today" : period === "weekly" ? "week" : period === "monthly" ? "month" : period === "yearly" ? "year" : period;
+    const r = resolveDateRange(mapped, query.from, query.to);
+    rangeStart = r.start;
+    rangeEnd = r.end;
+  }
+  const dateFilter = rangeStart && rangeEnd ? { createdAt: { $gte: rangeStart, $lte: rangeEnd } } : {};
+
+  const [
+    branches,
+    staff,
+    riders,
+    customers,
+    orders,
+    interstate,
+    billing,
+    ledger,
+    platformFees,
+    expenses,
+    payments,
+    complaints,
+    notifications,
+    auditLogs,
+  ] = await Promise.all([
+    PartnerBranch.find({ partnerId }).sort({ isHeadquarters: -1, createdAt: 1 }).lean(),
+    PartnerMembership.find({ partnerId }).select("-passwordHash -activationTokenHash -resetTokenHash").sort({ createdAt: 1 }).lean(),
+    PartnerRider.find({ partnerId }).sort({ createdAt: -1 }).lean(),
+    PartnerCustomer.find({ partnerId }).sort({ createdAt: -1 }).limit(100).lean(),
+    PartnerDeliveryOrder.find({ partnerId, ...dateFilter }).sort({ createdAt: -1 }).limit(200).lean(),
+    PartnerCollaboration.find({
+      $or: [{ originPartnerId: partnerId }, { destinationPartnerId: partnerId }],
+      ...dateFilter,
+    }).sort({ createdAt: -1 }).limit(100).lean(),
+    PartnerBillingConfiguration.findOne({ partnerId }).lean(),
+    PartnerServiceCreditLedger.find({ partnerId, ...dateFilter }).sort({ createdAt: -1 }).limit(100).lean(),
+    PartnerPlatformFee.find({ partnerId, ...dateFilter }).sort({ createdAt: -1 }).limit(200).lean(),
+    PartnerExpense.find({ partnerId, ...dateFilter }).sort({ createdAt: -1 }).limit(100).lean(),
+    PartnerPaymentRecord.find({ partnerId, ...dateFilter }).sort({ createdAt: -1 }).limit(100).lean(),
+    PartnerComplaint.find({ partnerId }).sort({ createdAt: -1 }).limit(100).lean(),
+    PartnerNotification.find({ partnerId }).sort({ createdAt: -1 }).limit(100).lean(),
+    PartnerAuditLog.find({ partnerId }).sort({ createdAt: -1 }).limit(150).lean(),
+  ]);
+
+  const ownerAccount = staff.find((m) => m.role === "LOGISTICS_PARTNER_OWNER") || staff[0] || null;
+  const managers = staff.filter((m) => ["LOGISTICS_PARTNER_OWNER", "LOGISTICS_PARTNER_ADMIN", "LOGISTICS_PARTNER_MANAGER", "LOGISTICS_PARTNER_BRANCH_MANAGER"].includes(m.role));
+  const completedDeliveries = orders.filter((o) => o.status === "DELIVERED").length;
+  const failedDeliveries = orders.filter((o) => o.status === "FAILED_DELIVERY").length;
+  const cancelledDeliveries = orders.filter((o) => ["CANCELLED", "RETURNED"].includes(o.status)).length;
+  const pendingDeliveries = orders.filter((o) => !["DELIVERED", "FAILED_DELIVERY", "CANCELLED", "RETURNED"].includes(o.status)).length;
+
+  // Clearly distinguish Partner Delivery Revenue vs ServicePay Platform Fees
+  const partnerDeliveryRevenue = orders.reduce((s, o) => s + Number(o.amountCollected || 0), 0);
+  const partnerBilledOrderValue = orders.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
+  const partnerExpenses = expenses.reduce((s, e) => s + Number(e.amountNgn || 0), 0);
+  const servicePayPlatformFeesDeducted = platformFees.filter((f) => f.status === "DEDUCTED").reduce((s, f) => s + Number(f.feeAmountNgn || 0), 0);
+  const servicePayPlatformFeesWaived = platformFees.filter((f) => f.status === "TRIAL_WAIVED").reduce((s, f) => s + Number(f.feeAmountNgn || 0), 0);
+
+  const now = new Date();
+  const inFreeTrial = Boolean(partnerDoc.trialEndsAt && new Date(partnerDoc.trialEndsAt) > now);
+  const trialDaysRemaining = inFreeTrial
+    ? Math.max(0, Math.ceil((new Date(partnerDoc.trialEndsAt) - now) / 86400000))
+    : 0;
+
+  return {
+    period,
+    dateRange: rangeStart && rangeEnd ? { start: rangeStart, end: rangeEnd } : null,
+    partner: {
+      ...partnerDoc,
+      registrationDocuments: stripPrivateDocPayload(partnerDoc.registrationDocuments, partnerId),
+    },
+    ownerAccount,
+    billing: billing || null,
+    freeTrialStatus: {
+      active: inFreeTrial,
+      startsAt: partnerDoc.trialStartsAt || null,
+      endsAt: partnerDoc.trialEndsAt || null,
+      daysRemaining: trialDaysRemaining,
+    },
+    operational: {
+      branchCount: branches.length,
+      managerCount: managers.length,
+      employeeCount: staff.length,
+      riderCount: riders.length,
+      customerCount: customers.length,
+      totalDeliveryOrders: orders.length,
+      interstateCollaborationCount: interstate.length,
+      completedDeliveries,
+      pendingDeliveries,
+      failedDeliveries,
+      cancelledDeliveries,
+      branches,
+      managers,
+      employees: staff,
+      riders,
+      customers,
+      orders,
+      interstateCollaborations: interstate,
+    },
+    financial: {
+      partnerDeliveryRevenue: Number(partnerDeliveryRevenue.toFixed(2)),
+      partnerBilledOrderValue: Number(partnerBilledOrderValue.toFixed(2)),
+      partnerExpenses: Number(partnerExpenses.toFixed(2)),
+      servicePayPlatformFees: Number(servicePayPlatformFeesDeducted.toFixed(2)),
+      servicePayTrialWaivedFees: Number(servicePayPlatformFeesWaived.toFixed(2)),
+      serviceCreditBalance: Number(partnerDoc.serviceCreditBalance || 0),
+      outstandingPlatformFees: Number(partnerDoc.outstandingPlatformFees || 0),
+      expenses,
+      platformFeeRecords: platformFees,
+      paymentHistory: payments,
+      creditLedger: ledger,
+    },
+    additional: {
+      complaints,
+      notifications,
+      partnershipAgreement: {
+        accepted: Boolean(partnerDoc.partnershipAgreementAccepted),
+        acceptedAt: partnerDoc.partnershipAgreementAcceptedAt || null,
+        version: partnerDoc.partnershipAgreementVersion || "Not Provided",
+        privacyConsentAccepted: Boolean(partnerDoc.privacyConsentAccepted),
+      },
+      auditLogs,
+    },
+    // Backwards-compatible top-level aliases
+    branches,
+    staff,
+    riders,
+    orders,
+    ledger,
+    complaints,
+  };
+}
+
+async function getHeadOfficePartnerDocument({ params, user }) {
+  const partnerId = String(params.partnerId || "").toUpperCase();
+  const idx = Number(params.docIndex);
+  if (!Number.isInteger(idx) || idx < 0) throw httpErr(400, "Invalid document index.");
+  const partner = await LogisticsPartner.findOne({ partnerId }).lean();
+  if (!partner) throw httpErr(404, "Logistics partner not found.");
+  const docs = Array.isArray(partner.registrationDocuments) ? partner.registrationDocuments : [];
+  const doc = docs[idx];
+  if (!doc) throw httpErr(404, "Document not found.");
+
+  await writeAudit({
+    partnerId,
+    actor: user,
+    action: "PARTNER_DOCUMENT_ACCESSED",
+    entityType: "LogisticsPartner",
+    entityId: partner._id,
+    summary: `Authorized Head Office accessed private document #${idx} (${doc.docType || "DOC"}: ${doc.fileName || "file"})`,
+  });
+
+  if (doc.dataBase64) {
+    return {
+      fileName: doc.fileName || `partner-${partnerId}-doc-${idx}`,
+      mimeType: doc.mimeType || "application/octet-stream",
+      buffer: Buffer.from(doc.dataBase64, "base64"),
+    };
+  }
+  const dataUriMatch = /^data:([^;]+);base64,(.+)$/i.exec(String(doc.url || ""));
+  if (dataUriMatch) {
+    return {
+      fileName: doc.fileName || `partner-${partnerId}-doc-${idx}`,
+      mimeType: dataUriMatch[1],
+      buffer: Buffer.from(dataUriMatch[2], "base64"),
+    };
+  }
+  throw httpErr(404, "Document binary content is not stored privately for this entry.");
 }
 
 async function getPartnerPerformanceRankings({ query = {} }) {
@@ -1659,6 +2221,14 @@ module.exports = {
   headOfficeCreatePartner,
   headOfficeUpdatePartnerStatus,
   headOfficeResetPartnerPassword,
+  headOfficeForcePasswordChange,
+  headOfficeRevokePartnerSessions,
+  headOfficeRequestAdditionalInfo,
+  headOfficeEditPartnerDetails,
+  headOfficeSendPartnerNotification,
+  getHeadOfficePendingCount,
+  getHeadOfficePartnerFullDetails,
+  getHeadOfficePartnerDocument,
   partnerLogin,
   activatePartnerAccount,
   changePartnerPassword,
