@@ -9,6 +9,7 @@ import 'services/receipt_download.dart';
 import 'customer_receipt_privacy.dart';
 import 'servicepay_theme.dart';
 import 'widgets/receipt_pdf_actions.dart';
+import 'widgets/prohibited_items_compliance.dart';
 import 'widgets/servicepay_brand_logo.dart';
 
 /// A receipt is rendered only from the values supplied by the completed
@@ -281,6 +282,11 @@ class _ReceiptScreenState extends State<ReceiptScreen> {
           const SizedBox(height: 6),
           const Text('One Platform, Many Solutions.',
               style: TextStyle(color: Colors.black54, fontSize: 12)),
+          if (widget.serviceName.toLowerCase().contains('deliver') ||
+              widget.serviceName.toLowerCase().contains('logistic') ||
+              widget.serviceName.toLowerCase().contains('shipment') ||
+              widget.serviceName.toLowerCase().contains('parcel'))
+            const ProhibitedItemsReceiptDisclaimer(compact: true),
         ]),
       );
 

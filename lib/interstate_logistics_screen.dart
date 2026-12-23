@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'widgets/prohibited_items_compliance.dart';
 import 'package:http/http.dart' as http;
 
 import 'services/session_store.dart';
@@ -641,6 +643,14 @@ class _InterstateShipmentWizardState extends State<InterstateShipmentWizard> {
         'serviceType': _serviceType,
         'protection': _protection,
         'prohibitedItemsAcknowledged': _prohibitedAcknowledged,
+        'prohibitedItemsDeclarationAccepted': _prohibitedAcknowledged,
+        'prohibitedItemsDeclaration': <String, dynamic>{
+          'accepted': _prohibitedAcknowledged,
+          'version': ProhibitedItemsCompliance.declarationVersion,
+          'channel': kIsWeb
+              ? 'CUSTOMER_INTERSTATE_WEB'
+              : 'CUSTOMER_INTERSTATE_ANDROID',
+        },
         // Pricing validates these canonical top-level parcel measures.
         'weightKg': num.tryParse(_value('weightKg')),
         'declaredValue': num.tryParse(_value('declaredValue')),
@@ -1034,14 +1044,12 @@ class _InterstateShipmentWizardState extends State<InterstateShipmentWizard> {
             subtitle: const Text('Requires careful handling')),
         _field('specialHandling', 'Special handling note (optional)',
             required: false, lines: 2),
-        CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            value: _prohibitedAcknowledged,
-            onChanged: (bool? value) =>
-                setState(() => _prohibitedAcknowledged = value ?? false),
-            title: const Text(
-                'I confirm this parcel contains no prohibited, illegal or dangerous goods.'),
-            controlAffinity: ListTileControlAffinity.leading)
+        const SizedBox(height: 8),
+        ProhibitedItemsDeclarationCheckbox(
+          value: _prohibitedAcknowledged,
+          onChanged: (bool value) =>
+              setState(() => _prohibitedAcknowledged = value),
+        ),
       ]);
   Widget _optionsPage() {
     final bool expressAvailable = _route?['expressEnabled'] == true ||

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import '../servicepay_theme.dart';
+import 'prohibited_items_compliance.dart';
 import '../services/delivery_document_actions.dart';
 import '../services/session_store.dart';
 
@@ -295,6 +296,7 @@ class _DeliveryDocumentDialogState extends State<DeliveryDocumentDialog> {
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       const Text('Includes official ServicePay logo & scannable tracking QR.'),
+                      const ProhibitedItemsReceiptDisclaimer(compact: true),
                     ],
                   ),
                 ),

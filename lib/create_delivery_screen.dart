@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'widgets/prohibited_items_compliance.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
@@ -83,6 +85,7 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
 
   bool isLoading = false;
   bool isLoadingCoverage = true;
+  bool _prohibitedItemsAccepted = false;
   String coverageError = '';
   String selectedPickupStateCode = '';
   String selectedDeliveryStateCode = '';
@@ -637,6 +640,10 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
   }
 
   Future<void> createDelivery() async {
+    if (!_prohibitedItemsAccepted) {
+      showMessage(ProhibitedItemsCompliance.requiredErrorMessage);
+      return;
+    }
     if (isLoadingPrice || deliveryPrice == null || deliveryPriceVersion == null) {
       await loadDeliveryPrice();
       return;
@@ -723,6 +730,12 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
               'receiverPhone': receiverPhoneController.text.trim(),
               'packageDescription': packageDescriptionController.text.trim(),
               'deliveryPriceVersion': deliveryPriceVersion,
+              'prohibitedItemsDeclarationAccepted': _prohibitedItemsAccepted,
+              'prohibitedItemsDeclaration': <String, dynamic>{
+                'accepted': _prohibitedItemsAccepted,
+                'version': ProhibitedItemsCompliance.declarationVersion,
+                'channel': kIsWeb ? 'CUSTOMER_WEB' : 'CUSTOMER_ANDROID',
+              },
               ...magicFields,
             }),
           )
@@ -1629,13 +1642,26 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
                   ),
                 ),
                 const SizedBox(
-                  height: 8,
+                  height: 12,
+                ),
+                ProhibitedItemsDeclarationCheckbox(
+                  value: _prohibitedItemsAccepted,
+                  onChanged: (bool checked) =>
+                      setState(() => _prohibitedItemsAccepted = checked),
+                ),
+                const SizedBox(
+                  height: 12,
                 ),
                 SizedBox(
                   width: double.infinity,
                   height: 54,
                   child: FilledButton.icon(
-                    onPressed: isLoading || isLoadingPrice || deliveryPrice == null ? null : createDelivery,
+                    onPressed: isLoading ||
+                            isLoadingPrice ||
+                            deliveryPrice == null ||
+                            !_prohibitedItemsAccepted
+                        ? null
+                        : createDelivery,
                     icon: isLoading
                         ? const SizedBox(
                             width: 22,

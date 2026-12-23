@@ -9,6 +9,7 @@ import '../services/delivery_document_actions.dart';
 import '../services/session_store.dart';
 import 'delivery_manager_api.dart';
 import 'delivery_manager_charts.dart';
+import '../widgets/prohibited_items_compliance.dart';
 
 class _DmNavGroup {
   const _DmNavGroup(this.title, this.items);
@@ -1544,6 +1545,7 @@ class _DeliveryManagerDashboardScreenState
     String payMethod = 'CASH';
     String payStatus = 'PAID';
     String scope = 'LOCAL';
+    bool prohibitedAccepted = false;
 
     return StatefulBuilder(
       builder: (ctx, setS) => _sectionCard(
@@ -1604,10 +1606,21 @@ class _DeliveryManagerDashboardScreenState
                 ),
               ],
             ),
+            const SizedBox(height: 14),
+            ProhibitedItemsDeclarationCheckbox(
+              value: prohibitedAccepted,
+              isStaffOrder: true,
+              onChanged: (bool checked) =>
+                  setS(() => prohibitedAccepted = checked),
+            ),
             const SizedBox(height: 16),
             FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: _brandGreen, padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14)),
               onPressed: () async {
+                if (!prohibitedAccepted) {
+                  _snack(ProhibitedItemsCompliance.requiredErrorMessage, error: true);
+                  return;
+                }
                 try {
                   final res = await _api.createOfflineOrder(<String, dynamic>{
                     'senderName': sn.text.trim(),
@@ -1623,6 +1636,12 @@ class _DeliveryManagerDashboardScreenState
                     'deliveryScope': scope,
                     'paymentMethod': payMethod,
                     'paymentStatus': payStatus,
+                    'prohibitedItemsDeclarationAccepted': prohibitedAccepted,
+                    'prohibitedItemsDeclaration': <String, dynamic>{
+                      'accepted': prohibitedAccepted,
+                      'version': ProhibitedItemsCompliance.declarationVersion,
+                      'channel': 'DELIVERY_MANAGER_DASHBOARD',
+                    },
                   });
                   _snack('Order created: ${res['trackingNumber'] ?? 'OK'}');
                   _selectModule('All Deliveries');

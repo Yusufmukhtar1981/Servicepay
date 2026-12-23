@@ -180,6 +180,14 @@ class _BranchCounterCreateScreenState extends State<BranchCounterCreateScreen> {
       if (_kind == 'INTERSTATE' && _routeId.isNotEmpty) 'routeId': _routeId,
       if (_kind == 'INTERSTATE')
         'prohibitedItemsAcknowledged': _prohibitedItemsAcknowledged,
+        'prohibitedItemsDeclarationAccepted': _prohibitedItemsAcknowledged,
+        'prohibitedItemsDeclaration': <String, dynamic>{
+          'accepted': _prohibitedItemsAcknowledged,
+          'version': ProhibitedItemsCompliance.declarationVersion,
+          'channel': _kind == 'INTERSTATE'
+              ? 'BRANCH_COUNTER_INTERSTATE'
+              : 'BRANCH_COUNTER_LOCAL',
+        },
       'paymentMethod': _payment,
     };
   }
@@ -209,11 +217,11 @@ class _BranchCounterCreateScreenState extends State<BranchCounterCreateScreen> {
       final num? weight = num.tryParse(_v('weightKg'));
       if (weight == null || weight <= 0)
         return 'Enter the parcel weight in kg.';
-      if (!_prohibitedItemsAcknowledged) {
-        return 'Acknowledge the prohibited-items declaration before quoting this interstate parcel.';
-      }
     } else if (_v('receiverLga').isEmpty) {
       return 'Enter the destination LGA or city.';
+    }
+    if (!_prohibitedItemsAcknowledged) {
+      return ProhibitedItemsCompliance.requiredErrorMessage;
     }
     return null;
   }
@@ -493,28 +501,20 @@ class _BranchCounterCreateScreenState extends State<BranchCounterCreateScreen> {
                       _textField('weightKg', 'Weight (kg)',
                           keyboard: const TextInputType.numberWithOptions(
                               decimal: true)),
-                      CheckboxListTile(
-                        key: const Key('counter-prohibited-items-ack'),
-                        value: _prohibitedItemsAcknowledged,
-                        onChanged: _recovering
-                            ? null
-                            : (bool? value) => setState(() {
-                                  _prohibitedItemsAcknowledged = value ?? false;
-                                  _quote = null;
-                                }),
-                        controlAffinity: ListTileControlAffinity.leading,
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text(
-                            'I confirm this parcel contains no prohibited items.',
-                            style: TextStyle(
-                                color: _ink,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700)),
-                        subtitle: const Text(
-                            'Required for interstate dispatch. This declaration is recorded with the order.',
-                            style: TextStyle(fontSize: 10)),
-                      ),
                     ],
+                    const SizedBox(height: 10),
+                    ProhibitedItemsDeclarationCheckbox(
+                      key: const Key('counter-prohibited-items-ack'),
+                      value: _prohibitedItemsAcknowledged,
+                      isStaffOrder: true,
+                      onChanged: (bool value) {
+                        if (_recovering) return;
+                        setState(() {
+                          _prohibitedItemsAcknowledged = value;
+                          _quote = null;
+                        });
+                      },
+                    ),
                   ],
                 ),
               ),
