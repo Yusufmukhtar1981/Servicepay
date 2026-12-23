@@ -89,6 +89,25 @@ const sddeSettingsSchema = new mongoose.Schema(
       GLO: { type: networkRoutingSubSchema, default: () => ({}) },
       "9MOBILE": { type: networkRoutingSubSchema, default: () => ({}) },
     },
+    realLab: {
+      emergencyStop: { type: Boolean, default: false },
+      emergencyStopReason: { type: String, trim: true, default: "", maxlength: 300 },
+      networkEnabled: {
+        MTN: { type: Boolean, default: true },
+        AIRTEL: { type: Boolean, default: false },
+        GLO: { type: Boolean, default: false },
+        "9MOBILE": { type: Boolean, default: false },
+      },
+      approvedRecipients: [
+        {
+          label: { type: String, trim: true, required: true, maxlength: 80 },
+          phoneHash: { type: String, required: true },
+          phoneEncrypted: { type: String, required: true },
+          addedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+          addedAt: { type: Date, default: Date.now },
+        },
+      ],
+    },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true }
@@ -183,6 +202,8 @@ const sddeSimDeviceSchema = new mongoose.Schema(
     enabled: { type: Boolean, default: false, index: true },
     approvedIntegration: { type: Boolean, default: false },
     transactionCount: { type: Number, default: 0, min: 0 },
+    // Held while a controlled real test transfer is unresolved (one per device).
+    activeRealTransferId: { type: mongoose.Schema.Types.ObjectId, default: null },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
@@ -206,6 +227,7 @@ const sddeDeviceActivityLogSchema = new mongoose.Schema(
         "CREDENTIAL_ROTATED",
         "CREDENTIAL_REVOKED",
         "AUTH_REJECTED",
+        "REAL_TEST_TRANSFER",
       ],
       required: true,
       index: true,
@@ -333,7 +355,89 @@ const sddeAuditLogSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// ---------- CONTROLLED REAL TEST (never mixed with sandbox or customer records) ----------
+const REAL_TRANSFER_STATUSES = [
+  "CREATED",
+  "QUEUED",
+  "DEVICE_RECEIVED",
+  "AWAITING_OPERATOR",
+  "PROCESSING",
+  "AWAITING_VERIFICATION",
+  "SUCCESS",
+  "FAILED",
+  "PENDING_RECONCILIATION",
+  "CANCELLED",
+];
+
+const sddeRealInventorySchema = new mongoose.Schema(
+  {
+    network: { type: String, enum: NETWORKS, required: true },
+    deviceId: { type: mongoose.Schema.Types.ObjectId, ref: "SddeSimDevice", required: true },
+    simPhoneEncrypted: { type: String, required: true },
+    originalBundleMb: { type: Number, required: true, min: 1 },
+    verifiedBalanceMb: { type: Number, required: true, min: 0 },
+    reservedMb: { type: Number, default: 0, min: 0 },
+    transferredMb: { type: Number, default: 0, min: 0 },
+    purchaseCost: { type: Number, required: true, min: 0 },
+    costPerGb: { type: Number, required: true, min: 0 },
+    expiresAt: { type: Date, required: true },
+    minRemainingMb: { type: Number, required: true, min: 0 },
+    minTransferMb: { type: Number, required: true, min: 1 },
+    maxTransferMb: { type: Number, required: true, min: 1 },
+    dailyMaxTransfers: { type: Number, required: true, min: 1, max: 20 },
+    dailyMaxMb: { type: Number, required: true, min: 1 },
+    lastVerifiedAt: { type: Date, required: true },
+    enabled: { type: Boolean, default: true },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { timestamps: true }
+);
+sddeRealInventorySchema.index({ deviceId: 1, network: 1 }, { unique: true });
+
+const sddeRealTransferSchema = new mongoose.Schema(
+  {
+    reference: { type: String, required: true, unique: true },
+    idempotencyKey: { type: String, required: true, unique: true },
+    deviceId: { type: mongoose.Schema.Types.ObjectId, ref: "SddeSimDevice", required: true, index: true },
+    deviceCode: { type: String, required: true },
+    inventoryId: { type: mongoose.Schema.Types.ObjectId, ref: "SddeRealInventory", required: true },
+    network: { type: String, enum: NETWORKS, required: true },
+    recipientPhoneEncrypted: { type: String, required: true },
+    recipientLabel: { type: String, default: "" },
+    quantityMb: { type: Number, required: true, min: 1 },
+    estimatedCost: { type: Number, required: true, min: 0 },
+    status: { type: String, enum: REAL_TRANSFER_STATUSES, default: "CREATED", index: true },
+    executionMethod: { type: String, enum: ["OPERATOR_ASSISTED"], default: "OPERATOR_ASSISTED" },
+    operatorOutcome: { type: String, enum: ["", "SENT", "NOT_SENT", "UNCERTAIN"], default: "" },
+    networkResponse: { type: String, default: "", maxlength: 1000 },
+    evidenceImageEncrypted: { type: String, default: "" },
+    acceptedAt: { type: Date, default: null },
+    submittedAt: { type: Date, default: null },
+    completedAt: { type: Date, default: null },
+    operatorDurationMs: { type: Number, default: null },
+    totalDurationMs: { type: Number, default: null },
+    recipientConfirmed: { type: Boolean, default: false },
+    verificationNote: { type: String, default: "", maxlength: 600 },
+    balanceAfterMb: { type: Number, default: null },
+    history: [
+      {
+        _id: false,
+        status: String,
+        at: Date,
+        actor: String,
+        note: { type: String, maxlength: 400 },
+      },
+    ],
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { timestamps: true }
+);
+
 module.exports = {
+  REAL_TRANSFER_STATUSES,
+  SddeRealInventory:
+    mongoose.models.SddeRealInventory || mongoose.model("SddeRealInventory", sddeRealInventorySchema),
+  SddeRealTransfer: mongoose.models.SddeRealTransfer || mongoose.model("SddeRealTransfer", sddeRealTransferSchema),
   NETWORKS,
   DATA_CATEGORIES,
   PROVIDERS,

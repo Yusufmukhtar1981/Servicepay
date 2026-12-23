@@ -97,6 +97,7 @@ function sanitizeSettings(doc) {
     };
   }
   obj.providers = safeProviders;
+  delete obj.realLab;
   return obj;
 }
 
@@ -1673,6 +1674,9 @@ async function listAuditLogs(req) {
 }
 
 module.exports = {
+  writeAudit,
+  logDeviceActivity,
+  authenticateControllerDevice,
   getOrInitSettings,
   sanitizeSettings,
   getOverview,

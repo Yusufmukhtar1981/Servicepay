@@ -2,6 +2,7 @@ const express = require("express");
 const { protect } = require("../middleware/auth.middleware");
 const { loadStaffRole } = require("../middleware/staffPermission.middleware");
 const sdde = require("../services/sdde/sddeEngine.service");
+const realLab = require("../services/sdde/sddeRealLab.service");
 
 const router = express.Router();
 
@@ -62,9 +63,26 @@ router.post("/controller/heartbeat", wrap(sdde.controllerHeartbeat));
 router.post("/controller/connection-test", wrap(sdde.controllerConnectionTest));
 router.post("/controller/sandbox-simulate", wrap(sdde.controllerSandboxSimulate));
 router.get("/controller/logs", wrap(sdde.controllerListOwnLogs));
+router.get("/controller/real-transfers/current", wrap(realLab.controllerCurrent));
+router.get("/controller/real-transfers/history", wrap(realLab.controllerHistory));
+router.post("/controller/real-transfers/:id/displayed", wrap(realLab.controllerDisplayed));
+router.post("/controller/real-transfers/:id/accept", wrap(realLab.controllerAccept));
+router.post("/controller/real-transfers/:id/reject", wrap(realLab.controllerReject));
+router.post("/controller/real-transfers/:id/result", wrap(realLab.controllerResult));
 
 // All Head Office Admin SDDE management routes require authenticated Head Office admin
 router.use(protect, loadStaffRole, requireHeadOfficeOnly);
+
+// Real Transfer Lab (controlled, operator-assisted test transfers)
+router.get("/real-lab", wrap(realLab.getLab));
+router.patch("/real-lab/controls", wrap(realLab.updateControls));
+router.post("/real-lab/recipients", wrap(realLab.addRecipient));
+router.delete("/real-lab/recipients/:id", wrap(realLab.removeRecipient));
+router.put("/real-lab/inventory", wrap(realLab.saveInventory));
+router.post("/real-lab/transfers", wrap(realLab.createTransfer));
+router.post("/real-lab/transfers/:id/cancel", wrap(realLab.cancelTransfer));
+router.post("/real-lab/transfers/:id/resolve", wrap(realLab.resolveTransfer));
+router.get("/real-lab/transfers/:id/evidence", wrap(realLab.getEvidence));
 
 router.get("/overview", wrap(sdde.getOverview));
 router.get("/settings", wrap(async () => sdde.sanitizeSettings(await sdde.getOrInitSettings())));
