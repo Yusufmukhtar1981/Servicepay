@@ -86,6 +86,7 @@ router.get("/sim-devices/:id/logs", wrap(sdde.listSimDeviceActivityLogs));
 // Pricing & Profit Reports
 router.get("/pricing", wrap(sdde.listPricingRules));
 router.post("/pricing", wrap(sdde.upsertPricingRule));
+router.patch("/pricing/:id", wrap(sdde.updatePricingRuleStatus));
 router.get("/profit-report", wrap(sdde.getProfitReport));
 
 // Unified Transaction Management & Sandbox Simulator

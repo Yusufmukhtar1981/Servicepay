@@ -3,12 +3,19 @@ const mongoose = require("mongoose");
 const NETWORKS = ["MTN", "AIRTEL", "GLO", "9MOBILE"];
 const DATA_CATEGORIES = ["SME", "CORPORATE_GIFTING", "DIRECT_DATA", "OTHER"];
 const PROVIDERS = [
+  "SERVICEPAY_DIRECT_INVENTORY",
   "SERVICEPAY_DIRECT_DATA",
   "TELECOM_ABODE",
   "VTUGATE",
   "SIM_HOSTING",
   "DIRECT_TELCO_API",
   "WHOLESALE_SUPPLIER",
+];
+const SANDBOX_EXECUTION_ROUTES = [
+  "SERVICEPAY_DIRECT_INVENTORY",
+  "TELECOM_ABODE",
+  "VTUGATE",
+  "AUTO_ROUTING",
 ];
 const ROUTING_STRATEGIES = [
   "PRIMARY_SECONDARY",
@@ -61,8 +68,14 @@ const sddeSettingsSchema = new mongoose.Schema(
     emergencyKillSwitchAt: { type: Date, default: null },
     resellerProductionEnabled: { type: Boolean, default: false },
     simHostingExecutionEnabled: { type: Boolean, default: false },
+    sandboxExecutionRoute: {
+      type: String,
+      enum: SANDBOX_EXECUTION_ROUTES,
+      default: "SERVICEPAY_DIRECT_INVENTORY",
+    },
     defaultTimeoutMs: { type: Number, default: 5000, min: 1000, max: 60000 },
     providers: {
+      SERVICEPAY_DIRECT_INVENTORY: { type: providerConfigSubSchema, default: () => ({ enabled: false, sandboxEnabled: true, healthStatus: "HEALTHY" }) },
       SERVICEPAY_DIRECT_DATA: { type: providerConfigSubSchema, default: () => ({ enabled: false, sandboxEnabled: true }) },
       TELECOM_ABODE: { type: providerConfigSubSchema, default: () => ({ enabled: true, sandboxEnabled: true, healthStatus: "HEALTHY" }) },
       VTUGATE: { type: providerConfigSubSchema, default: () => ({ enabled: true, sandboxEnabled: true, healthStatus: "HEALTHY" }) },
@@ -211,6 +224,7 @@ const sddePricingRuleSchema = new mongoose.Schema(
     category: { type: String, enum: DATA_CATEGORIES, required: true },
     planCode: { type: String, trim: true, uppercase: true, required: true },
     planName: { type: String, trim: true, required: true, maxlength: 140 },
+    supplierName: { type: String, trim: true, default: "ServicePay Direct Inventory", maxlength: 160 },
     volumeMb: { type: Number, required: true, min: 1 },
     validityDays: { type: Number, default: 30, min: 1 },
     costPrice: { type: Number, required: true, min: 0 },
@@ -265,6 +279,11 @@ const sddeTransactionSchema = new mongoose.Schema(
     processingDurationMs: { type: Number, default: 0, min: 0 },
     inventoryId: { type: mongoose.Schema.Types.ObjectId, ref: "SddeInventory", default: null },
     inventoryQuantityDeducted: { type: Number, default: 0, min: 0 },
+    inventoryState: {
+      type: String,
+      enum: ["NONE", "RESERVED", "CONSUMED", "RELEASED"],
+      default: "NONE",
+    },
     refundReference: { type: String, trim: true, default: "" },
     refundedAt: { type: Date, default: null },
     refundedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
@@ -318,6 +337,7 @@ module.exports = {
   NETWORKS,
   DATA_CATEGORIES,
   PROVIDERS,
+  SANDBOX_EXECUTION_ROUTES,
   ROUTING_STRATEGIES,
   SddeSettings: mongoose.models.SddeSettings || mongoose.model("SddeSettings", sddeSettingsSchema),
   SddeInventory: mongoose.models.SddeInventory || mongoose.model("SddeInventory", sddeInventorySchema),

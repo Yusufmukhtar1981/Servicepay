@@ -120,6 +120,10 @@ function makeBaseAdapter(name, meta) {
 }
 
 const ADAPTERS = {
+  SERVICEPAY_DIRECT_INVENTORY: makeBaseAdapter("SERVICEPAY_DIRECT_INVENTORY", {
+    label: "ServicePay Direct Inventory",
+    description: "Atomic ServicePay direct data inventory pool (Sandbox simulation enabled; Production disabled until verified telecom/supplier integration is approved).",
+  }),
   SERVICEPAY_DIRECT_DATA: makeBaseAdapter("SERVICEPAY_DIRECT_DATA", {
     label: "ServicePay Direct Data",
     description: "ServicePay independent direct data vending engine (Sandbox enabled; Production requires verified supplier/telco integration).",

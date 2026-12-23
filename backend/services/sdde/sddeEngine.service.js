@@ -4,6 +4,7 @@ const {
   NETWORKS,
   DATA_CATEGORIES,
   PROVIDERS,
+  SANDBOX_EXECUTION_ROUTES,
   ROUTING_STRATEGIES,
   SddeSettings,
   SddeInventory,
@@ -115,7 +116,7 @@ async function getOverview(req) {
     { $set: { status: "EXPIRED" } }
   );
 
-  const [inventories, txStats, todayStats, monthStats, devices, lowStockAlerts] = await Promise.all([
+  const [inventories, txStats, providerStats, todayStats, monthStats, devices, lowStockAlerts] = await Promise.all([
     SddeInventory.find({ mode }).lean(),
     SddeTransaction.aggregate([
       { $match: { mode } },
@@ -134,6 +135,23 @@ async function getOverview(req) {
           reconciliationCount: { $sum: { $cond: ["$reconciliationRequired", 1, 0] } },
         },
       },
+    ]),
+    SddeTransaction.aggregate([
+      { $match: { mode } },
+      {
+        $group: {
+          _id: "$providerUsed",
+          transactions: { $sum: 1 },
+          successCount: { $sum: { $cond: [{ $eq: ["$status", "SUCCESS"] }, 1, 0] } },
+          failedCount: { $sum: { $cond: [{ $eq: ["$status", "FAILED"] }, 1, 0] } },
+          pendingCount: { $sum: { $cond: [{ $in: ["$status", ["PENDING", "PROCESSING", "AMBIGUOUS_TIMEOUT"]] }, 1, 0] } },
+          revenue: { $sum: { $cond: [{ $eq: ["$status", "SUCCESS"] }, "$sellingPrice", 0] } },
+          cost: { $sum: { $cond: [{ $eq: ["$status", "SUCCESS"] }, "$costPrice", 0] } },
+          grossProfit: { $sum: { $cond: [{ $eq: ["$status", "SUCCESS"] }, "$grossProfit", 0] } },
+          avgLatencyMs: { $avg: "$processingDurationMs" },
+        },
+      },
+      { $sort: { transactions: -1 } },
     ]),
     SddeTransaction.aggregate([
       { $match: { mode, status: "SUCCESS", createdAt: { $gte: startOfDay } } },
@@ -178,8 +196,44 @@ async function getOverview(req) {
 
   const activeNetworks = NETWORKS.filter((n) => settings.networkRouting?.[n]?.enabled !== false);
 
+  const providerPerformance = providerStats.map((p) => ({
+    provider: p._id,
+    transactions: p.transactions,
+    successCount: p.successCount,
+    failedCount: p.failedCount,
+    pendingCount: p.pendingCount,
+    successRate: p.transactions > 0 ? roundMoney((p.successCount / p.transactions) * 100) : 0,
+    avgLatencyMs: Math.round(p.avgLatencyMs || 0),
+    revenue: roundMoney(p.revenue || 0),
+    cost: roundMoney(p.cost || 0),
+    grossProfit: roundMoney(p.grossProfit || 0),
+  }));
+
+  const inventoryUtilization = inventories.map((inv) => {
+    const total = Number(inv.totalQuantity || 0);
+    const available = Number(inv.availableQuantity || 0);
+    const reserved = Number(inv.reservedQuantity || 0);
+    const consumed = Number(inv.consumedQuantity || 0);
+    return {
+      _id: inv._id,
+      network: inv.network,
+      category: inv.category,
+      supplierName: inv.supplierName,
+      unit: inv.unit,
+      totalQuantity: roundMoney(total),
+      availableQuantity: roundMoney(available),
+      reservedQuantity: roundMoney(reserved),
+      consumedQuantity: roundMoney(consumed),
+      utilizationPercent: total > 0 ? roundMoney(((consumed + reserved) / total) * 100) : 0,
+      status: inv.status,
+    };
+  });
+
   return {
     mode,
+    isSandbox: mode === "SANDBOX",
+    profitLabel: mode === "SANDBOX" ? "Simulated Gross Profit" : "Actual Gross Profit",
+    revenueLabel: mode === "SANDBOX" ? "Simulated Sales Revenue" : "Actual Sales Revenue",
     settings: sanitizeSettings(settings),
     kpis: {
       totalAvailableInventoryGb: roundMoney(totalAvailableInventoryGb),
@@ -189,7 +243,9 @@ async function getOverview(req) {
       totalDataSoldMonthGb: roundMoney((monthStats[0]?.volumeMb || 0) / 1024),
       totalInventoryPurchaseCost: roundMoney(totalInventoryPurchaseCost),
       totalSalesRevenue: roundMoney(agg.totalSalesRevenue || 0),
+      totalFulfillmentCost: roundMoney(agg.totalFulfillmentCost || 0),
       grossProfit: roundMoney(agg.totalGrossProfit || 0),
+      simulatedGrossProfit: mode === "SANDBOX" ? roundMoney(agg.totalGrossProfit || 0) : 0,
       successfulTransactions: successCount,
       pendingTransactions: agg.pendingCount || 0,
       failedTransactions: agg.failedCount || 0,
@@ -203,6 +259,8 @@ async function getOverview(req) {
       lowInventoryAlertsCount: lowStockAlerts.length,
     },
     providerAvailability: providerHealth,
+    providerPerformance,
+    inventoryUtilization,
     lowInventoryAlerts: lowStockAlerts.map((a) => ({
       _id: a._id,
       network: a.network,
@@ -276,6 +334,14 @@ async function updateSettings(req) {
       }
     }
     settings.simHostingExecutionEnabled = Boolean(b.simHostingExecutionEnabled);
+  }
+
+  if (b.sandboxExecutionRoute !== undefined) {
+    const route = String(b.sandboxExecutionRoute || "").toUpperCase();
+    if (!SANDBOX_EXECUTION_ROUTES.includes(route)) {
+      throw fail(`sandboxExecutionRoute must be one of: ${SANDBOX_EXECUTION_ROUTES.join(", ")}.`, 400);
+    }
+    settings.sandboxExecutionRoute = route;
   }
 
   if (b.providers && typeof b.providers === "object") {
@@ -897,16 +963,21 @@ async function controllerSandboxSimulate(req) {
   }
   const b = req.body || {};
   const network = normNetwork(b.network || device.network) || device.network;
+  const settings = await getOrInitSettings();
+  const requestedRoute = clean(b.sandboxRoute || settings.sandboxExecutionRoute || "SERVICEPAY_DIRECT_INVENTORY", 60).toUpperCase();
+  const isDirectInv = requestedRoute === "SERVICEPAY_DIRECT_INVENTORY" || requestedRoute === "SERVICEPAY_DIRECT_DATA";
+
   const result = await executeDataTransaction(
     {
       ...req,
       body: {
         ...b,
         network,
+        sandboxRoute: requestedRoute,
         planCode: clean(b.planCode || `${network}_1GB_SME`, 40).toUpperCase(),
         recipientPhone: clean(b.recipientPhone || "08030001234", 32),
         volumeMb: Math.max(1, Number(b.volumeMb || 1024)),
-        requireInventoryStrict: false,
+        requireInventoryStrict: b.requireInventoryStrict !== undefined ? Boolean(b.requireInventoryStrict) : isDirectInv,
         simulatedOutcome: clean(b.simulatedOutcome || "SUCCESS", 40).toUpperCase(),
         idempotencyKey: clean(b.idempotencyKey || `ctrl-${device.deviceCode}-${Date.now()}`, 120),
       },
@@ -948,9 +1019,22 @@ async function controllerListOwnLogs(req) {
 }
 
 // ---------- PRICING & PROFIT MANAGEMENT ----------
+function enrichPricingRule(rule) {
+  const obj = typeof rule?.toObject === "function" ? rule.toObject() : { ...rule };
+  const volGb = Math.max(0.001, Number(obj.volumeMb || 1024) / 1024);
+  const cost = Number(obj.costPrice || 0);
+  const sell = Number(obj.sellingPriceNormal || 0);
+  const unitProfit = roundMoney(sell - cost);
+  obj.unitProfit = unitProfit;
+  obj.profitPerGb = roundMoney(unitProfit / volGb);
+  obj.profitMarginPercent = sell > 0 ? roundMoney((unitProfit / sell) * 100) : 0;
+  return obj;
+}
+
 async function listPricingRules(req) {
   const mode = String(req.query?.mode || "SANDBOX").toUpperCase() === "PRODUCTION" ? "PRODUCTION" : "SANDBOX";
-  return SddePricingRule.find({ mode }).sort({ network: 1, volumeMb: 1 }).lean();
+  const rows = await SddePricingRule.find({ mode }).sort({ network: 1, volumeMb: 1 }).lean();
+  return rows.map(enrichPricingRule);
 }
 
 async function upsertPricingRule(req) {
@@ -960,6 +1044,7 @@ async function upsertPricingRule(req) {
   const category = String(b.category || "SME").toUpperCase();
   const planCode = clean(b.planCode, 40).toUpperCase();
   const planName = clean(b.planName, 140);
+  const supplierName = clean(b.supplierName || "ServicePay Direct Inventory", 160);
   const volumeMb = Number(b.volumeMb);
   const costPrice = Number(b.costPrice);
   const sellingPriceNormal = Number(b.sellingPriceNormal);
@@ -982,6 +1067,7 @@ async function upsertPricingRule(req) {
     {
       $set: {
         planName,
+        supplierName,
         volumeMb,
         validityDays: Math.max(1, Number(b.validityDays || 30)),
         costPrice: roundMoney(costPrice),
@@ -1005,9 +1091,34 @@ async function upsertPricingRule(req) {
     entityType: "SddePricingRule",
     entityId: rule._id,
     mode,
-    summary: `Configured ${mode} pricing for ${network} ${planCode} (${planName}): cost=₦${costPrice}, normal=₦${sellingPriceNormal}`,
+    summary: `Configured ${mode} pricing for ${network} ${planCode} (${planName}, supplier=${supplierName}): cost=₦${costPrice}, normal=₦${sellingPriceNormal}`,
   });
-  return rule.toObject();
+  return enrichPricingRule(rule);
+}
+
+async function updatePricingRuleStatus(req) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid pricing rule ID.");
+  const rule = await SddePricingRule.findById(id);
+  if (!rule) throw fail("Pricing rule not found.", 404);
+  if (req.body?.active !== undefined) rule.active = Boolean(req.body.active);
+  if (req.body?.supplierName !== undefined) rule.supplierName = clean(req.body.supplierName, 160);
+  if (req.body?.costPrice !== undefined && Number.isFinite(Number(req.body.costPrice))) {
+    rule.costPrice = roundMoney(Number(req.body.costPrice));
+  }
+  if (req.body?.sellingPriceNormal !== undefined && Number.isFinite(Number(req.body.sellingPriceNormal))) {
+    rule.sellingPriceNormal = roundMoney(Number(req.body.sellingPriceNormal));
+  }
+  rule.updatedBy = req.user?._id || null;
+  await rule.save();
+  await writeAudit(req, {
+    action: "SDDE_PRICING_UPDATED",
+    entityType: "SddePricingRule",
+    entityId: rule._id,
+    mode: rule.mode,
+    summary: `Updated pricing rule ${rule.network} ${rule.planCode} (active=${rule.active})`,
+  });
+  return enrichPricingRule(rule);
 }
 
 async function getProfitReport(req) {
@@ -1057,6 +1168,9 @@ async function getProfitReport(req) {
 
   return {
     mode,
+    isSandbox: mode === "SANDBOX",
+    profitLabel: mode === "SANDBOX" ? "Simulated Gross Profit" : "Actual Gross Profit",
+    revenueLabel: mode === "SANDBOX" ? "Simulated Revenue" : "Actual Production Revenue",
     period,
     from: start.toISOString(),
     to: end.toISOString(),
@@ -1074,7 +1188,7 @@ async function getProfitReport(req) {
 }
 
 // ---------- SMART DATA ROUTING ENGINE ----------
-async function resolveProviderCandidates({ settings, network, planRule, mode }) {
+async function resolveProviderCandidates({ settings, network, planRule, mode, requestedRoute = "" }) {
   const netCfg = settings.networkRouting?.[network] || {};
   if (netCfg.enabled === false) {
     throw fail(`Data routing is currently disabled for ${network}.`, 503, "NETWORK_DISABLED");
@@ -1082,13 +1196,26 @@ async function resolveProviderCandidates({ settings, network, planRule, mode }) 
 
   const isEligible = (pName) => {
     const pCfg = settings.providers?.[pName];
-    if (!pCfg) return false;
+    if (!pCfg) return mode === "SANDBOX" && pName === "SERVICEPAY_DIRECT_INVENTORY";
     if (mode === "SANDBOX") return pCfg.sandboxEnabled !== false;
     return Boolean(pCfg.enabled && pCfg.productionVerified);
   };
 
   let ordered = [];
-  if (netCfg.strategy === "MANUAL" && netCfg.manualProvider) {
+  const explicitSandboxRoute =
+    mode === "SANDBOX"
+      ? String(requestedRoute || settings.sandboxExecutionRoute || "").toUpperCase()
+      : "";
+
+  if (
+    mode === "SANDBOX" &&
+    explicitSandboxRoute &&
+    explicitSandboxRoute !== "AUTO_ROUTING" &&
+    PROVIDERS.includes(explicitSandboxRoute)
+  ) {
+    // Explicit sandbox route selection: clearly separates Direct Inventory from Telecom Abode / VTUGATE
+    ordered = [explicitSandboxRoute];
+  } else if (netCfg.strategy === "MANUAL" && netCfg.manualProvider) {
     ordered = [netCfg.manualProvider];
   } else if (planRule?.providerPriority?.length) {
     ordered = [...planRule.providerPriority];
@@ -1100,8 +1227,8 @@ async function resolveProviderCandidates({ settings, network, planRule, mode }) 
       availableQuantity: { $gt: 0 },
     });
     ordered = hasInv
-      ? ["SERVICEPAY_DIRECT_DATA", netCfg.primaryProvider, netCfg.secondaryProvider]
-      : [netCfg.primaryProvider, netCfg.secondaryProvider, "SERVICEPAY_DIRECT_DATA"];
+      ? ["SERVICEPAY_DIRECT_INVENTORY", "SERVICEPAY_DIRECT_DATA", netCfg.primaryProvider, netCfg.secondaryProvider]
+      : [netCfg.primaryProvider, netCfg.secondaryProvider, "SERVICEPAY_DIRECT_INVENTORY"];
   } else if (netCfg.strategy === "HEALTH_BASED") {
     ordered = [...PROVIDERS].sort((a, b) => {
       const ha = settings.providers?.[a]?.healthStatus === "HEALTHY" ? 0 : 1;
@@ -1109,7 +1236,7 @@ async function resolveProviderCandidates({ settings, network, planRule, mode }) 
       return ha - hb || (settings.providers?.[a]?.avgLatencyMs || 9999) - (settings.providers?.[b]?.avgLatencyMs || 9999);
     });
   } else {
-    ordered = [netCfg.primaryProvider, netCfg.secondaryProvider, "SERVICEPAY_DIRECT_DATA"];
+    ordered = [netCfg.primaryProvider, netCfg.secondaryProvider, "SERVICEPAY_DIRECT_INVENTORY"];
   }
 
   const unique = [...new Set(ordered.filter((p) => p && PROVIDERS.includes(p) && isEligible(p)))];
@@ -1168,17 +1295,21 @@ async function executeDataTransaction(req, options = {}) {
   const costPrice = roundMoney(b.costPrice ?? planRule?.costPrice ?? 250);
   const sellingPrice = roundMoney(b.sellingPrice ?? planRule?.sellingPriceNormal ?? 300);
 
+  const requestedRoute = clean(b.sandboxRoute || b.providerOverride || "", 60).toUpperCase();
   const { candidates, autoFallbackOnDefinitiveFailure } = await resolveProviderCandidates({
     settings,
     network,
     planRule,
     mode,
+    requestedRoute,
   });
 
-  // 2. Atomic inventory reservation if SERVICEPAY_DIRECT_DATA is used or requested
+  // 2. Atomic inventory reservation when using SERVICEPAY_DIRECT_INVENTORY / SERVICEPAY_DIRECT_DATA
   let reservedInv = null;
   const qtyGb = roundMoney(volumeMb / 1024);
-  const requireInventory = Boolean(b.useInventory || candidates[0] === "SERVICEPAY_DIRECT_DATA");
+  const directInventoryProvider =
+    candidates[0] === "SERVICEPAY_DIRECT_INVENTORY" || candidates[0] === "SERVICEPAY_DIRECT_DATA";
+  const requireInventory = Boolean(b.useInventory || directInventoryProvider);
   if (requireInventory) {
     reservedInv = await reserveInventoryAtomic({
       mode,
@@ -1187,7 +1318,8 @@ async function executeDataTransaction(req, options = {}) {
       quantity: qtyGb,
       inventoryId: b.inventoryId || null,
     });
-    if (!reservedInv && b.requireInventoryStrict !== false) {
+    const strict = directInventoryProvider ? b.requireInventoryStrict !== false : Boolean(b.requireInventoryStrict);
+    if (!reservedInv && strict) {
       throw fail(`Insufficient ${mode} inventory for ${network} ${category} (${qtyGb} GB required).`, 409, "INSUFFICIENT_INVENTORY");
     }
   }
@@ -1220,6 +1352,7 @@ async function executeDataTransaction(req, options = {}) {
       status: "PROCESSING",
       inventoryId: reservedInv?._id || null,
       inventoryQuantityDeducted: reservedInv ? qtyGb : 0,
+      inventoryState: reservedInv ? "RESERVED" : "NONE",
       resellerClientId: options.resellerClientId || null,
       createdBy: req.user?._id || null,
     });
@@ -1279,11 +1412,17 @@ async function executeDataTransaction(req, options = {}) {
 
   if (tx.status === "SUCCESS") {
     tx.grossProfit = roundMoney(tx.sellingPrice - tx.costPrice);
-    if (reservedInv) await commitInventoryReservationAtomic(reservedInv._id, qtyGb);
+    if (reservedInv && tx.inventoryState === "RESERVED") {
+      await commitInventoryReservationAtomic(reservedInv._id, qtyGb);
+      tx.inventoryState = "CONSUMED";
+    }
   } else if (tx.status === "FAILED" && finalResult?.definitiveFailure) {
-    if (reservedInv) await releaseInventoryReservationAtomic(reservedInv._id, qtyGb);
+    if (reservedInv && tx.inventoryState === "RESERVED") {
+      await releaseInventoryReservationAtomic(reservedInv._id, qtyGb);
+      tx.inventoryState = "RELEASED";
+    }
   }
-  // Note: On AMBIGUOUS_TIMEOUT / PENDING, inventory stays RESERVED until reconciled!
+  // Note: On AMBIGUOUS_TIMEOUT / PENDING, inventoryState stays RESERVED until reconciled!
 
   await tx.save();
   await writeAudit(req, {
@@ -1353,6 +1492,9 @@ async function manualRefundTransaction(req) {
   const unresolvedProvider = existing.status === "AMBIGUOUS_TIMEOUT" || existing.status === "PENDING";
   const refundRef = `SDDE-RFD-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString("hex").toUpperCase()}`;
 
+  const willReleaseInventory =
+    Boolean(existing.inventoryId) && Number(existing.inventoryQuantityDeducted || 0) > 0 && existing.inventoryState === "RESERVED";
+
   const updated = await SddeTransaction.findOneAndUpdate(
     { _id: id, status: { $nin: ["REFUNDED", "SUCCESS"] }, refundReference: "" },
     {
@@ -1363,6 +1505,7 @@ async function manualRefundTransaction(req) {
         refundedBy: req.user?._id || null,
         refundReason: reason,
         reconciliationRequired: unresolvedProvider, // Keep flagged if provider outcome was unresolved!
+        ...(willReleaseInventory ? { inventoryState: "RELEASED" } : {}),
       },
     },
     { new: true }
@@ -1372,7 +1515,7 @@ async function manualRefundTransaction(req) {
     return { alreadyRefunded: true, transaction: fresh };
   }
 
-  if (updated.inventoryId && updated.inventoryQuantityDeducted > 0) {
+  if (willReleaseInventory) {
     await releaseInventoryReservationAtomic(updated.inventoryId, updated.inventoryQuantityDeducted);
   }
 
@@ -1408,8 +1551,10 @@ async function markTransactionSuccessful(req) {
   tx.markedSuccessfulEvidence = evidence;
   await tx.save();
 
-  if (tx.inventoryId && tx.inventoryQuantityDeducted > 0) {
+  if (tx.inventoryId && tx.inventoryQuantityDeducted > 0 && tx.inventoryState === "RESERVED") {
     await commitInventoryReservationAtomic(tx.inventoryId, tx.inventoryQuantityDeducted);
+    tx.inventoryState = "CONSUMED";
+    await tx.save();
   }
 
   await writeAudit(req, {
@@ -1552,6 +1697,7 @@ module.exports = {
   controllerListOwnLogs,
   listPricingRules,
   upsertPricingRule,
+  updatePricingRuleStatus,
   getProfitReport,
   resolveProviderCandidates,
   executeDataTransaction,
