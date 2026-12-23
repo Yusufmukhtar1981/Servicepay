@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'rider_auth_session.dart';
 import '../services/transaction_authorization_service.dart';
 import '../services/biometric_auth_service.dart';
+import '../services/delivery_document_actions.dart' as doc_actions;
 
 class RiderWithdrawalScreen extends StatefulWidget {
   const RiderWithdrawalScreen({
@@ -1199,23 +1200,90 @@ class _RiderWithdrawalScreenState extends State<RiderWithdrawalScreen> {
               width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.red.withValues(
-                  alpha: 0.07,
-                ),
+                color: Colors.red.shade50,
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
                 reason,
-                style: const TextStyle(
-                  color: Colors.red,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: Colors.red.shade900, fontSize: 12),
               ),
             ),
           ],
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => _handleWithdrawalReceipt(withdrawal, share: false),
+                icon: const Icon(Icons.download_rounded, size: 16),
+                label: const Text('Download Receipt'),
+              ),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: primaryGreen),
+                onPressed: () => _handleWithdrawalReceipt(withdrawal, share: true),
+                icon: const Icon(Icons.share_rounded, size: 16),
+                label: const Text('Share Receipt'),
+              ),
+            ],
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _handleWithdrawalReceipt(
+    Map<String, dynamic> withdrawal, {
+    required bool share,
+  }) async {
+    final String id = text(withdrawal['id'] ?? withdrawal['_id']);
+    final String ref = text(withdrawal['reference'], fallback: id);
+    if (id.isEmpty) {
+      showMessage('Withdrawal receipt ID is missing.');
+      return;
+    }
+    try {
+      final String token = await getToken();
+      if (token.isEmpty) {
+        showMessage('Please sign in again to access your receipt.');
+        return;
+      }
+      final Uri uri = Uri.parse(
+        '${widget.apiBaseUrl}/riders/withdrawals/$id/receipt.pdf${share ? '' : '?download=1'}',
+      );
+      final http.Response res = await _httpClient.get(
+        uri,
+        headers: <String, String>{
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/pdf',
+        },
+      ).timeout(const Duration(seconds: 25));
+      if (res.statusCode < 200 || res.statusCode >= 300 || res.bodyBytes.isEmpty) {
+        showMessage('Unable to generate withdrawal receipt right now.');
+        return;
+      }
+      final String safeRef = ref.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final String fileName = 'servicepay-withdrawal-$safeRef.pdf';
+      if (share) {
+        final String msg = await doc_actions.shareCustomerDeliveryPdf(
+          res.bodyBytes,
+          fileName,
+          title: 'ServicePay Rider Withdrawal Receipt ($ref)',
+          text: 'ServicePay Rider Withdrawal Receipt • Ref: $ref',
+        );
+        showMessage(msg, isError: false);
+      } else {
+        final String msg = await doc_actions.downloadCustomerDeliveryPdf(
+          res.bodyBytes,
+          fileName,
+        );
+        showMessage(msg, isError: false);
+      }
+    } on TimeoutException {
+      showMessage('Receipt request timed out. Please check your connection and try again.');
+    } catch (e) {
+      showMessage('Unable to open withdrawal receipt: $e');
+    }
   }
 
   @override
@@ -1508,31 +1576,54 @@ class _RiderWithdrawalScreenState extends State<RiderWithdrawalScreen> {
                               border: const OutlineInputBorder(),
                             ),
                           ),
-                          if (withdrawalFee > 0) ...[
-                            const SizedBox(height: 12),
-                            Container(
-                              width: double.infinity,
-                              padding: const EdgeInsets.all(
-                                11,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(
-                                  0xFFFFF7ED,
+                          ValueListenableBuilder<TextEditingValue>(
+                            valueListenable: amountController,
+                            builder: (_, TextEditingValue val, __) {
+                              final double parsed = double.tryParse(val.text.replaceAll(',', '').trim()) ?? 0;
+                              final double totalDebit = parsed > 0 ? parsed + withdrawalFee : 0;
+                              return Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(top: 12),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEAF7F0),
+                                  borderRadius: BorderRadius.circular(11),
+                                  border: Border.all(color: const Color(0xFFB7E4C7)),
                                 ),
-                                borderRadius: BorderRadius.circular(
-                                  11,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Expanded(
+                                          child: Text('Withdrawal Fee', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                                        ),
+                                        Text(formatMoney(withdrawalFee), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Row(
+                                      children: [
+                                        const Expanded(
+                                          child: Text('Total Debited', style: TextStyle(fontSize: 12, color: Colors.black54)),
+                                        ),
+                                        Text(formatMoney(totalDebit), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                                      ],
+                                    ),
+                                    const Divider(height: 14),
+                                    Row(
+                                      children: [
+                                        const Expanded(
+                                          child: Text('Amount to Receive', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Color(0xFF073B2A))),
+                                        ),
+                                        Text(formatMoney(parsed > 0 ? parsed : 0), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w900, color: primaryGreen)),
+                                      ],
+                                    ),
+                                  ],
                                 ),
-                              ),
-                              child: Text(
-                                'Withdrawal fee: '
-                                '${formatMoney(withdrawalFee)}',
-                                style: const TextStyle(
-                                  color: Color(0xFF9A3412),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
+                              );
+                            },
+                          ),
                           const SizedBox(height: 18),
                           SizedBox(
                             width: double.infinity,

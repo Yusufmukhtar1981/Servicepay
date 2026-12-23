@@ -71,13 +71,20 @@ class _RiderEarningsPerformanceScreenState extends State<RiderEarningsPerformanc
     final metrics = _data['metrics'] is Map
         ? Map<String, dynamic>.from(_data['metrics'] as Map)
         : <String, dynamic>{};
+    final wallet = _data['wallet'] is Map
+        ? Map<String, dynamic>.from(_data['wallet'] as Map)
+        : <String, dynamic>{};
     final chart = _data['chart'] is List
         ? (_data['chart'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
         : <Map<String, dynamic>>[];
     final history = _data['history'] is List
         ? (_data['history'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
         : <Map<String, dynamic>>[];
+    final withdrawals = _data['withdrawals'] is List
+        ? (_data['withdrawals'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        : <Map<String, dynamic>>[];
     final bool paused = _data['commissionPaused'] == true;
+    final bool financialLoaded = wallet['financialDataLoaded'] == true;
 
     return Scaffold(
       appBar: AppBar(
@@ -163,6 +170,64 @@ class _RiderEarningsPerformanceScreenState extends State<RiderEarningsPerformanc
                 ),
               )
             else ...<Widget>[
+              if (financialLoaded) ...<Widget>[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: <Color>[Color(0xFF073B2A), Color(0xFF159447)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      const Text('Available Balance',
+                          style: TextStyle(color: Color(0xFFD8F3DC), fontSize: 12, fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 4),
+                      Text(
+                        _money((wallet['availableBalance'] as num?) ?? 0),
+                        style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w900),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 14,
+                        runSpacing: 8,
+                        children: <Widget>[
+                          _walletMini('Pending Earnings', _money((wallet['pendingEarnings'] as num?) ?? 0)),
+                          _walletMini('Total Earnings', _money((wallet['totalEarnings'] as num?) ?? 0)),
+                          _walletMini('Total Withdrawn', _money((wallet['totalWithdrawn'] as num?) ?? 0)),
+                          _walletMini('Pending Withdrawals', _money((wallet['pendingWithdrawals'] as num?) ?? 0)),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 46,
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF073B2A),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(builder: (_) => const RiderWithdrawalScreen()),
+                            );
+                            if (mounted) _load();
+                          },
+                          icon: const Icon(Icons.account_balance_wallet_rounded, size: 19),
+                          label: const Text('Withdraw Earnings', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               GridView.count(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
@@ -209,12 +274,71 @@ class _RiderEarningsPerformanceScreenState extends State<RiderEarningsPerformanc
                         ),
                       ),
                     )),
+              const SizedBox(height: 18),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: <Widget>[
+                  const Text('Withdrawal History', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF073B2A))),
+                  TextButton(
+                    onPressed: () async {
+                      await Navigator.of(context).push(
+                        MaterialPageRoute<void>(builder: (_) => const RiderWithdrawalScreen()),
+                      );
+                      if (mounted) _load();
+                    },
+                    child: const Text('Withdraw / Manage'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (withdrawals.isEmpty)
+                const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(18),
+                    child: Text('No withdrawal requests yet.', style: TextStyle(color: Colors.black54)),
+                  ),
+                )
+              else
+                ...withdrawals.map((w) {
+                  final st = (w['displayStatus'] ?? w['status'] ?? 'PENDING').toString().toUpperCase();
+                  final Color stColor = st == 'SUCCESSFUL' || st == 'PAID'
+                      ? const Color(0xFF15803D)
+                      : st == 'REJECTED' || st == 'FAILED'
+                          ? const Color(0xFFB91C1C)
+                          : const Color(0xFFB45309);
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: stColor.withValues(alpha: 0.12),
+                        child: Icon(Icons.account_balance_outlined, color: stColor, size: 20),
+                      ),
+                      title: Text(_money((w['amount'] as num?) ?? 0), style: const TextStyle(fontWeight: FontWeight.w800)),
+                      subtitle: Text('${w['bankName'] ?? ''} • ${w['accountNumber'] ?? ''}\nRef: ${w['reference'] ?? '-'}'),
+                      isThreeLine: true,
+                      trailing: Chip(
+                        label: Text(st, style: TextStyle(color: stColor, fontSize: 10.5, fontWeight: FontWeight.w800)),
+                        backgroundColor: stColor.withValues(alpha: 0.12),
+                        side: BorderSide.none,
+                      ),
+                    ),
+                  );
+                }),
             ],
           ],
         ),
       ),
     );
   }
+
+  Widget _walletMini(String label, String value) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(label, style: const TextStyle(color: Color(0xFFB7E4C7), fontSize: 10.5, fontWeight: FontWeight.w600)),
+          Text(value, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800)),
+        ],
+      );
 
   Widget _kpi(String label, String value, IconData icon, Color color) => Container(
         padding: const EdgeInsets.all(12),

@@ -8,6 +8,7 @@ import 'rider_auth_session.dart';
 import 'rider_create_order_screen.dart';
 import 'rider_earnings_performance_screen.dart';
 import 'rider_operations_api.dart';
+import 'rider_withdrawal_screen.dart';
 
 class RiderDashboardHomeScreen extends StatefulWidget {
   const RiderDashboardHomeScreen({
@@ -283,14 +284,23 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
     final summary = _data['summary'] is Map ? Map<String, dynamic>.from(_data['summary'] as Map) : <String, dynamic>{};
 
     final bool isOnline = (rider['availabilityStatus']?.toString().toUpperCase() ?? 'OFFLINE') == 'ONLINE';
-    final String riderName = rider['fullName']?.toString() ?? 'ServicePay Rider';
-    final String riderCode = rider['riderId']?.toString() ?? '—';
-    final String officeName = office?['name']?.toString() ?? 'No Office Assigned';
+    final bool hasProfileData = rider.isNotEmpty;
+    final String riderName = hasProfileData && (rider['fullName']?.toString().trim().isNotEmpty ?? false)
+        ? rider['fullName'].toString().trim()
+        : (_loading ? 'Loading rider profile...' : 'Rider Profile Unavailable');
+    final String riderCode = hasProfileData && (rider['riderId']?.toString().trim().isNotEmpty ?? false)
+        ? rider['riderId'].toString().trim()
+        : '—';
+    final String officeName = office != null && (office['name']?.toString().trim().isNotEmpty ?? false)
+        ? office['name'].toString().trim()
+        : (hasProfileData ? 'No Office Assigned' : '—');
     final String officeLoc = <String>[
       office?['lga']?.toString() ?? '',
       office?['state']?.toString() ?? rider['riderState']?.toString() ?? '',
     ].where((s) => s.trim().isNotEmpty).join(', ');
+    final String managerName = manager?['fullName']?.toString().trim() ?? '';
     final String photoUrl = rider['profilePhoto']?.toString() ?? '';
+    final bool financialLoaded = summary['financialDataLoaded'] == true;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF3FAF6),
@@ -359,6 +369,13 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
                               officeLoc.isNotEmpty ? '$officeName • $officeLoc' : officeName,
                               style: const TextStyle(color: Color(0xFFB7E4C7), fontSize: 12, fontWeight: FontWeight.w600),
                             ),
+                            if (managerName.isNotEmpty) ...<Widget>[
+                              const SizedBox(height: 2),
+                              Text(
+                                'Manager: $managerName',
+                                style: const TextStyle(color: Color(0xFFD8F3DC), fontSize: 11.5),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -439,11 +456,35 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
                     ),
                   ],
 
+                  if (financialLoaded) ...<Widget>[
+                    const SizedBox(height: 14),
+                    _buildEarningsBalanceCard(summary),
+                  ],
+
                   const SizedBox(height: 18),
                   const Text('Live Summary', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF073B2A))),
                   const SizedBox(height: 10),
                   if (_loading && summary.isEmpty)
                     const Center(child: Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator(color: ServicePayColors.brand)))
+                  else if (!financialLoaded && _error != null)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          children: <Widget>[
+                            const Text('Financial and delivery statistics could not be loaded right now.',
+                                style: TextStyle(fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 8),
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(backgroundColor: ServicePayColors.brand),
+                              onPressed: _loadAll,
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              label: const Text('Reload Dashboard'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
                   else
                     GridView.count(
                       shrinkWrap: true,
@@ -485,6 +526,7 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
                       _quickAction('Scan QR Code', Icons.qr_code_scanner_rounded, () => _openTrackDialog(qrMode: true)),
                       _quickAction('History', Icons.history_rounded, () => _openOrdersPage('Delivery History', 'all')),
                       _quickAction('My Earnings', Icons.account_balance_wallet_outlined, widget.onOpenEarningsTab),
+                      _quickAction('Withdraw', Icons.account_balance_rounded, _openWithdrawEarnings),
                       _quickAction('Receipts', Icons.receipt_long_outlined, () => _openOrdersPage('Delivery Receipts', 'all', receiptsMode: true)),
                       _quickAction('Performance', Icons.bar_chart_rounded, () {
                         Navigator.of(context).push(MaterialPageRoute<void>(
@@ -504,6 +546,108 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
       ),
     );
   }
+
+  Future<void> _openWithdrawEarnings() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const RiderWithdrawalScreen()),
+    );
+    if (mounted) _loadAll();
+  }
+
+  Widget _buildEarningsBalanceCard(Map<String, dynamic> summary) {
+    final double available = ((summary['availableBalance'] as num?) ?? 0).toDouble();
+    final double pendingEarn = ((summary['pendingEarnings'] as num?) ?? 0).toDouble();
+    final double totalEarn = ((summary['totalEarnings'] as num?) ?? 0).toDouble();
+    final double totalWithdrawn = ((summary['totalWithdrawn'] as num?) ?? 0).toDouble();
+    final double pendingWd = ((summary['pendingWithdrawals'] as num?) ?? 0).toDouble();
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: <Color>[Color(0xFF0B6E4F), Color(0xFF159447)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: const Color(0xFF0B6E4F).withValues(alpha: 0.22),
+            blurRadius: 12,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('Available Balance',
+                        style: TextStyle(color: Color(0xFFD8F3DC), fontSize: 12, fontWeight: FontWeight.w600)),
+                    SizedBox(height: 2),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Text('Settled & Withdrawable',
+                    style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
+              ),
+            ],
+          ),
+          Text(
+            '₦${available.toStringAsFixed(2)}',
+            style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w900),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 14,
+            runSpacing: 8,
+            children: <Widget>[
+              _balanceChip('Pending Earnings', '₦${pendingEarn.toStringAsFixed(2)}'),
+              _balanceChip('Total Earnings', '₦${totalEarn.toStringAsFixed(2)}'),
+              _balanceChip('Total Withdrawn', '₦${totalWithdrawn.toStringAsFixed(2)}'),
+              _balanceChip('Pending Withdrawals', '₦${pendingWd.toStringAsFixed(2)}'),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: const Color(0xFF073B2A),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              onPressed: _openWithdrawEarnings,
+              icon: const Icon(Icons.account_balance_wallet_rounded, size: 19),
+              label: const Text('Withdraw Earnings', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 14.5)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _balanceChip(String label, String value) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(label, style: const TextStyle(color: Color(0xFFB7E4C7), fontSize: 10.5, fontWeight: FontWeight.w600)),
+          Text(value, style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800)),
+        ],
+      );
 
   void _openOrdersPage(String title, String scope, {bool receiptsMode = false}) {
     Navigator.of(context).push(MaterialPageRoute<void>(
