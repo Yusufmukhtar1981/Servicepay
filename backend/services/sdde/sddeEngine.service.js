@@ -644,7 +644,17 @@ async function registerSimDevice(req) {
     summary: `Registered ${device.deviceType} ${deviceCode} (${network}, ${device.simPhoneMasked}) — real execution disabled`,
   });
 
-  return { device: sanitizeSimDevice(device), oneTimeDeviceAuthToken: rawAuthToken };
+  const safeDevice = sanitizeSimDevice(device);
+  return {
+    device: safeDevice,
+    oneTimeDeviceAuthToken: rawAuthToken,
+    pairingCredentials: {
+      deviceLabel: safeDevice.label,
+      deviceCode: safeDevice.deviceCode,
+      oneTimeDeviceAuthToken: rawAuthToken,
+      apiBaseUrl: "https://api.servicepay.ng/api/sdde",
+    },
+  };
 }
 
 async function updateSimDevice(req) {
@@ -714,7 +724,17 @@ async function rotateSimDeviceToken(req) {
     summary: `Rotated authentication token for device ${device.deviceCode}`,
   });
 
-  return { device: sanitizeSimDevice(device), oneTimeDeviceAuthToken: rawAuthToken };
+  const safeDevice = sanitizeSimDevice(device);
+  return {
+    device: safeDevice,
+    oneTimeDeviceAuthToken: rawAuthToken,
+    pairingCredentials: {
+      deviceLabel: safeDevice.label,
+      deviceCode: safeDevice.deviceCode,
+      oneTimeDeviceAuthToken: rawAuthToken,
+      apiBaseUrl: "https://api.servicepay.ng/api/sdde",
+    },
+  };
 }
 
 async function revokeSimDeviceCredentials(req) {
