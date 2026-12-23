@@ -137,6 +137,8 @@ class AnnouncementService {
 
   Map<String, String> get _headers => <String, String>{
         'Accept': 'application/json',
+        'Cache-Control': 'no-cache',
+        'Pragma': 'no-cache',
         'Authorization': 'Bearer $token',
       };
 
@@ -147,6 +149,7 @@ class AnnouncementService {
         .get(Uri.parse('$baseUrl/announcements/active').replace(
           queryParameters: {
             'surface': 'dashboard',
+            '_ts': DateTime.now().millisecondsSinceEpoch.toString(),
             if (retainedBannerIds.isNotEmpty)
               'retainedBannerIds': retainedBannerIds.take(100).join(','),
           },

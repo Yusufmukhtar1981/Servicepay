@@ -253,7 +253,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     _loadSavedProfilePhoto();
     loadDashboard();
     _announcementRefreshTimer = Timer.periodic(
-      const Duration(seconds: 60), (_) => unawaited(_refreshPromotions()),
+      const Duration(seconds: 30), (_) => unawaited(_refreshPromotions()),
     );
     unawaited(_checkAppUpdate());
   }
