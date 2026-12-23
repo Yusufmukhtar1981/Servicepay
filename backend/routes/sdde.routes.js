@@ -3,6 +3,8 @@ const { protect } = require("../middleware/auth.middleware");
 const { loadStaffRole } = require("../middleware/staffPermission.middleware");
 const sdde = require("../services/sdde/sddeEngine.service");
 const realLab = require("../services/sdde/sddeRealLab.service");
+const insights = require("../services/sdde/sddeInsights.service");
+if (process.env.NODE_ENV !== "test") realLab.startWorker();
 
 const router = express.Router();
 
@@ -85,6 +87,10 @@ router.use(protect, loadStaffRole, requireHeadOfficeOnly);
 
 // Real Transfer Lab (controlled, operator-assisted test transfers)
 router.get("/real-lab", wrap(realLab.getLab));
+router.get("/real-lab/analytics", wrap(insights.getAnalytics));
+router.get("/real-lab/shadow-routing", wrap(insights.getShadowRouting));
+router.put("/real-lab/shadow-routing", wrap(insights.saveShadowRules));
+router.post("/real-lab/inventory/:id/adjustments/:movementId/explain", wrap(realLab.explainAdjustment));
 router.patch("/real-lab/controls", wrap(realLab.updateControls));
 router.post("/real-lab/recipients", wrap(realLab.addRecipient));
 router.delete("/real-lab/recipients/:id", wrap(realLab.removeRecipient));

@@ -92,7 +92,8 @@ test("Real Transfer Lab: controlled operator-assisted workflow", { timeout: 1200
   assert.equal(first.status, "QUEUED");
   assert.equal(first.estimatedCost, 28.32);
   await age();
-  await assert.rejects(create(), { code: "DEVICE_BUSY" });
+  await assert.rejects(create(), { code: "DUPLICATE_UNRESOLVED" });
+  await assert.rejects(create({ quantityMb: 200 }), { code: "DEVICE_BUSY" });
 
   // Delivery, device identity, acceptance.
   assert.equal((await phoneApi("/current", { uid: "stolen" })).status, 401);
@@ -134,7 +135,8 @@ test("Real Transfer Lab: controlled operator-assisted workflow", { timeout: 1200
   const unsure = await accept();
   assert.equal((await phoneApi(`/${unsure._id}/result`, { body: { outcome: "UNCERTAIN", networkResponse: "Screen closed, no SMS" } })).data.transfer.status, "PENDING_RECONCILIATION");
   await age();
-  await assert.rejects(create(), { code: "DEVICE_BUSY" });
+  await assert.rejects(create(), { code: "DUPLICATE_UNRESOLVED" });
+  await assert.rejects(create({ quantityMb: 200 }), { code: "DEVICE_BUSY" });
   assert.equal((await stock()).reservedMb, 100);
   await resolve(unsure._id, { outcome: "FAILED", note: "Balance unchanged; recipient got nothing", balanceAfterMb: 2900 });
   s = await stock();
@@ -176,7 +178,7 @@ test("Real Transfer Lab: controlled operator-assisted workflow", { timeout: 1200
   assert.equal(await SddeInventory.countDocuments(), 0);
   assert.ok((await SddeAuditLog.countDocuments()) > 5);
   assert.equal(adapter.AUTOMATIC_EXECUTION_ENABLED, false);
-  await assert.rejects(adapter.authorizedExecutionAdapter.requestTransfer({}), { code: "AUTOMATIC_EXECUTION_DISABLED" });
+  await assert.rejects(adapter.productionRegistry.MTN.requestTransfer({}), { code: "AUTOMATIC_EXECUTION_DISABLED" });
   const view = await lab.getLab();
   assert.ok(view.transfers.every((x) => !x.recipientPhoneEncrypted && !x.evidenceImageEncrypted && !x.idempotencyKey));
 });

@@ -92,6 +92,11 @@ const sddeSettingsSchema = new mongoose.Schema(
     realLab: {
       emergencyStop: { type: Boolean, default: false },
       emergencyStopReason: { type: String, trim: true, default: "", maxlength: 300 },
+      queueTimeoutMinutes: { type: Number, default: 30, min: 5, max: 240 },
+      processingTimeoutMinutes: { type: Number, default: 30, min: 5, max: 120 },
+      autoAssignEnabled: { type: Boolean, default: true },
+      // Advisory only; nothing in live customer routing reads this.
+      shadowRouting: { type: mongoose.Schema.Types.Mixed, default: {} },
       networkEnabled: {
         MTN: { type: Boolean, default: true },
         AIRTEL: { type: Boolean, default: false },
@@ -387,6 +392,23 @@ const sddeRealInventorySchema = new mongoose.Schema(
     dailyMaxTransfers: { type: Number, required: true, min: 1, max: 20 },
     dailyMaxMb: { type: Number, required: true, min: 1 },
     lastVerifiedAt: { type: Date, required: true },
+    lowAlertMb: { type: Number, default: 1024, min: 0 },
+    // Append-only stock history; unexplained differences stay here until investigated.
+    movements: [
+      {
+        type: { type: String, enum: ["BALANCE_VERIFIED", "BUNDLE_LOADED", "TRANSFER", "ADJUSTMENT"], required: true },
+        at: { type: Date, default: Date.now },
+        deltaMb: { type: Number, default: 0 },
+        expectedMb: { type: Number, default: null },
+        observedMb: { type: Number, default: null },
+        status: { type: String, enum: ["", "PENDING_INVESTIGATION", "EXPLAINED"], default: "" },
+        note: { type: String, default: "", maxlength: 600 },
+        transferId: { type: mongoose.Schema.Types.ObjectId, default: null },
+        actorId: { type: mongoose.Schema.Types.ObjectId, default: null },
+        resolvedAt: { type: Date, default: null },
+        resolutionNote: { type: String, default: "", maxlength: 600 },
+      },
+    ],
     enabled: { type: Boolean, default: true },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
   },
@@ -398,16 +420,22 @@ const sddeRealTransferSchema = new mongoose.Schema(
   {
     reference: { type: String, required: true, unique: true },
     idempotencyKey: { type: String, required: true, unique: true },
-    deviceId: { type: mongoose.Schema.Types.ObjectId, ref: "SddeSimDevice", required: true, index: true },
-    deviceCode: { type: String, required: true },
-    inventoryId: { type: mongoose.Schema.Types.ObjectId, ref: "SddeRealInventory", required: true },
+    // Empty while the request waits in the queue for an eligible controller.
+    deviceId: { type: mongoose.Schema.Types.ObjectId, ref: "SddeSimDevice", default: null, index: true },
+    deviceCode: { type: String, default: "" },
+    inventoryId: { type: mongoose.Schema.Types.ObjectId, ref: "SddeRealInventory", default: null },
+    waitingReason: { type: String, default: "", maxlength: 200 },
+    recipientPhoneHash: { type: String, default: "" },
+    // Present only while unresolved, so an identical request cannot be queued twice.
+    openKey: { type: String, default: undefined, unique: true, sparse: true },
+    providerReference: { type: String, default: "", maxlength: 120 },
     network: { type: String, enum: NETWORKS, required: true },
     recipientPhoneEncrypted: { type: String, required: true },
     recipientLabel: { type: String, default: "" },
     quantityMb: { type: Number, required: true, min: 1 },
     estimatedCost: { type: Number, required: true, min: 0 },
     status: { type: String, enum: REAL_TRANSFER_STATUSES, default: "CREATED", index: true },
-    executionMethod: { type: String, enum: ["OPERATOR_ASSISTED"], default: "OPERATOR_ASSISTED" },
+    executionMethod: { type: String, enum: ["OPERATOR_ASSISTED", "AUTOMATIC"], default: "OPERATOR_ASSISTED" },
     operatorOutcome: { type: String, enum: ["", "SENT", "NOT_SENT", "UNCERTAIN"], default: "" },
     networkResponse: { type: String, default: "", maxlength: 1000 },
     evidenceImageEncrypted: { type: String, default: "" },
