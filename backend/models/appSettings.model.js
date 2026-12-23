@@ -681,6 +681,9 @@ const fintechControlSettingsSchema =
 const riderWithdrawalControlSchema = new mongoose.Schema(
   {
     enabled: { type: Boolean, default: true },
+    minimumWithdrawal: { type: Number, default: 1000, min: 0 },
+    maximumWithdrawal: { type: Number, default: 500000, min: 0 },
+    withdrawalFee: { type: Number, default: 0, min: 0 },
     updatedAt: { type: Date, default: Date.now },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedByName: { type: String, trim: true, default: "" },

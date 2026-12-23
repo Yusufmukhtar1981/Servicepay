@@ -46,6 +46,35 @@ const WITHDRAWAL_FEE = Math.max(
   0
 );
 
+const resolveWithdrawalPolicy = async () => {
+  try {
+    const settings = await AppSettings.findOne({ key: "GLOBAL_SETTINGS" }).lean();
+    const c = settings?.riderWithdrawalControl || {};
+    const minimumWithdrawal = Number.isFinite(Number(c.minimumWithdrawal))
+      ? Math.max(0, Number(c.minimumWithdrawal))
+      : MIN_WITHDRAWAL_AMOUNT;
+    const maximumWithdrawal = Number.isFinite(Number(c.maximumWithdrawal))
+      ? Math.max(minimumWithdrawal, Number(c.maximumWithdrawal))
+      : MAX_WITHDRAWAL_AMOUNT;
+    const withdrawalFee = Number.isFinite(Number(c.withdrawalFee))
+      ? Math.max(0, Number(c.withdrawalFee))
+      : WITHDRAWAL_FEE;
+    return {
+      enabled: c.enabled !== false,
+      minimumWithdrawal: roundMoney(minimumWithdrawal),
+      maximumWithdrawal: roundMoney(maximumWithdrawal),
+      withdrawalFee: roundMoney(withdrawalFee),
+    };
+  } catch (_) {
+    return {
+      enabled: true,
+      minimumWithdrawal: MIN_WITHDRAWAL_AMOUNT,
+      maximumWithdrawal: MAX_WITHDRAWAL_AMOUNT,
+      withdrawalFee: WITHDRAWAL_FEE,
+    };
+  }
+};
+
 const ACTIVE_WITHDRAWAL_STATUSES = [
   "PENDING",
   "APPROVED",
@@ -569,6 +598,7 @@ exports.getCommissionSummary =
         paidSummary,
         rejectedSummary,
         recentWithdrawals,
+        policy,
       ] = await Promise.all([
         RiderWithdrawal.aggregate([
           {
@@ -651,6 +681,7 @@ exports.getCommissionSummary =
             createdAt: -1,
           })
           .limit(5),
+        resolveWithdrawalPolicy(),
       ]);
 
       const availableCommission =
@@ -735,13 +766,13 @@ exports.getCommissionSummary =
               rejectedSummary,
 
             minimumWithdrawal:
-              MIN_WITHDRAWAL_AMOUNT,
+              policy.minimumWithdrawal,
 
             maximumWithdrawal:
-              MAX_WITHDRAWAL_AMOUNT,
+              policy.maximumWithdrawal,
 
             withdrawalFee:
-              WITHDRAWAL_FEE,
+              policy.withdrawalFee,
           },
 
           recentWithdrawals:
@@ -1152,33 +1183,35 @@ exports.createWithdrawalRequest =
         });
       }
 
+      const policy = await resolveWithdrawalPolicy();
+
       if (
         amount <
-        MIN_WITHDRAWAL_AMOUNT
+        policy.minimumWithdrawal
       ) {
         return res.status(400).json({
           success: false,
           message:
-            `Minimum Rider withdrawal is ₦${MIN_WITHDRAWAL_AMOUNT.toFixed(
+            `Minimum Rider withdrawal is ₦${policy.minimumWithdrawal.toFixed(
               2
             )}.`,
           minimumWithdrawal:
-            MIN_WITHDRAWAL_AMOUNT,
+            policy.minimumWithdrawal,
         });
       }
 
       if (
         amount >
-        MAX_WITHDRAWAL_AMOUNT
+        policy.maximumWithdrawal
       ) {
         return res.status(400).json({
           success: false,
           message:
-            `Maximum Rider withdrawal is ₦${MAX_WITHDRAWAL_AMOUNT.toFixed(
+            `Maximum Rider withdrawal is ₦${policy.maximumWithdrawal.toFixed(
               2
             )}.`,
           maximumWithdrawal:
-            MAX_WITHDRAWAL_AMOUNT,
+            policy.maximumWithdrawal,
         });
       }
 
@@ -1232,7 +1265,7 @@ exports.createWithdrawalRequest =
 
       const fee =
         roundMoney(
-          WITHDRAWAL_FEE
+          policy.withdrawalFee
         );
 
       const totalDebit =
@@ -1800,40 +1833,61 @@ exports.getAllWithdrawals =
           status;
       }
 
+      const startDate = normalizeText(req.query.startDate);
+      const endDate = normalizeText(req.query.endDate);
+      const officeId = normalizeText(req.query.officeId);
+
+      if (startDate || endDate) {
+        const range = {};
+        if (startDate) {
+          const d = new Date(startDate);
+          if (!Number.isNaN(d.getTime())) range.$gte = d;
+        }
+        if (endDate) {
+          const d = new Date(endDate);
+          if (!Number.isNaN(d.getTime())) {
+            d.setHours(23, 59, 59, 999);
+            range.$lte = d;
+          }
+        }
+        if (Object.keys(range).length > 0) filter.createdAt = range;
+      }
+
+      if (officeId && isValidObjectId(officeId)) {
+        const officeRiders = await User.find({ role: "DELIVERY_RIDER", deliveryOfficeId: officeId }).select("_id").lean();
+        filter.riderId = { $in: officeRiders.map((r) => r._id) };
+      }
+
       if (search) {
+        const { DeliveryOffice } = require("../models/deliveryCenter.models");
+        const [matchingRiders, matchingOffices] = await Promise.all([
+          User.find({
+            role: "DELIVERY_RIDER",
+            $or: [
+              { fullName: { $regex: search, $options: "i" } },
+              { phone: { $regex: search, $options: "i" } },
+              { riderId: { $regex: search, $options: "i" } },
+            ],
+          }).select("_id").limit(100).lean(),
+          DeliveryOffice.find({
+            $or: [
+              { name: { $regex: search, $options: "i" } },
+              { officeCode: { $regex: search, $options: "i" } },
+              { state: { $regex: search, $options: "i" } },
+            ],
+          }).select("_id").limit(50).lean().catch(() => []),
+        ]);
+        const officeRiderIds = matchingOffices.length > 0
+          ? (await User.find({ role: "DELIVERY_RIDER", deliveryOfficeId: { $in: matchingOffices.map((o) => o._id) } }).select("_id").lean()).map((r) => r._id)
+          : [];
+        const matchedRiderIds = [...matchingRiders.map((r) => r._id), ...officeRiderIds];
+
         filter.$or = [
-          {
-            reference: {
-              $regex:
-                search,
-              $options:
-                "i",
-            },
-          },
-          {
-            accountNumber: {
-              $regex:
-                search,
-              $options:
-                "i",
-            },
-          },
-          {
-            accountName: {
-              $regex:
-                search,
-              $options:
-                "i",
-            },
-          },
-          {
-            bankName: {
-              $regex:
-                search,
-              $options:
-                "i",
-            },
-          },
+          { reference: { $regex: search, $options: "i" } },
+          { accountNumber: { $regex: search, $options: "i" } },
+          { accountName: { $regex: search, $options: "i" } },
+          { bankName: { $regex: search, $options: "i" } },
+          ...(matchedRiderIds.length > 0 ? [{ riderId: { $in: matchedRiderIds } }] : []),
         ];
       }
 
@@ -2917,5 +2971,79 @@ exports.reverseWithdrawal = async (req, res) => {
     return res.status(error.statusCode || 500).json({ success: false, message: error.message || "Unable to reverse Rider withdrawal." });
   } finally {
     await session.endSession();
+  }
+};
+
+exports.exportWithdrawalsCsv = async (req, res) => {
+  try {
+    if (!validateHeadOffice(req, res)) return;
+    const status = normalizeStatus(req.query.status);
+    const startDate = normalizeText(req.query.startDate);
+    const endDate = normalizeText(req.query.endDate);
+    const filter = {};
+    if (status && status !== "ALL") filter.status = status;
+    if (startDate || endDate) {
+      const range = {};
+      if (startDate) {
+        const d = new Date(startDate);
+        if (!Number.isNaN(d.getTime())) range.$gte = d;
+      }
+      if (endDate) {
+        const d = new Date(endDate);
+        if (!Number.isNaN(d.getTime())) {
+          d.setHours(23, 59, 59, 999);
+          range.$lte = d;
+        }
+      }
+      if (Object.keys(range).length > 0) filter.createdAt = range;
+    }
+
+    const items = await RiderWithdrawal.find(filter)
+      .populate("riderId", "riderId fullName phone email deliveryOfficeId")
+      .sort({ createdAt: -1 })
+      .limit(2000)
+      .lean();
+
+    const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const header = [
+      "Reference",
+      "Rider Name",
+      "Rider ID",
+      "Rider Phone",
+      "Bank Name",
+      "Account Number",
+      "Verified Account Name",
+      "Amount (NGN)",
+      "Fee (NGN)",
+      "Total Debit (NGN)",
+      "Status",
+      "Payout Reference",
+      "Requested At",
+      "Paid At",
+    ].join(",");
+
+    const lines = items.map((w) => [
+      w.reference,
+      w.riderId?.fullName || "",
+      w.riderId?.riderId || "",
+      w.riderId?.phone || "",
+      w.bankName || "",
+      w.accountNumber || "",
+      w.accountName || "",
+      roundMoney(w.amount),
+      roundMoney(w.fee),
+      roundMoney(w.totalDebit || w.amount),
+      w.status || "",
+      w.payoutReference || w.providerReference || "",
+      w.requestedAt ? new Date(w.requestedAt).toISOString() : "",
+      w.paidAt ? new Date(w.paidAt).toISOString() : "",
+    ].map(csvCell).join(","));
+
+    res.set("Content-Type", "text/csv; charset=utf-8");
+    res.set("Content-Disposition", `attachment; filename="servicepay-rider-withdrawals-${new Date().toISOString().slice(0, 10)}.csv"`);
+    res.set("Cache-Control", "no-store");
+    return res.status(200).send([header, ...lines].join("\n"));
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Unable to export Rider withdrawal report." });
   }
 };

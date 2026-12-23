@@ -22,37 +22,82 @@ const audit = (req, action, reason, previousData, newData, metadata, session) =>
   }], { session });
 };
 
+const DEFAULT_MIN_WITHDRAWAL = Math.max(Number(process.env.RIDER_MIN_WITHDRAWAL_AMOUNT || 1000), 0);
+const DEFAULT_MAX_WITHDRAWAL = Math.max(Number(process.env.RIDER_MAX_WITHDRAWAL_AMOUNT || 500000), DEFAULT_MIN_WITHDRAWAL);
+const DEFAULT_WITHDRAWAL_FEE = Math.max(Number(process.env.RIDER_WITHDRAWAL_FEE || 0), 0);
+
+const formatControl = (settings) => {
+  const control = settings?.riderWithdrawalControl || {};
+  const minW = Number.isFinite(Number(control.minimumWithdrawal)) ? Math.max(0, Number(control.minimumWithdrawal)) : DEFAULT_MIN_WITHDRAWAL;
+  const maxW = Number.isFinite(Number(control.maximumWithdrawal)) ? Math.max(minW, Number(control.maximumWithdrawal)) : DEFAULT_MAX_WITHDRAWAL;
+  const fee = Number.isFinite(Number(control.withdrawalFee)) ? Math.max(0, Number(control.withdrawalFee)) : DEFAULT_WITHDRAWAL_FEE;
+  return {
+    enabled: control.enabled !== false,
+    minimumWithdrawal: amountOf(minW),
+    maximumWithdrawal: amountOf(maxW),
+    withdrawalFee: amountOf(fee),
+    updatedAt: control.updatedAt || settings?.updatedAt,
+    updatedBy: control.updatedBy || null,
+    updatedByName: control.updatedByName || "",
+  };
+};
+
 exports.getWithdrawalControl = async (req, res) => {
   try {
     const settings = await AppSettings.getGlobalSettings();
-    const control = settings.riderWithdrawalControl || {};
-    return res.json({ success: true, data: {
-      enabled: control.enabled !== false, updatedAt: control.updatedAt || settings.updatedAt,
-      updatedBy: control.updatedBy || null, updatedByName: control.updatedByName || "",
-    }});
+    return res.json({ success: true, data: formatControl(settings) });
   } catch (error) {
     return res.status(500).json({ success: false, message: "Unable to load Rider withdrawal availability." });
   }
 };
 
 exports.updateWithdrawalControl = async (req, res) => {
-  if (!isHeadOffice(req)) return res.status(403).json({ success: false, message: "Only Head Office can change Rider withdrawal availability." });
-  if (typeof req.body.enabled !== "boolean") return res.status(400).json({ success: false, message: "enabled must be a boolean." });
+  if (!isHeadOffice(req)) return res.status(403).json({ success: false, message: "Only Head Office can change Rider withdrawal settings." });
+  const hasEnabled = typeof req.body.enabled === "boolean";
+  const hasMin = req.body.minimumWithdrawal !== undefined && req.body.minimumWithdrawal !== "";
+  const hasMax = req.body.maximumWithdrawal !== undefined && req.body.maximumWithdrawal !== "";
+  const hasFee = req.body.withdrawalFee !== undefined && req.body.withdrawalFee !== "";
+  if (!hasEnabled && !hasMin && !hasMax && !hasFee) {
+    return res.status(400).json({ success: false, message: "Provide enabled, minimumWithdrawal, maximumWithdrawal, or withdrawalFee." });
+  }
   const session = await mongoose.startSession();
   try {
     let control;
     await session.withTransaction(async () => {
       const settings = await AppSettings.findOne({ key: "GLOBAL_SETTINGS" }).session(session) || await AppSettings.create([{ key: "GLOBAL_SETTINGS" }], { session }).then((items) => items[0]);
-      const previous = settings.riderWithdrawalControl?.enabled !== false;
+      const prev = formatControl(settings);
+      const nextEnabled = hasEnabled ? req.body.enabled : prev.enabled;
+      const nextMin = hasMin ? Number(req.body.minimumWithdrawal) : prev.minimumWithdrawal;
+      const nextMax = hasMax ? Number(req.body.maximumWithdrawal) : prev.maximumWithdrawal;
+      const nextFee = hasFee ? Number(req.body.withdrawalFee) : prev.withdrawalFee;
+      if (!Number.isFinite(nextMin) || nextMin < 0) throw Object.assign(new Error("minimumWithdrawal must be a non-negative number."), { statusCode: 400 });
+      if (!Number.isFinite(nextMax) || nextMax < nextMin) throw Object.assign(new Error("maximumWithdrawal must be greater than or equal to minimumWithdrawal."), { statusCode: 400 });
+      if (!Number.isFinite(nextFee) || nextFee < 0) throw Object.assign(new Error("withdrawalFee must be a non-negative number."), { statusCode: 400 });
       const current = actor(req);
-      settings.riderWithdrawalControl = { enabled: req.body.enabled, updatedAt: new Date(), updatedBy: current.id, updatedByName: current.name };
+      settings.riderWithdrawalControl = {
+        enabled: nextEnabled,
+        minimumWithdrawal: amountOf(nextMin),
+        maximumWithdrawal: amountOf(nextMax),
+        withdrawalFee: amountOf(nextFee),
+        updatedAt: new Date(),
+        updatedBy: current.id,
+        updatedByName: current.name,
+      };
       await settings.save({ session });
-      control = settings.riderWithdrawalControl;
-      await audit(req, "RIDER_WITHDRAWAL_TOGGLE_UPDATED", text(req.body.reason) || "Updated Rider withdrawal availability.", { enabled: previous }, { enabled: control.enabled }, { enabled: control.enabled }, session);
+      control = formatControl(settings);
+      await audit(
+        req,
+        "RIDER_WITHDRAWAL_TOGGLE_UPDATED",
+        text(req.body.reason) || "Updated Rider withdrawal settings.",
+        { enabled: prev.enabled, minimumWithdrawal: prev.minimumWithdrawal, maximumWithdrawal: prev.maximumWithdrawal, withdrawalFee: prev.withdrawalFee },
+        { enabled: control.enabled, minimumWithdrawal: control.minimumWithdrawal, maximumWithdrawal: control.maximumWithdrawal, withdrawalFee: control.withdrawalFee },
+        control,
+        session
+      );
     });
-    return res.json({ success: true, message: `Rider withdrawal ${control.enabled ? "enabled" : "disabled"} successfully.`, data: control });
+    return res.json({ success: true, message: `Rider withdrawal settings updated (${control.enabled ? "enabled" : "disabled"}).`, data: control });
   } catch (error) {
-    return res.status(500).json({ success: false, message: "Unable to update Rider withdrawal availability.", error: error.message });
+    return res.status(error.statusCode || 500).json({ success: false, message: error.message || "Unable to update Rider withdrawal settings." });
   } finally { await session.endSession(); }
 };
 

@@ -132,6 +132,12 @@ router.get(
   riderWithdrawalController.getAllWithdrawals
 );
 
+router.get(
+  "/admin/withdrawals/export.csv",
+  protect,
+  riderWithdrawalController.exportWithdrawalsCsv
+);
+
 
 /*
  * ============================================================
@@ -197,6 +203,40 @@ router.get(
   "/withdrawals",
   protect,
   riderWithdrawalController.getMyWithdrawals
+);
+
+router.get(
+  "/withdrawals/:id/receipt.pdf",
+  protect,
+  async (req, res) => {
+    try {
+      const { buffer, filename } = await riderOps.getRiderAuthorizedWithdrawalReceipt(req, { pdf: true });
+      const disp = req.query?.download === "1" ? "attachment" : "inline";
+      res.set("Content-Type", "application/pdf");
+      res.set("Content-Disposition", `${disp}; filename="${filename}"`);
+      res.set("Cache-Control", "no-store");
+      res.status(200).send(buffer);
+    } catch (err) {
+      const status = err.status || err.statusCode || 500;
+      res.status(status).json({ success: false, message: err.message || "Unable to generate withdrawal receipt PDF." });
+    }
+  }
+);
+
+router.get(
+  "/withdrawals/:id/receipt",
+  protect,
+  async (req, res) => {
+    try {
+      const { html } = await riderOps.getRiderAuthorizedWithdrawalReceipt(req, { pdf: false });
+      res.set("Content-Type", "text/html; charset=utf-8");
+      res.set("Cache-Control", "no-store");
+      res.status(200).send(html);
+    } catch (err) {
+      const status = err.status || err.statusCode || 500;
+      res.status(status).json({ success: false, message: err.message || "Unable to render withdrawal receipt." });
+    }
+  }
 );
 
 router.get(
