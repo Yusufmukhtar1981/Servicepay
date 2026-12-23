@@ -44,6 +44,7 @@ router.post("/orders/offline", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENT
 router.patch("/orders/:id", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_ORDERS_MANAGE), wrap(svc.editOrRescheduleOrder));
 router.post("/orders/:id/assign", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_ORDERS_MANAGE), wrap(svc.assignOrReassignRider));
 router.post("/orders/:id/status", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_ORDERS_MANAGE), wrap(svc.updateOrderStatus));
+router.post("/orders/:id/reject-prohibited", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_ORDERS_MANAGE), wrap(svc.rejectProhibitedItemsOrder));
 router.post("/orders/:id/confirm-payment", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_PAYMENTS_CONFIRM), wrap(svc.confirmOfflinePayment));
 
 router.get("/orders/:id/receipt.pdf", requirePermission(STAFF_PERMISSIONS.DELIVERY_CENTER_VIEW), async (req, res) => {

@@ -1,5 +1,8 @@
 const crypto = require("crypto");
 const mongoose = require("mongoose");
+const {
+  validateProhibitedItemsDeclaration,
+} = require("../services/prohibitedItemsCompliance.service");
 
 const Delivery = require("../models/delivery.model");
 const User = require("../models/user.model");
@@ -116,6 +119,13 @@ exports.createDelivery = async (req, res) => {
           "Please provide all required delivery information.",
       });
     }
+
+    const prohibitedItemsDeclaration = validateProhibitedItemsDeclaration(req.body, {
+      channel: req.body?.orderCreationChannel || "CUSTOMER_APP",
+      customerId: req.user._id,
+      staffId: null,
+      recordedByRole: req.user.role || "CUSTOMER",
+    });
 
     const parsedWeight = Number(packageWeight || 0);
 
@@ -348,6 +358,7 @@ exports.createDelivery = async (req, res) => {
           {
             customerId:
               req.user._id,
+            prohibitedItemsDeclaration,
             // Never trust a client-supplied branch. The authenticated
             // customer is the authority for delivery tenancy.
             branchId: updatedUser.branchId || null,

@@ -3,6 +3,10 @@ const path = require("path");
 const mongoose = require("mongoose");
 const PDFDocument = require("pdfkit");
 const { DeliveryOffice } = require("../models/deliveryCenter.models");
+const {
+  renderProhibitedItemsDisclaimerHtml,
+  drawProhibitedItemsDisclaimerPdf,
+} = require("./prohibitedItemsCompliance.service");
 
 const ASSETS_DIR = path.join(__dirname, "..", "assets");
 const LOGO_PATH = path.join(ASSETS_DIR, "branch-counter-logo.png");
@@ -403,7 +407,7 @@ async function generateDeliveryDocumentPdf(order, { docType = "RECEIPT", format 
   return new Promise((resolve, reject) => {
     const isThermal = fmt === "80mm" || fmt === "58mm";
     const pageWidth = fmt === "58mm" ? 164.41 : fmt === "80mm" ? 226.77 : 595.28;
-    const pageHeight = fmt === "58mm" ? 560 : fmt === "80mm" ? 640 : 841.89;
+    const pageHeight = fmt === "58mm" ? 730 : fmt === "80mm" ? 800 : 841.89;
     const margin = fmt === "58mm" ? 10 : fmt === "80mm" ? 14 : 36;
 
     const doc = new PDFDocument({
@@ -496,6 +500,12 @@ async function generateDeliveryDocumentPdf(order, { docType = "RECEIPT", format 
       drawQrOnPdf(doc, ctx.trackingUrl, (pageWidth - qrSize) / 2, y, qrSize);
       y += qrSize + 4;
       doc.fillColor(muted).fontSize(fBase - 1).text("Scan QR to track delivery on servicepay.ng", margin, y, { width: contentW, align: "center" });
+      drawProhibitedItemsDisclaimerPdf(doc, {
+        x: margin,
+        y: doc.y + 6,
+        width: contentW,
+        thermal: true,
+      });
     } else {
       // ================================================================
       // A4 PROFESSIONAL BRANDED RECEIPT / WAYBILL LAYOUT
@@ -614,6 +624,12 @@ async function generateDeliveryDocumentPdf(order, { docType = "RECEIPT", format 
         margin, y + 40, { width: contentW - qrSize - 16 }
       );
       doc.fillColor(brandDark).fontSize(8).text(`Issued: ${ctx.issuedAt}  •  ServicePay Nigeria`, margin, y + 76, { width: contentW - qrSize - 16 });
+      drawProhibitedItemsDisclaimerPdf(doc, {
+        x: margin,
+        y: y + qrSize + 10,
+        width: contentW,
+        thermal: false,
+      });
     }
 
     doc.end();
@@ -717,6 +733,7 @@ async function renderDeliveryDocumentHtml(order, { docType = "RECEIPT", format =
     </div>
     <img src="${qrDataUrl}" alt="Delivery Tracking QR Code" width="${isThermal ? "92" : "104"}" height="${isThermal ? "92" : "104"}"/>
   </div>
+  ${renderProhibitedItemsDisclaimerHtml({ thermal: isThermal })}
   <div class="toolbar no-print">
     <button class="btn" onclick="window.print()">Print ${isWaybill ? "Waybill" : "Receipt"} (${escapeHtml(fmt.toUpperCase())})</button>
   </div>

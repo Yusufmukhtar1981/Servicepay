@@ -1,4 +1,8 @@
 const mongoose = require("mongoose");
+const {
+  PROHIBITED_ITEMS_DECLARATION_SCHEMA,
+  PROHIBITED_ITEMS_REJECTION_SCHEMA,
+} = require("../services/prohibitedItemsCompliance.service");
 const { Schema } = mongoose;
 
 const PARTNER_ROLES = [
@@ -334,6 +338,8 @@ const PartnerDeliveryOrderSchema = new Schema(
     },
     createdByMemberId: { type: Schema.Types.ObjectId, default: null },
     createdByName: { type: String, default: "" },
+    prohibitedItemsDeclaration: { type: PROHIBITED_ITEMS_DECLARATION_SCHEMA, default: undefined },
+    prohibitedItemsRejection: { type: PROHIBITED_ITEMS_REJECTION_SCHEMA, default: undefined },
   },
   { timestamps: true, collection: "lpn_delivery_orders" }
 );

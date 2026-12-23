@@ -1,5 +1,8 @@
 const crypto = require("crypto");
 const mongoose = require("mongoose");
+const {
+  validateProhibitedItemsDeclaration,
+} = require("../services/prohibitedItemsCompliance.service");
 const LogisticsRoute = require("../models/logisticsRoute.model");
 const Shipment = require("../models/interstateShipment.model");
 const History = require("../models/shipmentStatusHistory.model");
@@ -175,7 +178,13 @@ exports.createShipment = async (req, res, retryAttempt = 0) => {
   const session = await mongoose.startSession();
   try {
     const b = req.body;
-    if (!b.sender?.name || !b.sender?.phone || !b.sender?.address || !b.sender?.lga || !b.receiver?.name || !b.receiver?.phone || !b.receiver?.address || !b.receiver?.lga || !b.parcel?.category || !b.parcel?.description || !b.prohibitedItemsAcknowledged) return res.status(400).json({ success: false, code: "SHIPMENT_DETAILS_INVALID", message: "Provide complete sender, receiver, parcel details and prohibited-items acknowledgement." });
+    if (!b.sender?.name || !b.sender?.phone || !b.sender?.address || !b.sender?.lga || !b.receiver?.name || !b.receiver?.phone || !b.receiver?.address || !b.receiver?.lga || !b.parcel?.category || !b.parcel?.description) return res.status(400).json({ success: false, code: "SHIPMENT_DETAILS_INVALID", message: "Provide complete sender, receiver, parcel details and prohibited-items acknowledgement." });
+    const prohibitedItemsDeclaration = validateProhibitedItemsDeclaration(b, {
+      channel: b.orderCreationChannel || "CUSTOMER_INTERSTATE_APP",
+      customerId: req.user._id,
+      staffId: null,
+      recordedByRole: req.user.role || "CUSTOMER",
+    });
     const prohibited = ["WEAPONS", "EXPLOSIVES", "ILLEGAL_DRUGS", "DANGEROUS_CHEMICALS", "CASH", "CURRENCY"];
     if (prohibited.includes(String(b.parcel.category).toUpperCase())) return res.status(400).json({ success: false, message: "This parcel category is prohibited." });
     session.startTransaction();
@@ -196,7 +205,7 @@ exports.createShipment = async (req, res, retryAttempt = 0) => {
       error.status = 409; error.code = "QUOTE_STALE";
       throw error;
     }
-    const [shipment] = await Shipment.create([{ pricingSnapshot: require("../services/interstatePricing.service").snapshotPricing(route), customerId: req.user._id, trackingNumber: trackingNumber(), orderReference: ref(), createdBy: req.user._id, routeId: route._id, originBranchId: route.originBranchId, destinationBranchId: route.destinationBranchId, sender: { ...b.sender, state: route.originState }, receiver: { ...b.receiver, state: route.destinationState }, pickupMethod: b.pickupMethod, deliveryMethod: b.deliveryMethod, parcel: { ...b.parcel, dimensions: input.dimensions, specialHandlingNote: b.parcel.specialHandlingNote ?? b.parcel.specialHandling ?? "" }, serviceType: b.serviceType, protection: !!b.protection, quote: { routeVersion: savedQuote.routeVersion, breakdown: quote.breakdown, total: quote.total, expectedDelivery: quote.expectedDelivery }, status: "AWAITING_PAYMENT" }], { session });
+    const [shipment] = await Shipment.create([{ pricingSnapshot: require("../services/interstatePricing.service").snapshotPricing(route), customerId: req.user._id, prohibitedItemsDeclaration, trackingNumber: trackingNumber(), orderReference: ref(), createdBy: req.user._id, routeId: route._id, originBranchId: route.originBranchId, destinationBranchId: route.destinationBranchId, sender: { ...b.sender, state: route.originState }, receiver: { ...b.receiver, state: route.destinationState }, pickupMethod: b.pickupMethod, deliveryMethod: b.deliveryMethod, parcel: { ...b.parcel, dimensions: input.dimensions, specialHandlingNote: b.parcel.specialHandlingNote ?? b.parcel.specialHandling ?? "" }, serviceType: b.serviceType, protection: !!b.protection, quote: { routeVersion: savedQuote.routeVersion, breakdown: quote.breakdown, total: quote.total, expectedDelivery: quote.expectedDelivery }, status: "AWAITING_PAYMENT" }], { session });
     await History.create([{ shipmentId: shipment._id, status: "AWAITING_PAYMENT", actorId: req.user._id, actorRole: req.user.role, branchId: route.originBranchId, note: "Shipment created" }], { session });
     await session.commitTransaction();
     return res.status(201).json({ success: true, data: shipment, shipment });

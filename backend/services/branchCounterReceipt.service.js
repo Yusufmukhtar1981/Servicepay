@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { renderProhibitedItemsDisclaimerHtml } = require("./prohibitedItemsCompliance.service");
 const escape = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = value => `₦${Number(value || 0).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 let logo;
@@ -35,6 +36,7 @@ ${line("Amount Paid", money(o.amountPaid))}${line("Payment Method", o.payment.me
 <div class="notice">Payment Status: ${escape(o.paymentStatus)}</div>
 ${o.paymentStatus === "UNPAID" ? "<p>Payment is not confirmed. This receipt is not proof of payment.</p>" : ""}
 ${line("Processed By", o.createdByName)}
+${renderProhibitedItemsDisclaimerHtml({ thermal })}
 <footer>Thank you for choosing Servicepay Delivery &amp; Logistics.${contacts.length ? `<p>${contacts.map(escape).join(" · ")}</p>` : ""}</footer>
 </main></body></html>`;
 }

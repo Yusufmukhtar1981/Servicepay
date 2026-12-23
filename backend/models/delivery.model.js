@@ -1,4 +1,8 @@
 const mongoose = require("mongoose");
+const {
+  PROHIBITED_ITEMS_DECLARATION_SCHEMA,
+  PROHIBITED_ITEMS_REJECTION_SCHEMA,
+} = require("../services/prohibitedItemsCompliance.service");
 
 const deliverySchema =
   new mongoose.Schema(
@@ -292,15 +296,35 @@ const deliverySchema =
         default: "PENDING",
         index: true,
       },
-      orderSource: { type: String, enum: ["ONLINE_APP", "OFFLINE_OFFICE", "OFFLINE_PHONE", "OFFLINE_WALK_IN"], default: "ONLINE_APP", index: true },
-      deliveryScope: { type: String, enum: ["INTRASTATE", "INTERSTATE"], default: "INTRASTATE", index: true },
-      serviceSpeed: { type: String, enum: ["STANDARD", "EXPRESS"], default: "STANDARD" },
+
+      orderSource: {
+        type: String,
+        enum: ["ONLINE_APP", "OFFLINE_OFFICE", "OFFLINE_PHONE", "OFFLINE_WALK_IN"],
+        default: "ONLINE_APP",
+        index: true,
+      },
+      deliveryScope: {
+        type: String,
+        enum: ["INTRASTATE", "INTERSTATE"],
+        default: "INTRASTATE",
+        index: true,
+      },
+      serviceSpeed: {
+        type: String,
+        enum: ["STANDARD", "EXPRESS"],
+        default: "STANDARD",
+      },
       pickupLga: { type: String, default: "", trim: true },
       deliveryLga: { type: String, default: "", trim: true },
       packageQuantity: { type: Number, default: 1, min: 1 },
       parcelPhotoUrl: { type: String, default: "", trim: true },
       specialInstructions: { type: String, default: "", trim: true },
-      paymentMethod: { type: String, enum: ["WALLET", "CASH", "POS", "BANK_TRANSFER"], default: "WALLET", index: true },
+      paymentMethod: {
+        type: String,
+        enum: ["WALLET", "CASH", "POS", "BANK_TRANSFER"],
+        default: "WALLET",
+        index: true,
+      },
       paymentReference: { type: String, default: "", trim: true },
       paymentConfirmedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
       paymentConfirmedAt: { type: Date, default: null },
@@ -418,6 +442,16 @@ const deliverySchema =
       failedAt: {
         type: Date,
         default: null,
+      },
+
+      prohibitedItemsDeclaration: {
+        type: PROHIBITED_ITEMS_DECLARATION_SCHEMA,
+        default: undefined,
+      },
+
+      prohibitedItemsRejection: {
+        type: PROHIBITED_ITEMS_REJECTION_SCHEMA,
+        default: undefined,
       },
     },
     {

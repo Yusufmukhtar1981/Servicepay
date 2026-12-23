@@ -18,6 +18,10 @@ const adminDeliveryPricingService = require("./adminDeliveryPricing.service");
 const deliveryPricingService = require("./deliveryPricing.service");
 const riderAlertService = require("./riderDeliveryAlert.service");
 const {
+  validateProhibitedItemsDeclaration,
+  validateProhibitedItemsRejectionReason,
+} = require("./prohibitedItemsCompliance.service");
+const {
   fail,
   normalizeState,
   ALLOWED_TRANSITIONS,
@@ -446,6 +450,13 @@ async function createOfflineOrder(req) {
     throw fail("Payment method must be CASH, POS, BANK_TRANSFER, or WALLET.");
   }
 
+  const prohibitedItemsDeclaration = validateProhibitedItemsDeclaration(b, {
+    channel: orderSource || "DELIVERY_MANAGER_OFFLINE",
+    customerId: mongoose.isValidObjectId(b.customerId) ? b.customerId : null,
+    staffId: req.user?._id || null,
+    recordedByRole: req.user?.role || "STAFF",
+  });
+
   // SECURITY: Staff must NEVER debit a customer wallet or auto-confirm payments without authorization/verification!
   if (paymentMethod === "WALLET") {
     throw fail(
@@ -504,6 +515,7 @@ async function createOfflineOrder(req) {
   // Payment ALWAYS starts UNPAID on creation — requires explicit verification step!
   const order = await Delivery.create({
     customerId: mongoose.isValidObjectId(b.customerId) ? b.customerId : undefined,
+    prohibitedItemsDeclaration,
     branchId: branchDoc?._id || branchId || null,
     ...officeAttribution,
     counter: {
@@ -2062,6 +2074,37 @@ async function listAvailableBranches(req) {
   return Branch.find(filter).select("_id name code state lga assignedModules").sort({ name: 1 }).lean();
 }
 
+async function rejectProhibitedItemsOrder(req) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid delivery order ID.");
+  const reason = validateProhibitedItemsRejectionReason(req.body);
+  const order = await Delivery.findById(id);
+  if (!order) throw fail("Delivery order not found.", 404);
+  assertOrderInTerritory(req, order);
+  if (["DELIVERED", "CANCELLED"].includes(String(order.status || "").toUpperCase())) {
+    throw fail(`Cannot reject order in ${order.status} status.`, 409);
+  }
+  const now = new Date();
+  order.status = "CANCELLED";
+  order.cancelledAt = now;
+  order.prohibitedItemsRejection = {
+    rejected: true,
+    reason,
+    rejectedAt: now,
+    rejectedBy: String(req.user._id),
+    rejectedByRole: String(req.user.role || "STAFF").toUpperCase(),
+  };
+  await order.save();
+  await writeDeliveryAudit(req, {
+    action: "PROHIBITED_ITEMS_REJECTED",
+    entityType: "DELIVERY_ORDER",
+    entityId: order._id,
+    summary: `Order ${order.trackingNumber} rejected for suspected prohibited items: ${reason}`,
+    metadata: { trackingNumber: order.trackingNumber, reason },
+  });
+  return { order: order.toObject(), rejected: true, reason };
+}
+
 module.exports = {
   getDashboardSummary,
   listOrders,
@@ -2069,6 +2112,7 @@ module.exports = {
   confirmOfflinePayment,
   assignOrReassignRider,
   updateOrderStatus,
+  rejectProhibitedItemsOrder,
   editOrRescheduleOrder,
   getOrderDocumentHtml,
   getOrderDocumentPdf,

@@ -3,6 +3,10 @@ const path = require("path");
 const zlib = require("zlib");
 const PDFDocument = require("pdfkit");
 const deliveryDoc = require("../deliveryDocument.service");
+const {
+  renderProhibitedItemsDisclaimerHtml,
+  drawProhibitedItemsDisclaimerPdf,
+} = require("../prohibitedItemsCompliance.service");
 
 const ASSETS_DIR = path.join(__dirname, "..", "..", "assets");
 const LOGO_PATH = path.join(ASSETS_DIR, "branch-counter-logo.png");
@@ -91,6 +95,7 @@ function buildCoBrandedReceiptHtml({ partner, order, receipt, format = "a4", cop
       <div class="muted" style="margin-top:4px;">Independent provider: <strong>${escapeHtml(partner.companyName)}</strong></div>
       <div class="muted"><strong>Powered by ServicePay Technology</strong></div>
     </div>
+    ${renderProhibitedItemsDisclaimerHtml({ thermal: fmt !== "a4" })}
   </div>`;
 
   return `<!DOCTYPE html>
@@ -144,7 +149,7 @@ function buildCoBrandedReceiptHtml({ partner, order, receipt, format = "a4", cop
 
 async function generateCoBrandedReceiptPdf({ partner, order, receipt, format = "a4" }) {
   const fmt = ["58mm", "80mm"].includes(String(format).toLowerCase()) ? String(format).toLowerCase() : "a4";
-  const pageSize = fmt === "58mm" ? [164, 520] : fmt === "80mm" ? [226, 560] : "A4";
+  const pageSize = fmt === "58mm" ? [164, 700] : fmt === "80mm" ? [226, 720] : "A4";
   const margin = fmt === "a4" ? 36 : 10;
 
   return new Promise((resolve, reject) => {
@@ -199,6 +204,13 @@ async function generateCoBrandedReceiptPdf({ partner, order, receipt, format = "
       .text(`Track Package: ${trackUrl}`)
       .text(`Independent delivery provider: ${partner.companyName}`)
       .text("Powered by ServicePay Technology");
+
+    drawProhibitedItemsDisclaimerPdf(doc, {
+      x: margin,
+      y: doc.y + (small ? 8 : 12),
+      width: doc.page.width - margin * 2,
+      thermal: small,
+    });
 
     doc.end();
   });

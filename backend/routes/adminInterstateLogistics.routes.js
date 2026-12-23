@@ -17,6 +17,7 @@ router.get("/shipments/:id/receipt", requirePermission("branch.delivery.view"), 
 router.get("/shipments/:id/riders", requirePermission("branch.delivery.manage"), office.riders);
 router.post("/shipments/:id/assign-rider", requirePermission("branch.delivery.manage"), office.assign);
 router.patch("/shipments/:id/status", requirePermission("branch.delivery.manage"), office.status);
+router.post("/shipments/:id/reject-prohibited", requirePermission("branch.delivery.manage"), office.rejectProhibited);
 router.get("/overview", c.adminOverview);
 router.get("/exceptions", c.adminExceptions);
 router.get("/returns", c.adminReturns);

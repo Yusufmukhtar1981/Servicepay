@@ -1,5 +1,9 @@
 const mongoose = require("mongoose");
 const crypto = require("crypto");
+const {
+  validateProhibitedItemsDeclaration,
+  validateProhibitedItemsRejectionReason,
+} = require("../services/prohibitedItemsCompliance.service");
 const Shipment = require("../models/interstateShipment.model");
 const User = require("../models/user.model");
 const Branch = require("../models/branch.model");
@@ -69,6 +73,40 @@ const auditEntry = async (req, s, action, session, reason) => {
   else await BranchAudit.create([{ branchId: req.user.branchId, actorId: req.user._id, action, reason, metadata: { shipmentId: s._id, trackingNumber: s.trackingNumber } }], { session });
 };
 exports.officeQuote = withErrors(async (req, res) => { const { route, quote } = await resolveQuote(req, bodyInput(req.body)); res.json({ success: true, routeId: route._id, quote }); });
+exports.rejectProhibited = withErrors(async (req, res) => {
+  branchScope(req);
+  if (!mongoose.isValidObjectId(req.params.id)) throw fail("Invalid shipment ID.");
+  const reason = validateProhibitedItemsRejectionReason(req.body);
+  const shipment = await Shipment.findById(req.params.id);
+  if (!shipment) throw fail("Interstate shipment not found.", 404);
+  if (!permits(req, shipment.originBranchId) && !permits(req, shipment.destinationBranchId)) {
+    throw fail("Shipment belongs to a different office.", 403);
+  }
+  if (["DELIVERED", "CANCELLED"].includes(String(shipment.status || "").toUpperCase())) {
+    throw fail(`Cannot reject shipment in ${shipment.status} status.`, 409);
+  }
+  const now = new Date();
+  shipment.status = "CANCELLED";
+  shipment.cancelledAt = now;
+  shipment.prohibitedItemsRejection = {
+    rejected: true,
+    reason,
+    rejectedAt: now,
+    rejectedBy: String(req.user._id),
+    rejectedByRole: String(req.user.role || "STAFF").toUpperCase(),
+  };
+  await shipment.save();
+  await History.create({
+    shipmentId: shipment._id,
+    status: "CANCELLED",
+    actorId: req.user._id,
+    actorRole: req.user.role,
+    branchId: shipment.originBranchId,
+    note: `Rejected for suspected prohibited items: ${reason}`,
+  });
+  await auditEntry(req, shipment, "PROHIBITED_ITEMS_REJECTED", undefined, reason);
+  return res.json({ success: true, rejected: true, reason, shipment, data: shipment });
+});
 exports.customers = withErrors(async (req, res) => {
   branchScope(req);
   const term = String(req.query.search || "").trim().slice(0, 80);
@@ -87,8 +125,13 @@ exports.routes = withErrors(async (req, res) => {
 });
 exports.create = withErrors(async (req, res) => {
   branchScope(req);
-  if (req.body.prohibitedItemsAcknowledged !== true) throw fail("Confirm the prohibited-items declaration.");
   const input = bodyInput(req.body);
+  const prohibitedItemsDeclaration = validateProhibitedItemsDeclaration(req.body, {
+    channel: isHead(req) ? "HEAD_OFFICE_INTERSTATE" : "BRANCH_OFFICE_INTERSTATE",
+    customerId: input.customerId || null,
+    staffId: req.user?._id || null,
+    recordedByRole: req.user?.role || "STAFF",
+  });
   const key = String(req.get("Idempotency-Key") || req.body.idempotencyKey || "").trim();
   if (!/^[A-Za-z0-9:_.-]{8,100}$/.test(key)) throw fail("A valid persisted creation request key is required.");
   const officeIdempotencyKey = `office:${req.user._id}:${key}`;
@@ -118,6 +161,10 @@ exports.create = withErrors(async (req, res) => {
       const admitted = await Route.updateOne({ _id: route._id, status: "ACTIVE", isArchived: { $ne: true }, updatedAt: route.updatedAt }, { $inc: { shipmentAdmissionVersion: 1 } }, { session, timestamps: false });
       if (admitted.modifiedCount !== 1) throw fail("Route changed; recalculate the office quote.", 409);
       [s] = await Shipment.create([{
+        prohibitedItemsDeclaration: {
+          ...prohibitedItemsDeclaration,
+          customerId: customer?._id ? String(customer._id) : prohibitedItemsDeclaration.customerId,
+        },
         ...input, customerId: customer?._id, creationChannel: "OFFICE", orderType: "INTERSTATE",
         createdBy: req.user._id, officeName: office.name || office.branchName || String(office._id),
         routeId: route._id, originBranchId: route.originBranchId, destinationBranchId: route.destinationBranchId,

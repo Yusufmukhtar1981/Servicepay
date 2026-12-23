@@ -182,6 +182,16 @@ router.get("/logistics/:slug", (req, res) => {
       <div><label>Package Description *</label><input id="packageDescription"/></div>
       <div><label>Delivery Type</label><select id="deliveryType"><option value="STANDARD_DELIVERY">Standard Delivery</option><option value="EXPRESS_DELIVERY">Express Delivery</option><option value="SAME_DAY_DELIVERY">Same-Day Delivery</option><option value="INTERSTATE_DELIVERY">Interstate Delivery</option></select></div>
     </div>
+    <div style="margin:12px 0;padding:12px;border:1px solid #DC2626;border-radius:8px;background:#FEF2F2;">
+      <label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer;font-size:13px;color:#1F2937;line-height:1.45;">
+        <input id="pubProhibitedDecl" type="checkbox" style="width:18px;height:18px;margin-top:2px;flex-shrink:0;" />
+        <span>
+          <strong style="color:#B91C1C;display:block;margin-bottom:4px;">IMPORTANT NOTICE / MUHIMMIYAR SANARWA *</strong>
+          <strong>English:</strong> I confirm that my package does not contain any illegal or prohibited items, and I accept responsibility for its contents.<br/>
+          <strong>Hausa:</strong> Na tabbatar cewa kayana ba su ƙunshi wani abu da doka ta hana ba, kuma na amince da ɗaukar alhakin abubuwan da ke cikinsu.
+        </span>
+      </label>
+    </div>
     <div id="bookMsg"></div>
     <button class="btn" onclick="bookOrder()">Submit Delivery Request</button>
   </div>
@@ -196,10 +206,16 @@ fetch('/api/logistics-partners/public/booking/' + encodeURIComponent(SLUG)).then
 });
 async function bookOrder() {
   const msg = document.getElementById('bookMsg');
+  if (!document.getElementById('pubProhibitedDecl').checked) {
+    msg.innerHTML = '<div class="err">You must accept the prohibited-items declaration before submitting. / Dole ne a amince da sanarwar hana kayan haram.</div>';
+    return;
+  }
   const body = {
     senderName: senderName.value, senderPhone: senderPhone.value, senderAddress: senderAddress.value, pickupState: pickupState.value,
     receiverName: receiverName.value, receiverPhone: receiverPhone.value, receiverAddress: receiverAddress.value, destinationState: destinationState.value,
     packageDescription: packageDescription.value, deliveryType: deliveryType.value, deliveryPrice: 0,
+    prohibitedItemsDeclarationAccepted: true,
+    orderCreationChannel: 'LOGISTICS_PARTNER_PUBLIC_BOOKING',
     idempotencyKey: 'pub-' + Date.now()
   };
   const r = await fetch('/api/logistics-partners/public/booking/' + encodeURIComponent(SLUG) + '/orders', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
@@ -332,7 +348,16 @@ async function openModule(mod) {
         '<div><label>Package Description *</label><input id="oPD"/></div><div><label>Delivery Fee (₦)</label><input id="oPR" type="number" value="2500"/></div>' +
         '<div><label>Payment Method</label><select id="oPM"><option value="CASH">Cash</option><option value="BANK_TRANSFER">Bank Transfer</option><option value="POS">POS</option><option value="CASH_ON_DELIVERY">Cash on Delivery</option></select></div>' +
         '<div><label>Payment Status</label><select id="oPST"><option value="PAID">Paid</option><option value="UNPAID">Unpaid (Invoice)</option><option value="PART_PAYMENT">Part Payment</option></select></div>' +
-      '</div><button class="btn" onclick="createOrder(false)">Create Confirmed Order</button> <button class="btn btn-out" onclick="createOrder(true)">Save Offline Draft</button></div>';
+      '</div>' +
+      '<div style="margin:12px 0;padding:12px;border:1px solid #DC2626;border-radius:8px;background:#FEF2F2;">' +
+        '<label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer;font-size:12.5px;color:#1F2937;line-height:1.45;">' +
+          '<input id="oProhibitedDecl" type="checkbox" style="width:18px;height:18px;margin-top:2px;flex-shrink:0;" />' +
+          '<span><strong style="color:#B91C1C;display:block;margin-bottom:4px;">CUSTOMER PROHIBITED-ITEMS DECLARATION (Required — confirm customer acceptance)</strong>' +
+          '<strong>English:</strong> I confirm that my package does not contain any illegal or prohibited items, and I accept responsibility for its contents.<br/>' +
+          '<strong>Hausa:</strong> Na tabbatar cewa kayana ba su ƙunshi wani abu da doka ta hana ba, kuma na amince da ɗaukar alhakin abubuwan da ke cikinsu.</span>' +
+        '</label>' +
+      '</div>' +
+      '<button class="btn" onclick="createOrder(false)">Create Confirmed Order</button> <button class="btn btn-out" onclick="createOrder(true)">Save Offline Draft</button></div>';
     } else if (mod === 'All Orders' || mod === 'Receipts') {
       const orders = await api('/orders');
       content.innerHTML = '<div class="card"><h3>' + mod + ' (' + orders.length + ')</h3><table><tr><th>Tracking</th><th>Route</th><th>Receiver</th><th>Total / Payment</th><th>Status</th><th>Receipt</th></tr>' +
@@ -380,10 +405,17 @@ async function openModule(mod) {
 function kpi(l, v) { return '<div class="kpi"><div class="val">' + v + '</div><div class="lbl">' + l + '</div></div>'; }
 
 async function createOrder(asDraft) {
+  const declBox = document.getElementById('oProhibitedDecl');
+  if (!declBox || !declBox.checked) {
+    alert('Customer must accept the prohibited-items declaration before creating this order.');
+    return;
+  }
   const payload = {
     senderName: oSN.value, senderPhone: oSP.value, senderAddress: oSA.value, pickupState: oPS.value,
     receiverName: oRN.value, receiverPhone: oRP.value, receiverAddress: oRA.value, destinationState: oDS.value,
     packageDescription: oPD.value, deliveryPrice: Number(oPR.value || 0), paymentMethod: oPM.value, paymentStatus: oPST.value,
+    prohibitedItemsDeclarationAccepted: true,
+    orderCreationChannel: asDraft ? 'LOGISTICS_PARTNER_OFFLINE_DRAFT' : 'LOGISTICS_PARTNER_DASHBOARD',
     clientDraftId: 'dft-' + Date.now()
   };
   if (asDraft || !navigator.onLine) {

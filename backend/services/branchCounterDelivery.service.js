@@ -10,6 +10,7 @@ const Audit = require("../models/branchAuditLog.model");
 const History = require("../models/shipmentStatusHistory.model");
 const Coverage = require("../models/deliveryCoverage.model");
 const { calculateInterstateQuote } = require("./interstatePricing.service");
+const { validateProhibitedItemsDeclaration } = require("./prohibitedItemsCompliance.service");
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const same = (a, b) => String(a) === String(b);
@@ -122,8 +123,12 @@ async function quote(req) {
 }
 async function create(req) {
   const input = draft(req.body), b = await office(req);
-  if (input.kind === "INTERSTATE" && req.body.prohibitedItemsAcknowledged !== true)
-    throw fail("Confirm the Interstate prohibited-items declaration.");
+  const prohibitedItemsDeclaration = validateProhibitedItemsDeclaration(req.body, {
+    channel: input.kind === "INTERSTATE" ? "BRANCH_COUNTER_INTERSTATE" : "BRANCH_COUNTER_LOCAL",
+    customerId: input.customerId || null,
+    staffId: req.user?._id || null,
+    recordedByRole: req.user?.role || "BRANCH_MANAGER",
+  });
   if (req.body.paymentStatus && req.body.paymentStatus !== "UNPAID") throw fail("Only confirmed payment workflows may mark an order paid.");
   const key = text(req.get("Idempotency-Key") || req.body.idempotencyKey, 140);
   if (!/^[A-Za-z0-9:_.-]{8,64}$/.test(key)) throw fail("A persisted creation request key of 8–64 characters is required.");
@@ -179,9 +184,10 @@ async function create(req) {
         branch: { _id: b._id, name: b.name, address: b.address }, createdBy: req.user._id,
         createdByName: req.user.fullName || "", total: current.fee,
         ...visibleFees(current.fee, current.breakdown),
-        prohibitedItemsAcknowledged: input.kind === "INTERSTATE",
+        prohibitedItemsAcknowledged: true,
         payment: { method: input.paymentMethod, reference: "", note: "", recordedByName: "", approvedByName: "" } };
       const common = { customerId: input.customerId || undefined, trackingNumber: tracking(input.kind),
+        prohibitedItemsDeclaration,
         counter, paymentStatus: "UNPAID", [keyField]: fullKey, [fingerprintField]: fingerprint };
       const record = input.kind === "DELIVERY" ? {
         ...common, branchId: b._id, pickupState: input.sender.state, deliveryState: input.receiver.state,

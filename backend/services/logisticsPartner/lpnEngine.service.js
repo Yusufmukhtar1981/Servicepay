@@ -1,5 +1,8 @@
 const crypto = require("crypto");
 const {
+  validateProhibitedItemsDeclaration,
+} = require("../prohibitedItemsCompliance.service");
+const {
   LogisticsPartnerPlatformSettings,
   LogisticsPartner,
   PartnerBranch,
@@ -1101,6 +1104,13 @@ async function createPartnerOrder({ tenantPartnerId, partner, partnerMember, bod
     if (!String(body[k] || "").trim()) throw httpErr(400, `Field ${k} is required.`);
   }
 
+  const prohibitedItemsDeclaration = validateProhibitedItemsDeclaration(body, {
+    channel: orderSourceOverride || "LOGISTICS_PARTNER_DASHBOARD",
+    customerId: null,
+    staffId: partnerMember?._id || null,
+    recordedByRole: partnerMember?.role || "LOGISTICS_PARTNER",
+  });
+
   let branch = null;
   const branchId = body.branchId || partnerMember?.branchId || null;
   if (branchId) {
@@ -1153,6 +1163,10 @@ async function createPartnerOrder({ tenantPartnerId, partner, partnerMember, bod
   const initialStatus = assignedRider ? "RIDER_ASSIGNED" : "ORDER_CREATED";
   const order = await PartnerDeliveryOrder.create({
     partnerId: tenantPartnerId,
+    prohibitedItemsDeclaration: {
+      ...prohibitedItemsDeclaration,
+      customerId: customer?._id ? String(customer._id) : null,
+    },
     branchId: branch?._id || null,
     trackingNumber,
     publicTrackingToken: generateSecureToken(12),
