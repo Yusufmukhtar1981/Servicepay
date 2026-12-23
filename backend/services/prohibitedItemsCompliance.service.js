@@ -74,6 +74,7 @@ function validateProhibitedItemsDeclaration(
     const err = new Error(
       "Customer must accept the mandatory prohibited-items declaration before creating a delivery order. / Dole ne abokin ciniki ya amince da sanarwar hana kayan haram kafin a kammala odar aikawa."
     );
+    err.status = 400;
     err.statusCode = 400;
     err.code = "PROHIBITED_ITEMS_DECLARATION_REQUIRED";
     throw err;
@@ -103,6 +104,7 @@ function validateProhibitedItemsRejectionReason(body = {}) {
     const err = new Error(
       "A clear rejection reason (at least 5 characters) is required when rejecting an order for suspected prohibited items."
     );
+    err.status = 400;
     err.statusCode = 400;
     err.code = "PROHIBITED_ITEMS_REJECTION_REASON_REQUIRED";
     throw err;
