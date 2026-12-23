@@ -286,7 +286,7 @@ async function createRiderDeliveryOrder(req) {
 
   // Mandatory English & Hausa prohibited-items declaration
   const declaration = validateProhibitedItemsDeclaration(body, {
-    defaultChannel: "RIDER_DASHBOARD",
+    channel: "RIDER_DASHBOARD",
     staffId: rider._id,
     recordedByRole: "DELIVERY_RIDER",
   });
