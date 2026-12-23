@@ -56,15 +56,35 @@ const audit = (req, action, entityType, entityId, summary, metadata = {}) =>
 
 const entry = (status, actor, note = "") => ({ status, at: new Date(), actor, note: clean(note, 400) });
 
-let indexesReady = null;
-function ensureIndexes() {
-  if (!indexesReady) {
-    indexesReady = Promise.all([SddeRealInventory.init(), SddeRealTransfer.init()]).catch((err) => {
-      indexesReady = null;
-      throw err;
-    });
+/**
+ * Production never creates collections or indexes on first use, and the
+ * duplicate-request protections depend on the unique indexes. Refuse to write
+ * until both exist, and say what is missing.
+ */
+let storageVerified = null;
+async function assertStorage() {
+  if (storageVerified === mongoose.connection.db) return;
+  const db = mongoose.connection.db;
+  const missing = [];
+  for (const Model of [SddeRealInventory, SddeRealTransfer]) {
+    const name = Model.collection.name;
+    const exists = await db.listCollections({ name }, { nameOnly: true }).hasNext();
+    const indexes = exists ? await db.collection(name).indexes() : [];
+    for (const [key, options] of Model.schema.indexes()) {
+      if (!options.unique) continue;
+      if (!indexes.some((i) => i.unique && JSON.stringify(i.key) === JSON.stringify(key))) {
+        missing.push(`${name} (${Object.keys(key).join("+")})`);
+      }
+    }
   }
-  return indexesReady;
+  if (missing.length) {
+    throw fail(
+      `Real test storage is not provisioned on the server, so nothing was saved. Missing: ${missing.join(", ")}.`,
+      503,
+      "SDDE_STORAGE_NOT_PROVISIONED"
+    );
+  }
+  storageVerified = db;
 }
 
 async function inTransaction(work) {
@@ -272,7 +292,7 @@ async function removeRecipient(req) {
 
 /** Create or re-verify the real test bundle for a device SIM. Nothing is assumed from the original bundle. */
 async function saveInventory(req) {
-  await ensureIndexes();
+  await assertStorage();
   const b = req.body || {};
   if (!mongoose.isValidObjectId(b.deviceId)) throw fail("Select a registered Android Controller.");
   const device = await SddeSimDevice.findById(b.deviceId);
@@ -325,7 +345,7 @@ async function saveInventory(req) {
 }
 
 async function createTransfer(req) {
-  await ensureIndexes();
+  await assertStorage();
   const b = req.body || {};
   const idempotencyKey = clean(b.idempotencyKey, 100);
   if (idempotencyKey.length < 8) throw fail("A unique request key is required.");

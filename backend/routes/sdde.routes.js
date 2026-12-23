@@ -25,11 +25,21 @@ const wrap = (fn) => async (req, res) => {
     const data = await fn(req, res);
     if (!res.headersSent) res.status(200).json({ success: true, data });
   } catch (err) {
-    const status = err.status || 500;
+    let status = err.status || 500;
+    let message = err.message || "SDDE request failed.";
+    if (err.code === "STORAGE_NOT_PROVISIONED") {
+      status = 503;
+      message = "Server storage for this SDDE feature is not provisioned, so nothing was saved. Please report this to support.";
+    } else if (err.name === "ValidationError" || err.name === "CastError") {
+      status = 400;
+    } else if (err.code === 11000) {
+      status = 409;
+      message = "That record already exists. Refresh and edit the existing one.";
+    }
     if (status >= 500) console.error("[SDDE_ROUTE]", err);
     res.status(status).json({
       success: false,
-      message: err.message || "SDDE request failed.",
+      message,
       ...(err.code ? { code: err.code } : {}),
     });
   }
