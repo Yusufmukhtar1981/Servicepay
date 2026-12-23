@@ -140,6 +140,28 @@ const sddeSimDeviceSchema = new mongoose.Schema(
     endpointUrl: { type: String, trim: true, default: "", maxlength: 400 },
     encryptedCredentials: { type: String, default: "" },
     authTokenHash: { type: String, default: "" },
+    credentialStatus: { type: String, enum: ["ACTIVE", "REVOKED"], default: "ACTIVE", index: true },
+    credentialRevokedAt: { type: Date, default: null },
+    deviceUid: { type: String, trim: true, default: "", maxlength: 120 },
+    deviceModel: { type: String, trim: true, default: "", maxlength: 120 },
+    androidVersion: { type: String, trim: true, default: "", maxlength: 60 },
+    appVersion: { type: String, trim: true, default: "", maxlength: 60 },
+    networkOperator: { type: String, trim: true, default: "", maxlength: 120 },
+    batteryLevel: { type: Number, default: null, min: 0, max: 100 },
+    isCharging: { type: Boolean, default: false },
+    connectivityType: {
+      type: String,
+      enum: ["WIFI", "CELLULAR", "ETHERNET", "NONE", "UNKNOWN"],
+      default: "UNKNOWN",
+    },
+    pairedAt: { type: Date, default: null },
+    lastHeartbeatAt: { type: Date, default: null },
+    adapterStatus: {
+      type: String,
+      enum: ["DISABLED_AWAITING_APPROVAL", "SANDBOX_ONLY", "APPROVED"],
+      default: "DISABLED_AWAITING_APPROVAL",
+    },
+    lastError: { type: String, trim: true, default: "", maxlength: 300 },
     onlineStatus: { type: String, enum: ["ONLINE", "OFFLINE", "DEGRADED"], default: "OFFLINE" },
     availableDataMb: { type: Number, default: 0, min: 0 },
     simBalanceNgn: { type: Number, default: 0, min: 0 },
@@ -150,6 +172,34 @@ const sddeSimDeviceSchema = new mongoose.Schema(
     transactionCount: { type: Number, default: 0, min: 0 },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { timestamps: true }
+);
+
+const sddeDeviceActivityLogSchema = new mongoose.Schema(
+  {
+    deviceId: { type: mongoose.Schema.Types.ObjectId, ref: "SddeSimDevice", required: true, index: true },
+    deviceCode: { type: String, trim: true, uppercase: true, required: true, index: true },
+    eventType: {
+      type: String,
+      enum: [
+        "REGISTERED",
+        "PAIRED",
+        "HEARTBEAT",
+        "CONNECTION_TEST",
+        "SANDBOX_SIMULATION",
+        "REMOTE_ENABLED",
+        "REMOTE_DISABLED",
+        "CREDENTIAL_ROTATED",
+        "CREDENTIAL_REVOKED",
+        "AUTH_REJECTED",
+      ],
+      required: true,
+      index: true,
+    },
+    status: { type: String, enum: ["OK", "WARN", "ERROR"], default: "OK" },
+    message: { type: String, trim: true, required: true, maxlength: 400 },
+    metadata: { type: mongoose.Schema.Types.Mixed, default: {} },
   },
   { timestamps: true }
 );
@@ -272,6 +322,8 @@ module.exports = {
   SddeSettings: mongoose.models.SddeSettings || mongoose.model("SddeSettings", sddeSettingsSchema),
   SddeInventory: mongoose.models.SddeInventory || mongoose.model("SddeInventory", sddeInventorySchema),
   SddeSimDevice: mongoose.models.SddeSimDevice || mongoose.model("SddeSimDevice", sddeSimDeviceSchema),
+  SddeDeviceActivityLog:
+    mongoose.models.SddeDeviceActivityLog || mongoose.model("SddeDeviceActivityLog", sddeDeviceActivityLogSchema),
   SddePricingRule: mongoose.models.SddePricingRule || mongoose.model("SddePricingRule", sddePricingRuleSchema),
   SddeTransaction: mongoose.models.SddeTransaction || mongoose.model("SddeTransaction", sddeTransactionSchema),
   SddeResellerClient: mongoose.models.SddeResellerClient || mongoose.model("SddeResellerClient", sddeResellerClientSchema),

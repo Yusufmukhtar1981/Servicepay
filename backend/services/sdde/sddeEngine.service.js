@@ -8,6 +8,7 @@ const {
   SddeSettings,
   SddeInventory,
   SddeSimDevice,
+  SddeDeviceActivityLog,
   SddePricingRule,
   SddeTransaction,
   SddeResellerClient,
@@ -197,7 +198,7 @@ async function getOverview(req) {
       transactionSuccessRate: successRate,
       averageProcessingTimeMs: Math.round(agg.avgProcessingMs || 0),
       activeNetworks,
-      connectedDevicesCount: devices.filter((d) => d.onlineStatus === "ONLINE").length,
+      connectedDevicesCount: devices.filter((d) => computeActualConnectionStatus(d) === "ONLINE").length,
       totalDevicesCount: devices.length,
       lowInventoryAlertsCount: lowStockAlerts.length,
     },
@@ -500,13 +501,93 @@ async function releaseInventoryReservationAtomic(inventoryId, quantity) {
   return updated;
 }
 
-// ---------- SIM HOSTING CONTROL CENTER ----------
+// ---------- SIM HOSTING & ANDROID DATA CONTROLLER MANAGEMENT ----------
+const HEARTBEAT_ONLINE_WINDOW_MS = 2 * 60 * 1000; // 2 minutes
+const HEARTBEAT_DEGRADED_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+
+function computeActualConnectionStatus(device, nowMs = Date.now()) {
+  if (!device) return "OFFLINE";
+  if (device.credentialStatus === "REVOKED") return "REVOKED";
+  if (!device.lastHeartbeatAt) return "OFFLINE";
+  const ageMs = nowMs - new Date(device.lastHeartbeatAt).getTime();
+  if (!Number.isFinite(ageMs) || ageMs < 0) return "ONLINE";
+  if (ageMs <= HEARTBEAT_ONLINE_WINDOW_MS) return "ONLINE";
+  if (ageMs <= HEARTBEAT_DEGRADED_WINDOW_MS) return "DEGRADED";
+  return "OFFLINE";
+}
+
+function sanitizeSimDevice(doc, nowMs = Date.now()) {
+  const safe = typeof doc?.toObject === "function" ? doc.toObject() : { ...doc };
+  delete safe.encryptedCredentials;
+  delete safe.simPhoneEncrypted;
+  delete safe.authTokenHash;
+  const actualConnectionStatus = computeActualConnectionStatus(safe, nowMs);
+  safe.actualConnectionStatus = actualConnectionStatus;
+  safe.onlineStatus = actualConnectionStatus === "REVOKED" ? "OFFLINE" : actualConnectionStatus;
+  safe.realExecutionEnabled = false; // Strictly disabled until an authorized telecom integration is verified & approved
+  return safe;
+}
+
+async function logDeviceActivity({ deviceId, deviceCode, eventType, status = "OK", message, metadata = {} }) {
+  try {
+    await SddeDeviceActivityLog.create({
+      deviceId,
+      deviceCode: String(deviceCode || "").toUpperCase(),
+      eventType,
+      status,
+      message: clean(message, 400),
+      metadata,
+    });
+  } catch (err) {
+    console.error("[SDDE_DEVICE_LOG_ERR]", err.message);
+  }
+}
+
+async function authenticateControllerDevice(req) {
+  const deviceCode = clean(req.headers["x-device-code"] || req.body?.deviceCode, 64).toUpperCase();
+  const authHeader = String(req.headers.authorization || "");
+  const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  const rawToken = clean(bearer || req.body?.deviceAuthToken, 160);
+
+  if (!deviceCode || !rawToken) {
+    throw fail("Device code and authentication token are required.", 401, "DEVICE_AUTH_REQUIRED");
+  }
+  const device = await SddeSimDevice.findOne({ deviceCode });
+  if (!device) {
+    throw fail("Unknown Android Controller device code.", 401, "DEVICE_NOT_FOUND");
+  }
+  if (device.credentialStatus === "REVOKED") {
+    await logDeviceActivity({
+      deviceId: device._id,
+      deviceCode: device.deviceCode,
+      eventType: "AUTH_REJECTED",
+      status: "WARN",
+      message: "Rejected request using revoked device credentials.",
+    });
+    throw fail("Device credentials have been revoked by Head Office.", 401, "DEVICE_CREDENTIAL_REVOKED");
+  }
+  const incomingHash = hashToken(rawToken);
+  if (!device.authTokenHash || device.authTokenHash !== incomingHash) {
+    await logDeviceActivity({
+      deviceId: device._id,
+      deviceCode: device.deviceCode,
+      eventType: "AUTH_REJECTED",
+      status: "WARN",
+      message: "Rejected request with invalid device authentication token.",
+    });
+    throw fail("Invalid device authentication credentials.", 401, "DEVICE_AUTH_INVALID");
+  }
+  return device;
+}
+
 async function listSimDevices(req) {
   const mode = String(req.query?.mode || "SANDBOX").toUpperCase() === "PRODUCTION" ? "PRODUCTION" : "SANDBOX";
-  return SddeSimDevice.find({ mode })
+  const rows = await SddeSimDevice.find({ mode })
     .select("-encryptedCredentials -simPhoneEncrypted -authTokenHash")
     .sort({ createdAt: -1 })
     .lean();
+  const nowMs = Date.now();
+  return rows.map((d) => sanitizeSimDevice(d, nowMs));
 }
 
 async function registerSimDevice(req) {
@@ -534,16 +615,25 @@ async function registerSimDevice(req) {
       ? b.deviceType
       : "CLOUD_SIM_HOSTING",
     adapterType: clean(b.adapterType || "AUTHORIZED_API_ADAPTER", 80),
+    adapterStatus: "DISABLED_AWAITING_APPROVAL",
     endpointUrl: clean(b.endpointUrl, 400),
     encryptedCredentials: b.credentials ? encryptSecret(b.credentials) : "",
     authTokenHash: hashToken(rawAuthToken),
+    credentialStatus: "ACTIVE",
     onlineStatus: "OFFLINE",
     availableDataMb: Math.max(0, Number(b.availableDataMb || 0)),
     simBalanceNgn: Math.max(0, Number(b.simBalanceNgn || 0)),
-    enabled: false, // Disabled by default until approved integration is configured
+    enabled: false, // Disabled by default until Head Office enables for sandbox testing
     approvedIntegration: false,
     createdBy: req.user?._id || null,
     updatedBy: req.user?._id || null,
+  });
+
+  await logDeviceActivity({
+    deviceId: device._id,
+    deviceCode: device.deviceCode,
+    eventType: "REGISTERED",
+    message: `Registered ${device.deviceType} (${network}) by Head Office — awaiting pairing.`,
   });
 
   await writeAudit(req, {
@@ -551,14 +641,10 @@ async function registerSimDevice(req) {
     entityType: "SddeSimDevice",
     entityId: device._id,
     mode,
-    summary: `Registered ${device.deviceType} ${deviceCode} (${network}, ${device.simPhoneMasked}) — execution disabled by default`,
+    summary: `Registered ${device.deviceType} ${deviceCode} (${network}, ${device.simPhoneMasked}) — real execution disabled`,
   });
 
-  const safe = device.toObject();
-  delete safe.encryptedCredentials;
-  delete safe.simPhoneEncrypted;
-  delete safe.authTokenHash;
-  return { device: safe, oneTimeDeviceAuthToken: rawAuthToken };
+  return { device: sanitizeSimDevice(device), oneTimeDeviceAuthToken: rawAuthToken };
 }
 
 async function updateSimDevice(req) {
@@ -567,6 +653,7 @@ async function updateSimDevice(req) {
   const device = await SddeSimDevice.findById(id);
   if (!device) throw fail("SIM device not found.", 404);
   const b = req.body || {};
+  const prevEnabled = device.enabled;
   if (b.label !== undefined && clean(b.label, 140)) device.label = clean(b.label, 140);
   if (b.endpointUrl !== undefined) device.endpointUrl = clean(b.endpointUrl, 400);
   if (b.availableDataMb !== undefined) device.availableDataMb = Math.max(0, Number(b.availableDataMb || 0));
@@ -575,6 +662,9 @@ async function updateSimDevice(req) {
   if (b.healthScore !== undefined) device.healthScore = Math.max(0, Math.min(100, Number(b.healthScore || 0)));
   if (b.approvedIntegration !== undefined) device.approvedIntegration = Boolean(b.approvedIntegration);
   if (b.enabled !== undefined) {
+    if (Boolean(b.enabled) && device.credentialStatus === "REVOKED") {
+      throw fail("Rotate credentials before re-enabling a revoked device.", 400);
+    }
     if (Boolean(b.enabled) && !device.approvedIntegration && device.mode === "PRODUCTION") {
       throw fail("Approve the SIM Hosting integration before enabling production execution.", 400);
     }
@@ -583,11 +673,258 @@ async function updateSimDevice(req) {
   device.lastSyncAt = new Date();
   device.updatedBy = req.user?._id || null;
   await device.save();
-  const safe = device.toObject();
-  delete safe.encryptedCredentials;
-  delete safe.simPhoneEncrypted;
-  delete safe.authTokenHash;
-  return safe;
+
+  if (b.enabled !== undefined && prevEnabled !== device.enabled) {
+    await logDeviceActivity({
+      deviceId: device._id,
+      deviceCode: device.deviceCode,
+      eventType: device.enabled ? "REMOTE_ENABLED" : "REMOTE_DISABLED",
+      message: device.enabled
+        ? "Device remotely ENABLED by Head Office (sandbox/monitoring only; real data execution remains disabled)."
+        : "Device remotely DISABLED by Head Office.",
+    });
+  }
+
+  return sanitizeSimDevice(device);
+}
+
+async function rotateSimDeviceToken(req) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid device ID.");
+  const device = await SddeSimDevice.findById(id);
+  if (!device) throw fail("SIM device not found.", 404);
+  const rawAuthToken = `sdsim_${crypto.randomBytes(20).toString("hex")}`;
+  device.authTokenHash = hashToken(rawAuthToken);
+  device.credentialStatus = "ACTIVE";
+  device.credentialRevokedAt = null;
+  device.updatedBy = req.user?._id || null;
+  await device.save();
+
+  await logDeviceActivity({
+    deviceId: device._id,
+    deviceCode: device.deviceCode,
+    eventType: "CREDENTIAL_ROTATED",
+    message: "Device authentication credential rotated by Head Office. Previous token invalidated.",
+  });
+  await writeAudit(req, {
+    action: "SDDE_SIM_DEVICE_TOKEN_ROTATED",
+    entityType: "SddeSimDevice",
+    entityId: device._id,
+    mode: device.mode,
+    summary: `Rotated authentication token for device ${device.deviceCode}`,
+  });
+
+  return { device: sanitizeSimDevice(device), oneTimeDeviceAuthToken: rawAuthToken };
+}
+
+async function revokeSimDeviceCredentials(req) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid device ID.");
+  const device = await SddeSimDevice.findById(id);
+  if (!device) throw fail("SIM device not found.", 404);
+  device.credentialStatus = "REVOKED";
+  device.credentialRevokedAt = new Date();
+  device.enabled = false;
+  device.onlineStatus = "OFFLINE";
+  device.updatedBy = req.user?._id || null;
+  await device.save();
+
+  await logDeviceActivity({
+    deviceId: device._id,
+    deviceCode: device.deviceCode,
+    eventType: "CREDENTIAL_REVOKED",
+    status: "WARN",
+    message: clean(req.body?.reason, 300) || "Device credentials revoked and disabled by Head Office.",
+  });
+  await writeAudit(req, {
+    action: "SDDE_SIM_DEVICE_REVOKED",
+    entityType: "SddeSimDevice",
+    entityId: device._id,
+    mode: device.mode,
+    summary: `Revoked credentials for device ${device.deviceCode}`,
+  });
+
+  return sanitizeSimDevice(device);
+}
+
+async function listSimDeviceActivityLogs(req) {
+  const { id } = req.params;
+  if (!mongoose.isValidObjectId(id)) throw fail("Invalid device ID.");
+  const limit = Math.min(100, Math.max(1, Number(req.query?.limit || 40)));
+  return SddeDeviceActivityLog.find({ deviceId: id }).sort({ createdAt: -1 }).limit(limit).lean();
+}
+
+function applyDeviceTelemetry(device, b = {}) {
+  const now = new Date();
+  if (b.deviceUid !== undefined && clean(b.deviceUid, 120)) device.deviceUid = clean(b.deviceUid, 120);
+  if (b.deviceModel !== undefined) device.deviceModel = clean(b.deviceModel, 120);
+  if (b.androidVersion !== undefined) device.androidVersion = clean(b.androidVersion, 60);
+  if (b.appVersion !== undefined) device.appVersion = clean(b.appVersion, 60);
+  if (b.networkOperator !== undefined) device.networkOperator = clean(b.networkOperator, 120);
+  if (b.batteryLevel !== undefined && Number.isFinite(Number(b.batteryLevel))) {
+    device.batteryLevel = Math.max(0, Math.min(100, Math.round(Number(b.batteryLevel))));
+  }
+  if (b.isCharging !== undefined) device.isCharging = Boolean(b.isCharging);
+  const conn = String(b.connectivityType || "").toUpperCase();
+  if (["WIFI", "CELLULAR", "ETHERNET", "NONE", "UNKNOWN"].includes(conn)) {
+    device.connectivityType = conn;
+  }
+  device.lastHeartbeatAt = now;
+  device.lastSyncAt = now;
+  device.onlineStatus = "ONLINE";
+  let score = 100;
+  if (device.batteryLevel !== null && device.batteryLevel < 20 && !device.isCharging) score -= 25;
+  if (device.connectivityType === "NONE" || device.connectivityType === "UNKNOWN") score -= 30;
+  device.healthScore = Math.max(0, score);
+}
+
+async function pairControllerDevice(req) {
+  const device = await authenticateControllerDevice(req);
+  const b = req.body || {};
+  applyDeviceTelemetry(device, b);
+  device.pairedAt = new Date();
+  device.lastError = "";
+  await device.save();
+
+  await logDeviceActivity({
+    deviceId: device._id,
+    deviceCode: device.deviceCode,
+    eventType: "PAIRED",
+    message: `Paired Android device ${device.deviceUid || "unknown"} (${device.deviceModel || "Android"}, network: ${device.networkOperator || device.network}).`,
+    metadata: {
+      deviceUid: device.deviceUid,
+      deviceModel: device.deviceModel,
+      androidVersion: device.androidVersion,
+      appVersion: device.appVersion,
+      connectivityType: device.connectivityType,
+      batteryLevel: device.batteryLevel,
+    },
+  });
+
+  return {
+    paired: true,
+    serverTime: new Date().toISOString(),
+    device: sanitizeSimDevice(device),
+    policy: {
+      mode: "SANDBOX",
+      realDataExecutionEnabled: false,
+      adapterStatus: "DISABLED_AWAITING_APPROVAL",
+      notice: "Real data-transfer execution is disabled until an authorized telecom or supplier integration is verified and approved.",
+    },
+  };
+}
+
+async function controllerHeartbeat(req) {
+  const device = await authenticateControllerDevice(req);
+  const b = req.body || {};
+  applyDeviceTelemetry(device, b);
+  await device.save();
+
+  await logDeviceActivity({
+    deviceId: device._id,
+    deviceCode: device.deviceCode,
+    eventType: "HEARTBEAT",
+    message: `Heartbeat OK — battery ${device.batteryLevel ?? "?"}%${device.isCharging ? " (charging)" : ""}, ${device.connectivityType}, carrier ${device.networkOperator || "n/a"}.`,
+    metadata: {
+      batteryLevel: device.batteryLevel,
+      isCharging: device.isCharging,
+      connectivityType: device.connectivityType,
+      networkOperator: device.networkOperator,
+    },
+  });
+
+  return {
+    ok: true,
+    serverTime: new Date().toISOString(),
+    enabled: Boolean(device.enabled),
+    credentialStatus: device.credentialStatus,
+    actualConnectionStatus: "ONLINE",
+    realDataExecutionEnabled: false,
+    adapterStatus: device.adapterStatus || "DISABLED_AWAITING_APPROVAL",
+    device: sanitizeSimDevice(device),
+  };
+}
+
+async function controllerConnectionTest(req) {
+  const device = await authenticateControllerDevice(req);
+  applyDeviceTelemetry(device, req.body || {});
+  await device.save();
+
+  await logDeviceActivity({
+    deviceId: device._id,
+    deviceCode: device.deviceCode,
+    eventType: "CONNECTION_TEST",
+    message: `Connection test succeeded from ${device.deviceModel || "Android Controller"} (${device.connectivityType}).`,
+  });
+
+  return {
+    ok: true,
+    authenticated: true,
+    deviceCode: device.deviceCode,
+    network: device.network,
+    enabled: Boolean(device.enabled),
+    mode: "SANDBOX",
+    realDataExecutionEnabled: false,
+    serverTime: new Date().toISOString(),
+    message: "Secure connection verified. Real data-transfer execution remains disabled (Sandbox only).",
+  };
+}
+
+async function controllerSandboxSimulate(req) {
+  const device = await authenticateControllerDevice(req);
+  if (!device.enabled) {
+    throw fail("This Android Controller device is remotely disabled by Head Office.", 403, "DEVICE_REMOTELY_DISABLED");
+  }
+  const b = req.body || {};
+  const network = normNetwork(b.network || device.network) || device.network;
+  const result = await executeDataTransaction(
+    {
+      ...req,
+      body: {
+        ...b,
+        network,
+        planCode: clean(b.planCode || `${network}_1GB_SME`, 40).toUpperCase(),
+        recipientPhone: clean(b.recipientPhone || "08030001234", 32),
+        volumeMb: Math.max(1, Number(b.volumeMb || 1024)),
+        requireInventoryStrict: false,
+        simulatedOutcome: clean(b.simulatedOutcome || "SUCCESS", 40).toUpperCase(),
+        idempotencyKey: clean(b.idempotencyKey || `ctrl-${device.deviceCode}-${Date.now()}`, 120),
+      },
+      user: { _id: device.createdBy || null, role: "ANDROID_CONTROLLER" },
+    },
+    { forceMode: "SANDBOX", channel: "SANDBOX_SIMULATOR" }
+  );
+
+  device.transactionCount = (device.transactionCount || 0) + 1;
+  device.lastHeartbeatAt = new Date();
+  device.lastSyncAt = new Date();
+  await device.save();
+
+  await logDeviceActivity({
+    deviceId: device._id,
+    deviceCode: device.deviceCode,
+    eventType: "SANDBOX_SIMULATION",
+    message: `Sandbox simulation ${result.transaction?.reference || ""} (${network}) -> ${result.transaction?.status || "UNKNOWN"} (no real wallet debit or data transfer).`,
+    metadata: {
+      reference: result.transaction?.reference || "",
+      network,
+      status: result.transaction?.status || "",
+      providerUsed: result.transaction?.providerUsed || "",
+    },
+  });
+
+  return {
+    sandboxOnly: true,
+    realDataExecutionEnabled: false,
+    transaction: result.transaction,
+    deviceTransactionCount: device.transactionCount,
+  };
+}
+
+async function controllerListOwnLogs(req) {
+  const device = await authenticateControllerDevice(req);
+  const limit = Math.min(50, Math.max(1, Number(req.query?.limit || 25)));
+  return SddeDeviceActivityLog.find({ deviceId: device._id }).sort({ createdAt: -1 }).limit(limit).lean();
 }
 
 // ---------- PRICING & PROFIT MANAGEMENT ----------
@@ -1184,6 +1521,15 @@ module.exports = {
   listSimDevices,
   registerSimDevice,
   updateSimDevice,
+  rotateSimDeviceToken,
+  revokeSimDeviceCredentials,
+  listSimDeviceActivityLogs,
+  computeActualConnectionStatus,
+  pairControllerDevice,
+  controllerHeartbeat,
+  controllerConnectionTest,
+  controllerSandboxSimulate,
+  controllerListOwnLogs,
   listPricingRules,
   upsertPricingRule,
   getProfitReport,

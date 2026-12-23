@@ -56,6 +56,13 @@ router.post(
   })
 );
 
+// Device-authenticated Android Data Controller routes (X-Device-Code + Bearer <deviceAuthToken>)
+router.post("/controller/pair", wrap(sdde.pairControllerDevice));
+router.post("/controller/heartbeat", wrap(sdde.controllerHeartbeat));
+router.post("/controller/connection-test", wrap(sdde.controllerConnectionTest));
+router.post("/controller/sandbox-simulate", wrap(sdde.controllerSandboxSimulate));
+router.get("/controller/logs", wrap(sdde.controllerListOwnLogs));
+
 // All Head Office Admin SDDE management routes require authenticated Head Office admin
 router.use(protect, loadStaffRole, requireHeadOfficeOnly);
 
@@ -68,10 +75,13 @@ router.get("/inventory", wrap(sdde.listInventory));
 router.post("/inventory", wrap(sdde.createInventory));
 router.post("/inventory/:id/reconcile", wrap(sdde.reconcileInventory));
 
-// SIM Hosting Control Center
+// SIM Hosting & Android Data Controller Device Management
 router.get("/sim-devices", wrap(sdde.listSimDevices));
 router.post("/sim-devices", wrap(sdde.registerSimDevice));
 router.patch("/sim-devices/:id", wrap(sdde.updateSimDevice));
+router.post("/sim-devices/:id/rotate-token", wrap(sdde.rotateSimDeviceToken));
+router.post("/sim-devices/:id/revoke", wrap(sdde.revokeSimDeviceCredentials));
+router.get("/sim-devices/:id/logs", wrap(sdde.listSimDeviceActivityLogs));
 
 // Pricing & Profit Reports
 router.get("/pricing", wrap(sdde.listPricingRules));
