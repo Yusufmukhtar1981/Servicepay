@@ -532,30 +532,30 @@ void main() {
     );
     await tester.tap(find.byKey(const Key('announcement-promotion-dot-1')));
     await tester.pumpAndSettle();
-    expect(find.text('Second promotion'), findsOneWidget);
     expect(
         find.byKey(const Key('announcement-promotion-image')), findsOneWidget);
+    expect(find.byKey(const Key('announcement-promotion-caption')), findsNothing);
+    final Rect cardRect = tester.getRect(
+      find.byKey(const Key('announcement-promotion-card')),
+    );
     final Rect imageRect = tester.getRect(
       find.byKey(const Key('announcement-promotion-image-area')),
     );
-    final Rect captionRect = tester.getRect(
-      find.byKey(const Key('announcement-promotion-caption')),
-    );
-    expect(imageRect.bottom, lessThanOrEqualTo(captionRect.top));
+    expect(imageRect.width, closeTo(cardRect.width, 0.5));
     expect(
       tester
           .widget<Image>(
             find.byKey(const Key('announcement-promotion-image')),
           )
           .fit,
-      BoxFit.contain,
+      BoxFit.fitWidth,
     );
     expect(tester.getSize(find.byType(PageView)).height,
-        greaterThanOrEqualTo(176));
+        greaterThanOrEqualTo(120));
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('image promotion separates artwork from caption on wide cards',
+  testWidgets('image promotion fills 100% banner width on desktop and opens details on tap',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -567,7 +567,7 @@ void main() {
               ServicePayAnnouncement(
                 id: 'wide',
                 title: 'A clear offer title',
-                message: 'Caption is readable beside the full artwork.',
+                message: 'Full promotional terms appear when tapped.',
                 type: 'PROMOTION',
                 displayStyle: 'BANNER',
                 priority: 1,
@@ -586,19 +586,23 @@ void main() {
     );
     await tester.pump();
 
+    final Rect cardRect = tester.getRect(
+      find.byKey(const Key('announcement-promotion-card')),
+    );
     final Rect imageRect = tester.getRect(
       find.byKey(const Key('announcement-promotion-image-area')),
     );
-    final Rect captionRect = tester.getRect(
-      find.byKey(const Key('announcement-promotion-caption')),
-    );
-    expect(imageRect.right, lessThanOrEqualTo(captionRect.left));
-    expect(find.text('A clear offer title'), findsOneWidget);
+    expect(imageRect.width, closeTo(cardRect.width, 0.5));
+    expect(find.byKey(const Key('announcement-promotion-caption')), findsNothing);
+    await tester.tap(find.byKey(const Key('announcement-promotion-image-area')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('announcement-promotion-details-sheet')), findsOneWidget);
+    expect(find.text('A clear offer title'), findsWidgets);
     expect(find.text('See offer'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('image promotion allows larger text without clipping the card',
+  testWidgets('image promotion handles 2x text scale cleanly without overflow',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -613,7 +617,7 @@ void main() {
                   id: 'scaled',
                   title: 'A promotion with a longer title that needs room',
                   message:
-                      'A longer description remains separate from the artwork when system text is enlarged.',
+                      'A longer description remains readable in the details modal when system text is enlarged.',
                   type: 'PROMOTION',
                   displayStyle: 'BANNER',
                   priority: 1,
@@ -633,11 +637,11 @@ void main() {
     );
     await tester.pump();
 
-    expect(tester.getSize(find.byType(PageView)).height, greaterThan(342));
-    expect(
-      find.text('A promotion with a longer title that needs room'),
-      findsOneWidget,
-    );
+    expect(tester.getSize(find.byType(PageView)).width, closeTo(390, 0.5));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byKey(const Key('announcement-promotion-image-area')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('announcement-promotion-details-sheet')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -805,7 +809,7 @@ void main() {
   });
 
   for (final width in [320.0, 360.0, 390.0, 430.0]) {
-    testWidgets('image promotion CTA stays inside its caption at $width',
+    testWidgets('image promotion opens details sheet and triggers CTA at $width',
         (tester) async {
       bool opened = false;
       await tester.pumpWidget(MaterialApp(home: Scaffold(
@@ -829,16 +833,14 @@ void main() {
         )),
       )));
       await tester.pump();
-      final caption = find.byKey(const Key('announcement-promotion-caption'));
+      expect(find.byKey(const Key('announcement-promotion-caption')), findsNothing);
+      await tester.tap(find.byKey(const Key('announcement-promotion-image-area')));
+      await tester.pumpAndSettle();
       final button = find.widgetWithText(FilledButton, 'View transactions');
-      expect(tester.getBottomLeft(button).dy,
-          lessThanOrEqualTo(tester.getBottomLeft(caption).dy - 10));
-      final scroll = find.descendant(
-          of: caption, matching: find.byType(Scrollable));
-      expect(tester.state<ScrollableState>(scroll).position.maxScrollExtent,
-          lessThanOrEqualTo(0.5));
+      expect(button, findsOneWidget);
       await tester.ensureVisible(button);
       await tester.tap(button);
+      await tester.pumpAndSettle();
       expect(opened, isTrue);
       expect(tester.takeException(), isNull);
     });

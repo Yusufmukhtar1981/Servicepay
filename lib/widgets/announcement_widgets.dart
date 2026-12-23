@@ -9,9 +9,6 @@ import '../services/reward_progress_service.dart';
 import '../referral_presentation_policy.dart';
 import 'customer_dashboard_visuals.dart';
 
-double _promotionImageHeight(double width) =>
-    (width * .48).clamp(136.0, 190.0).toDouble();
-
 class AnnouncementBanner extends StatelessWidget {
   const AnnouncementBanner({
     super.key,
@@ -345,6 +342,64 @@ class _AnnouncementPromotionCarouselState
   bool _isPaused = false;
   bool _animationsDisabled = false;
   bool _programmaticPageChange = false;
+  final Map<String, double> _imageAspectRatios = <String, double>{};
+  final Map<String, ImageStream> _imageStreams = <String, ImageStream>{};
+  final Map<String, ImageStreamListener> _imageListeners =
+      <String, ImageStreamListener>{};
+
+  void _syncImageAspectRatioListeners() {
+    final Set<String> activeUrls = widget.announcements
+        .map((item) => item.imageUrl?.trim() ?? '')
+        .where((url) => url.isNotEmpty)
+        .toSet();
+    final List<String> stale = _imageStreams.keys
+        .where((url) => !activeUrls.contains(url))
+        .toList();
+    for (final String url in stale) {
+      final ImageStream? stream = _imageStreams.remove(url);
+      final ImageStreamListener? listener = _imageListeners.remove(url);
+      if (stream != null && listener != null) {
+        stream.removeListener(listener);
+      }
+    }
+    for (final String url in activeUrls) {
+      if (_imageStreams.containsKey(url) ||
+          _imageAspectRatios.containsKey(url)) {
+        continue;
+      }
+      final ImageStream stream =
+          NetworkImage(url).resolve(ImageConfiguration.empty);
+      final ImageStreamListener listener = ImageStreamListener(
+        (ImageInfo info, bool _) {
+          final int w = info.image.width;
+          final int h = info.image.height;
+          if (w > 0 && h > 0) {
+            final double ratio = w / h;
+            if (mounted && (_imageAspectRatios[url] != ratio)) {
+              setState(() => _imageAspectRatios[url] = ratio);
+            } else {
+              _imageAspectRatios[url] = ratio;
+            }
+          }
+        },
+        onError: (_, __) {},
+      );
+      _imageStreams[url] = stream;
+      _imageListeners[url] = listener;
+      stream.addListener(listener);
+    }
+  }
+
+  void _disposeImageListeners() {
+    for (final MapEntry<String, ImageStream> entry in _imageStreams.entries) {
+      final ImageStreamListener? listener = _imageListeners[entry.key];
+      if (listener != null) {
+        entry.value.removeListener(listener);
+      }
+    }
+    _imageStreams.clear();
+    _imageListeners.clear();
+  }
 
   double _referralContentHeight(BuildContext context, double width) {
     final policy = widget.referralPolicy;
@@ -389,67 +444,43 @@ class _AnnouncementPromotionCarouselState
         34 + 8 + 11 + 6 + 12;
   }
 
-  double _imageContentHeight(BuildContext context, double width) {
-    final wide = width >= 560;
-    final captionWidth = ((wide ? (width - 4) * 6 / 11 : width - 4) - 32)
-        .clamp(1.0, double.infinity).toDouble();
-    final scaler = MediaQuery.textScalerOf(context);
-    double measure(String text, double size, {double? height,
-        FontWeight weight = FontWeight.w700, double? letterSpacing,
-        double? maxWidth}) {
-      final painter = TextPainter(
-        text: TextSpan(text: text,
-          style: DefaultTextStyle.of(context).style.merge(TextStyle(
-            fontSize: size, height: height, fontWeight: weight,
-            letterSpacing: letterSpacing))),
-        textDirection: Directionality.of(context), textScaler: scaler,
-      )..layout(maxWidth: (maxWidth ?? captionWidth)
-          .clamp(1.0, double.infinity).toDouble());
-      final result = painter.height;
-      painter.dispose();
-      return result;
+  double _activeSlideHeight(BuildContext context, double width) {
+    final int safeIndex = widget._itemCount == 0
+        ? 0
+        : _page.clamp(0, widget._itemCount - 1);
+    final bool isReferralSlide = widget.referralPolicy != null && safeIndex == 0;
+    final double textScale = MediaQuery.textScalerOf(context).scale(1);
+    if (isReferralSlide) {
+      final double baseHeight = width < 330 ? 300 : 262;
+      final double scaleExtra =
+          ((textScale - 1).clamp(0, 1.5) * 320).toDouble();
+      final double fallback = (baseHeight + scaleExtra).clamp(baseHeight, 560.0);
+      final double measured = _referralContentHeight(context, width);
+      return measured > fallback ? measured : fallback;
     }
-    double tallest = 0;
-    for (final item in widget.announcements) {
-      if (item.imageUrl?.trim().isNotEmpty != true) continue;
-      final label = item.type == 'PROMOTION'
-          ? 'SERVICEPAY PROMOTION' : 'SERVICEPAY UPDATE';
-      final labelHeight = measure(label, 14, letterSpacing: .8,
-        maxWidth: captionWidth - (item.canDismiss ? 40 : 0));
-      double caption = 26 + (labelHeight > 40 ? labelHeight : 40) +
-          5 + measure(item.title, 18, height: 1.1) +
-          5 + measure(item.message, 15, height: 1.3,
-            weight: FontWeight.w400);
-      if (item.startsAt != null) {
-        caption += measure('Live ${_PromotionCard._dateLabel(item.startsAt)}', 14);
+    final int annIndex = safeIndex - (widget.referralPolicy == null ? 0 : 1);
+    if (annIndex >= 0 && annIndex < widget.announcements.length) {
+      final ServicePayAnnouncement active = widget.announcements[annIndex];
+      final String url = active.imageUrl?.trim() ?? '';
+      if (url.isNotEmpty) {
+        final double aspectRatio = _imageAspectRatios[url] ?? (16 / 9);
+        final double naturalHeight = width / aspectRatio;
+        return naturalHeight.clamp(120.0, 1600.0);
       }
-      if (item.createdAt != null) {
-        caption += 5 + measure(
-          'Published ${_PromotionCard._dateLabel(item.createdAt)}', 14);
-      }
-      final actions = [
-        if (item.ctaText != null) item.ctaText!,
-        if (item.mandatory) 'Acknowledge',
-      ];
-      if (actions.isNotEmpty) caption += 6;
-      for (final action in actions) {
-        final height = measure(action, 16, height: 1.5,
-            maxWidth: captionWidth - 48) + 28;
-        caption += (height > 48 ? height : 48) + 4;
-      }
-      // Reserve actual caption space, not a fixed fraction of the image card.
-      // Keep a small allowance for theme button metrics and card borders.
-      final required = caption + 16 +
-          (wide ? 0 : _promotionImageHeight(width) + 4);
-      if (required > tallest) tallest = required;
     }
-    return tallest;
+    final double baseHeight = width < 360
+        ? 244
+        : (width * .30).clamp(226.0, 262.0);
+    final double scaleExtra =
+        ((textScale - 1).clamp(0, 1.5) * 320).toDouble();
+    return (baseHeight + scaleExtra).clamp(baseHeight, 560.0);
   }
 
   @override
   void initState() {
     super.initState();
     _pageController = PageController();
+    _syncImageAspectRatioListeners();
   }
 
   @override
@@ -473,6 +504,7 @@ class _AnnouncementPromotionCarouselState
   @override
   void didUpdateWidget(covariant AnnouncementPromotionCarousel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncImageAspectRatioListeners();
     if (widget._itemCount != oldWidget._itemCount) {
       _page = widget._itemCount == 0
           ? 0
@@ -519,6 +551,7 @@ class _AnnouncementPromotionCarouselState
   @override
   void dispose() {
     _rotationTimer?.cancel();
+    _disposeImageListeners();
     _pageController.dispose();
     super.dispose();
   }
@@ -533,78 +566,65 @@ class _AnnouncementPromotionCarouselState
         children: [
           LayoutBuilder(
             builder: (context, constraints) {
-              // Keep the default banner compact, then add vertical room at
-              // every viewport width when customers use larger system text.
-              final double textScale =
-                  MediaQuery.textScalerOf(context).scale(1);
-              final bool containsImage = widget.announcements.any(
-                (item) => item.imageUrl?.trim().isNotEmpty == true,
-              );
-              final bool narrowImageCard =
-                  containsImage && constraints.maxWidth < 560;
-              final bool hasReferral = widget.referralPolicy != null;
-              final double baseHeight = containsImage
-                  ? (narrowImageCard ? 384 : constraints.maxWidth * .34 + 40)
-                  : hasReferral
-                      ? (constraints.maxWidth < 330 ? 300 : 262)
-                      : (constraints.maxWidth < 360
-                      ? 244
-                      : (constraints.maxWidth * .30).clamp(226.0, 262.0));
-              final double scaleExtra =
-                  ((textScale - 1).clamp(0, 1.5) * (containsImage ? 230 : 320))
-                      .toDouble();
-              final double fallbackHeight =
-                  (baseHeight + scaleExtra).clamp(baseHeight, 560.0);
-              final double referralHeight =
-                  _referralContentHeight(context, constraints.maxWidth);
-              final double contentHeight = referralHeight > fallbackHeight
-                  ? referralHeight
-                  : fallbackHeight;
-              final imageHeight =
-                  _imageContentHeight(context, constraints.maxWidth);
-              final height = imageHeight > contentHeight
-                  ? imageHeight : contentHeight;
-              return SizedBox(
-                key: const Key('announcement-promotion-viewport'),
-                height: height,
-                child: Listener(
-                  onPointerDown: (_) => _pauseRotation(),
-                  child: PageView.builder(
-                    controller: _pageController,
-                    itemCount: widget._itemCount,
-                    onPageChanged: (value) {
-                      if (!_programmaticPageChange) _pauseRotation();
-                      _programmaticPageChange = false;
-                      setState(() => _page = value);
-                    },
-                    itemBuilder: (context, index) => Semantics(
-                      container: true,
-                      label: 'Promotion ${index + 1} of ${widget._itemCount}',
-                      liveRegion: index == _page,
-                      child: widget.referralPolicy != null && index == 0
-                          ? _ReferralPromotionCard(
-                              policy: widget.referralPolicy!,
-                              onTap: widget.onReferralAction ?? () {},
-                            )
-                          : _PromotionCard(
-                              announcement: widget.announcements[
+              final double height =
+                  _activeSlideHeight(context, constraints.maxWidth);
+              final Widget pager = Listener(
+                onPointerDown: (_) => _pauseRotation(),
+                child: PageView.builder(
+                  controller: _pageController,
+                  itemCount: widget._itemCount,
+                  onPageChanged: (value) {
+                    if (!_programmaticPageChange) _pauseRotation();
+                    _programmaticPageChange = false;
+                    setState(() => _page = value);
+                  },
+                  itemBuilder: (context, index) => Semantics(
+                    container: true,
+                    label: 'Promotion ${index + 1} of ${widget._itemCount}',
+                    liveRegion: index == _page,
+                    child: widget.referralPolicy != null && index == 0
+                        ? _ReferralPromotionCard(
+                            policy: widget.referralPolicy!,
+                            onTap: widget.onReferralAction ?? () {},
+                          )
+                        : _PromotionCard(
+                            announcement: widget.announcements[
+                                index - (widget.referralPolicy == null ? 0 : 1)],
+                            onDismiss: () => widget.onDismiss(
+                              widget.announcements[
                                   index - (widget.referralPolicy == null ? 0 : 1)],
-                              onDismiss: () => widget.onDismiss(
-                                widget.announcements[
-                                    index - (widget.referralPolicy == null ? 0 : 1)],
-                              ),
-                              onAcknowledge: () => widget.onAcknowledge(
-                                widget.announcements[
-                                    index - (widget.referralPolicy == null ? 0 : 1)],
-                              ),
-                              onAction: () => widget.onAction(
-                                widget.announcements[
-                                    index - (widget.referralPolicy == null ? 0 : 1)],
-                              ),
                             ),
-                    ),
+                            onAcknowledge: () => widget.onAcknowledge(
+                              widget.announcements[
+                                  index - (widget.referralPolicy == null ? 0 : 1)],
+                            ),
+                            onAction: () => widget.onAction(
+                              widget.announcements[
+                                  index - (widget.referralPolicy == null ? 0 : 1)],
+                            ),
+                          ),
                   ),
                 ),
+              );
+              if (_animationsDisabled) {
+                return SizedBox(
+                  key: const Key('announcement-promotion-viewport'),
+                  width: double.infinity,
+                  height: height,
+                  child: pager,
+                );
+              }
+              return TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: height),
+                duration: const Duration(milliseconds: 240),
+                curve: Curves.easeOutCubic,
+                builder: (context, animatedHeight, child) => SizedBox(
+                  key: const Key('announcement-promotion-viewport'),
+                  width: double.infinity,
+                  height: animatedHeight,
+                  child: child,
+                ),
+                child: pager,
               );
             },
           ),
@@ -1129,157 +1149,278 @@ class _ImagePromotionCard extends StatelessWidget {
   final VoidCallback onAcknowledge;
   final VoidCallback onAction;
 
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final bool wide = constraints.maxWidth >= 560;
-        final Widget image = ColoredBox(
-          key: const Key('announcement-promotion-image-area'),
-          color: ServicePayColors.surface,
-          child: SizedBox.expand(
-            child: Image.network(
-              announcement.imageUrl!,
-              webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
-              key: const Key('announcement-promotion-image'),
-              fit: BoxFit.contain,
-              alignment: Alignment.center,
-              errorBuilder: (_, __, ___) => const Icon(
-                Icons.campaign_outlined,
-                color: ServicePayColors.accent,
-                size: 38,
+  void _openDetailsModal(BuildContext context) {
+    final String endLabel = _PromotionCard._dateLabel(announcement.endsAt);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Container(
+                key: const Key('announcement-promotion-details-sheet'),
+                margin: const EdgeInsets.fromLTRB(12, 24, 12, 12),
+                decoration: BoxDecoration(
+                  color: ServicePayColors.surface,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: CustomerDashboardPalette.border),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (announcement.imageUrl?.trim().isNotEmpty == true)
+                        Image.network(
+                          announcement.imageUrl!,
+                          width: double.infinity,
+                          fit: BoxFit.fitWidth,
+                          webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: ServicePayColors.brandDeep
+                                          .withValues(alpha: .12),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: Text(
+                                      announcement.type == 'PROMOTION'
+                                          ? 'SERVICEPAY PROMOTION'
+                                          : 'SERVICEPAY UPDATE',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: ServicePayColors.brandDeep,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: .7,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Close details',
+                                  onPressed: () =>
+                                      Navigator.of(sheetContext).pop(),
+                                  icon: const Icon(Icons.close_rounded),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              announcement.title,
+                              style: const TextStyle(
+                                color: CustomerDashboardPalette.text,
+                                fontSize: 20,
+                                height: 1.2,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            Text(
+                              announcement.message,
+                              style: const TextStyle(
+                                color: CustomerDashboardPalette.softText,
+                                fontSize: 15,
+                                height: 1.45,
+                              ),
+                            ),
+                            if (startLabel.isNotEmpty ||
+                                endLabel.isNotEmpty ||
+                                publishedLabel.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 6,
+                                children: [
+                                  if (startLabel.isNotEmpty)
+                                    Text(
+                                      'Starts: $startLabel',
+                                      style: const TextStyle(
+                                        color: CustomerDashboardPalette.muted,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  if (endLabel.isNotEmpty)
+                                    Text(
+                                      'Ends: $endLabel',
+                                      style: const TextStyle(
+                                        color: CustomerDashboardPalette.muted,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  if (publishedLabel.isNotEmpty)
+                                    Text(
+                                      'Published: $publishedLabel',
+                                      style: const TextStyle(
+                                        color: CustomerDashboardPalette.muted,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 16),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: [
+                                if (announcement.ctaText != null)
+                                  FilledButton(
+                                    onPressed: () {
+                                      Navigator.of(sheetContext).pop();
+                                      onAction();
+                                    },
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          ServicePayColors.brandDeep,
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    child: Text(announcement.ctaText!),
+                                  ),
+                                if (announcement.mandatory)
+                                  OutlinedButton(
+                                    onPressed: () {
+                                      Navigator.of(sheetContext).pop();
+                                      onAcknowledge();
+                                    },
+                                    child: const Text('Acknowledge'),
+                                  ),
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.of(sheetContext).pop(),
+                                  child: const Text('Close'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
         );
-        final Widget caption = Container(
-          key: const Key('announcement-promotion-caption'),
-          color: CustomerDashboardPalette.card,
-          padding: const EdgeInsets.fromLTRB(18, 14, 14, 12),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        announcement.type == 'PROMOTION'
-                            ? 'SERVICEPAY PROMOTION'
-                            : 'SERVICEPAY UPDATE',
-                        style: const TextStyle(
-                          color: CustomerDashboardPalette.text,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: .8,
-                        ),
-                      ),
-                    ),
-                    if (announcement.canDismiss)
-                      IconButton(
-                        tooltip: 'Dismiss announcement',
-                        onPressed: onDismiss,
-                        visualDensity: VisualDensity.compact,
-                        iconSize: 18,
-                        color: Colors.white,
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                  ],
-                ),
-                if (startLabel.isNotEmpty)
-                  Text(
-                    'Live $startLabel',
-                    style: const TextStyle(
-                      color: CustomerDashboardPalette.muted,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                const SizedBox(height: 5),
-                Text(
-                  announcement.title,
-                  style: const TextStyle(
-                    color: CustomerDashboardPalette.text,
-                    fontSize: 18,
-                    height: 1.1,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  announcement.message,
-                  style: const TextStyle(
-                    color: CustomerDashboardPalette.softText,
-                    fontSize: 15,
-                    height: 1.3,
-                  ),
-                ),
-                if (publishedLabel.isNotEmpty) ...[
-                  const SizedBox(height: 5),
-                  Text(
-                    'Published $publishedLabel',
-                    style: const TextStyle(
-                      color: CustomerDashboardPalette.muted,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-                if (announcement.ctaText != null || announcement.mandatory) ...[
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      if (announcement.ctaText != null)
-                        FilledButton(
-                          onPressed: onAction,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: ServicePayColors.brandDeep,
-                            foregroundColor: Colors.white,
-                          ),
-                          child: Text(announcement.ctaText!),
-                        ),
-                      if (announcement.mandatory)
-                        TextButton(
-                          onPressed: onAcknowledge,
-                          child: const Text('Acknowledge'),
-                        ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        );
-        return Container(
-          key: const Key('announcement-promotion-card'),
-          margin: const EdgeInsets.symmetric(horizontal: 1),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: CustomerDashboardPalette.card,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: CustomerDashboardPalette.border),
-          ),
-          child: wide
-              ? Row(
-                  children: [
-                    Expanded(flex: 5, child: image),
-                    Expanded(flex: 6, child: caption),
-                  ],
-                )
-              : Column(
-                  children: [
-                    SizedBox(
-                      height: _promotionImageHeight(constraints.maxWidth),
-                      child: image,
-                    ),
-                    Expanded(child: caption),
-                  ],
-                ),
-        );
       },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: '${announcement.title}. Tap to view full promotional details.',
+      child: Material(
+        key: const Key('announcement-promotion-card'),
+        color: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        borderRadius: BorderRadius.circular(20),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            InkWell(
+              key: const Key('announcement-promotion-image-area'),
+              onTap: () => _openDetailsModal(context),
+              child: SizedBox.expand(
+                child: Image.network(
+                  announcement.imageUrl!,
+                  webHtmlElementStrategy: WebHtmlElementStrategy.prefer,
+                  key: const Key('announcement-promotion-image'),
+                  width: double.infinity,
+                  fit: BoxFit.fitWidth,
+                  alignment: Alignment.center,
+                  loadingBuilder: (context, child, progress) {
+                    if (progress == null) return child;
+                    return Container(
+                      color: ServicePayColors.brandDeep.withValues(alpha: .08),
+                      alignment: Alignment.center,
+                      child: const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2.2),
+                      ),
+                    );
+                  },
+                  errorBuilder: (_, __, ___) => Container(
+                    color: ServicePayColors.brandDeep,
+                    padding: const EdgeInsets.all(20),
+                    alignment: Alignment.centerLeft,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            announcement.title,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            announcement.message,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 14,
+                              height: 1.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            if (announcement.canDismiss)
+              Positioned(
+                top: 8,
+                right: 8,
+                child: Material(
+                  color: Colors.black.withValues(alpha: .42),
+                  shape: const CircleBorder(),
+                  clipBehavior: Clip.antiAlias,
+                  child: IconButton(
+                    tooltip: 'Dismiss announcement',
+                    onPressed: onDismiss,
+                    constraints:
+                        const BoxConstraints(minWidth: 34, minHeight: 34),
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    color: Colors.white,
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
