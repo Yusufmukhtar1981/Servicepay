@@ -435,6 +435,9 @@ router.post(
 router.patch("/riders/:id/wallet", protect, adminOnly(...HEAD_OFFICE_ROLES), riderWalletAdminController.adjustRiderWallet);
 router.get("/rider-withdrawal-control", protect, adminOnly(...HEAD_OFFICE_ROLES), riderWalletAdminController.getWithdrawalControl);
 router.patch("/rider-withdrawal-control", protect, adminOnly(...HEAD_OFFICE_ROLES), riderWalletAdminController.updateWithdrawalControl);
+router.get("/commission-role-controls", protect, adminOnly(...HEAD_OFFICE_ROLES), riderWalletAdminController.getCommissionRoleControls);
+router.patch("/commission-role-controls", protect, adminOnly(...HEAD_OFFICE_ROLES), riderWalletAdminController.updateCommissionRoleControls);
+router.get("/commission-reconciliation-report", protect, adminOnly(...HEAD_OFFICE_ROLES), riderWalletAdminController.getMissedRiderCommissionAuditReport);
 
 router.post("/transactions/:reference/reconcile/telecom-abode-data", protect, adminOnly("HEAD_OFFICE"), loadStaffRole, requireExactFinanceReconcilePermission, adminTransactionRequeryController.reconcileTelecomAbodeDataTransaction);
 router.post("/transaction-requery", protect, loadStaffRole, requirePermission(P.TRANSACTIONS_REQUERY), adminTransactionRequeryController.adminRequeryTransaction);

@@ -691,6 +691,20 @@ const riderWithdrawalControlSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const commissionRoleControlsSchema = new mongoose.Schema(
+  {
+    AGGREGATOR: { type: Boolean, default: false },
+    STATE_MANAGER: { type: Boolean, default: false },
+    ZONAL_MANAGER: { type: Boolean, default: false },
+    DELIVERY_RIDER: { type: Boolean, default: true },
+    KEKE_RIDER: { type: Boolean, default: true },
+    updatedAt: { type: Date, default: Date.now },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+    updatedByName: { type: String, trim: true, default: "" },
+  },
+  { _id: false }
+);
+
 /*
 |--------------------------------------------------------------------------
 | MAIN APPLICATION SETTINGS
@@ -837,6 +851,11 @@ const appSettingsSchema =
 
       riderWithdrawalControl: {
         type: riderWithdrawalControlSchema,
+        default: () => ({}),
+      },
+
+      commissionRoleControls: {
+        type: commissionRoleControlsSchema,
         default: () => ({}),
       },
 

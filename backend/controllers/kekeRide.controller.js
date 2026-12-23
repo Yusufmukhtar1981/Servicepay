@@ -1806,12 +1806,14 @@ exports.completeRide = async (
           0
       );
 
+    const kekeCommissionEnabled = await require("../config/commissionControl").isRoleEnabled("KEKE_RIDER");
+
     /*
      * Backward compatibility for old rides
      * created before commission fields existed.
      */
     if (
-      require("../config/commissionControl").enabled() &&
+      kekeCommissionEnabled &&
       servicePayCommission <=
         0 &&
       commissionPercent >
@@ -1828,7 +1830,7 @@ exports.completeRide = async (
     }
 
     if (
-      require("../config/commissionControl").enabled() &&
+      kekeCommissionEnabled &&
       driverEarning <= 0
     ) {
       driverEarning =
@@ -1839,7 +1841,7 @@ exports.completeRide = async (
         );
     }
 
-    if (!require("../config/commissionControl").enabled()) {
+    if (!kekeCommissionEnabled) {
       servicePayCommission = 0;
       driverEarning = 0;
     }
@@ -1889,7 +1891,7 @@ exports.completeRide = async (
             currentRide.driverId,
             {
               $inc: {
-                ...(require("../config/commissionControl").enabled() ? {
+                ...(kekeCommissionEnabled ? {
                   totalRiderEarnings: driverEarning,
                   pendingRiderSettlement: driverEarning,
                 } : {}),
@@ -1899,7 +1901,7 @@ exports.completeRide = async (
             },
             { new: true, session: settlementSession }
           );
-          if (require("../config/commissionControl").enabled()) await RiderWalletLedger.create([{
+          if (kekeCommissionEnabled) await RiderWalletLedger.create([{
             riderId: currentRide.driverId, type: "DELIVERY_EARNING", direction: "CREDIT",
             amount: driverEarning, oldBalance, newBalance: Number(updatedDriver.pendingRiderSettlement || 0),
             reference, reason: "Keke ride driver earning",

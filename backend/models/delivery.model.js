@@ -575,7 +575,7 @@ deliverySchema.index({ createdAt: -1 });
  */
 deliverySchema.methods.calculateCommission =
   function () {
-    if (!require("../config/commissionControl").enabled()) return {
+    if (!require("../config/commissionControl").isRoleEnabledSync("DELIVERY_RIDER")) return {
       riderCommissionAmount: Number(this.riderCommissionAmount || 0),
       servicepayProfit: Number(this.servicepayProfit || 0),
       disabled: true,

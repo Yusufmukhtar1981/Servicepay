@@ -26,8 +26,8 @@ const creditRiderCommissionIfEligible =
     deliveryId,
     riderId,
   }) => {
-    if (!require("../config/commissionControl").enabled()) return {
-      credited: false, amount: 0, servicepayProfit: 0, reason: "COMMISSION_PROCESSING_DISABLED",
+    if (!(await require("../config/commissionControl").isRoleEnabled("DELIVERY_RIDER"))) return {
+      credited: false, amount: 0, servicepayProfit: 0, reason: "DELIVERY_RIDER_COMMISSION_DISABLED",
     };
     const session =
       await mongoose.startSession();

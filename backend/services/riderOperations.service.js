@@ -28,25 +28,24 @@ const DEFAULT_MIN_WITHDRAWAL = Math.max(Number(process.env.RIDER_MIN_WITHDRAWAL_
 const DEFAULT_MAX_WITHDRAWAL = Math.max(Number(process.env.RIDER_MAX_WITHDRAWAL_AMOUNT || 500000), DEFAULT_MIN_WITHDRAWAL);
 const DEFAULT_WITHDRAWAL_FEE = Math.max(Number(process.env.RIDER_WITHDRAWAL_FEE || 0), 0);
 
-function readCommissionControlState() {
+async function readCommissionControlState(rider = null) {
+  const category = String(rider?.vehicleType || "").trim().toUpperCase() === "KEKE"
+    ? "KEKE_RIDER"
+    : "DELIVERY_RIDER";
   try {
-    if (commissionControl && typeof commissionControl.status === "function") {
-      const st = commissionControl.status();
+    if (commissionControl && typeof commissionControl.isRoleEnabled === "function") {
+      const roleEnabled = await commissionControl.isRoleEnabled(category);
       return {
-        commissionsEnabled: st?.enabled === true,
-        readOnly: st?.readOnly !== false,
-        message: st?.message || "",
+        category,
+        commissionsEnabled: roleEnabled === true,
+        readOnly: roleEnabled !== true,
+        message: roleEnabled ? "" : `${category} commission distribution is currently paused by Head Office.`,
       };
     }
-    if (commissionControl && typeof commissionControl.enabled === "function") {
-      const en = commissionControl.enabled() === true;
-      return { commissionsEnabled: en, readOnly: !en, message: "" };
-    }
   } catch (err) {
-    console.warn("[RIDER_OPS] Commission control read fell back safely:", err?.message || err);
+    console.warn("[RIDER_OPS] Role commission control read fell back safely:", err?.message || err);
   }
-  // Fail closed: never auto-reactivate disabled commission distribution.
-  return { commissionsEnabled: false, readOnly: true, message: "" };
+  return { category, commissionsEnabled: true, readOnly: false, message: "" };
 }
 
 function resolveWithdrawalControl(settings) {
@@ -211,8 +210,8 @@ async function getRiderDashboardSummary(req) {
     $or: [{ assignedRiderId: rider._id }, { createdByRiderId: rider._id }],
   };
 
-  const commissionState = readCommissionControlState();
-  const [orders, withdrawalSnap] = await Promise.all([
+  const [commissionState, orders, withdrawalSnap] = await Promise.all([
+    readCommissionControlState(rider),
     Delivery.find(riderScopeFilter)
       .select(
         "_id status paymentStatus deliveryFee riderCommissionAmount riderCommissionStatus riderCommissionCredited assignedRiderId createdByRiderId createdAt deliveredAt"
@@ -614,7 +613,7 @@ async function createRiderDeliveryOrder(req) {
 async function getRiderEarningsReport(req) {
   const rider = await requireActiveRider(req);
   const { period, start, end } = parseEarningsRange(req.query);
-  const commissionState = readCommissionControlState();
+  const commissionState = await readCommissionControlState(rider);
 
   const [orders, withdrawalSnap, ledger] = await Promise.all([
     Delivery.find({

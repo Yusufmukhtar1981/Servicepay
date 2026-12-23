@@ -103,7 +103,10 @@ exports.updateWithdrawalControl = async (req, res) => {
 
 exports.adjustRiderWallet = async (req, res) => {
   if (!isHeadOffice(req)) return res.status(403).json({ success: false, message: "Only Head Office can adjust Rider wallets." });
-  if (!require("../config/commissionControl").enabled()) return require("../config/commissionControl").deny(res);
+  const commissionControl = require("../config/commissionControl");
+  if (!(await commissionControl.isRoleEnabled("DELIVERY_RIDER"))) {
+    return res.status(503).json({ success: false, code: commissionControl.CODE, message: "Delivery Rider commission adjustments are currently disabled by Head Office." });
+  }
   const riderId = text(req.params.id);
   const action = text(req.body.action).toUpperCase();
   const amount = amountOf(req.body.amount);
@@ -137,4 +140,165 @@ exports.adjustRiderWallet = async (req, res) => {
   } catch (error) {
     return res.status(error.statusCode || 500).json({ success: false, message: error.message || "Unable to adjust Rider wallet." });
   } finally { await session.endSession(); }
+};
+
+exports.getCommissionRoleControls = async (req, res) => {
+  try {
+    const commissionControl = require("../config/commissionControl");
+    const settings = await AppSettings.getGlobalSettings();
+    const raw = settings?.commissionRoleControls || {};
+    const controls = commissionControl.setRoleControlsCache(raw);
+    return res.json({
+      success: true,
+      data: {
+        ...controls,
+        updatedAt: raw.updatedAt || settings?.updatedAt || null,
+        updatedBy: raw.updatedBy || null,
+        updatedByName: raw.updatedByName || "",
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Unable to load role-specific commission controls." });
+  }
+};
+
+exports.updateCommissionRoleControls = async (req, res) => {
+  if (!isHeadOffice(req)) {
+    return res.status(403).json({ success: false, message: "Only Head Office can update role commission controls." });
+  }
+  const commissionControl = require("../config/commissionControl");
+  const updates = {};
+  for (const key of commissionControl.ROLE_KEYS) {
+    if (typeof req.body?.[key] === "boolean") updates[key] = req.body[key];
+  }
+  if (Object.keys(updates).length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: `Provide at least one boolean role control (${commissionControl.ROLE_KEYS.join(", ")}).`,
+    });
+  }
+  const session = await mongoose.startSession();
+  try {
+    let savedControls;
+    await session.withTransaction(async () => {
+      const settings =
+        (await AppSettings.findOne({ key: "GLOBAL_SETTINGS" }).session(session)) ||
+        (await AppSettings.create([{ key: "GLOBAL_SETTINGS" }], { session }).then((items) => items[0]));
+      const previous = commissionControl.coerceRoleControls(settings.commissionRoleControls || {});
+      const next = { ...previous, ...updates };
+      const current = actor(req);
+      settings.commissionRoleControls = {
+        ...next,
+        updatedAt: new Date(),
+        updatedBy: current.id,
+        updatedByName: current.name,
+      };
+      await settings.save({ session });
+      savedControls = next;
+      await audit(
+        req,
+        "COMMISSION_ROLE_CONTROLS_UPDATED",
+        text(req.body.reason) || "Updated independent role-specific commission controls.",
+        previous,
+        next,
+        { updates },
+        session
+      );
+    });
+    commissionControl.setRoleControlsCache(savedControls);
+    return res.json({
+      success: true,
+      message: "Role-specific commission controls updated successfully.",
+      data: savedControls,
+    });
+  } catch (error) {
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      message: error.message || "Unable to update role-specific commission controls.",
+    });
+  } finally {
+    await session.endSession();
+  }
+};
+
+exports.getMissedRiderCommissionAuditReport = async (req, res) => {
+  if (!isHeadOffice(req)) {
+    return res.status(403).json({ success: false, message: "Only Head Office can view the rider commission audit report." });
+  }
+  try {
+    const Delivery = require("../models/delivery.model");
+    const KekeRide = require("../models/kekeRide.model");
+    const [uncreditedDeliveries, zeroEarningKekeRides] = await Promise.all([
+      Delivery.find({
+        status: "DELIVERED",
+        paymentStatus: "PAID",
+        assignedRiderId: { $ne: null },
+        deliveryFee: { $gt: 0 },
+        riderCommissionCredited: { $ne: true },
+      })
+        .select("_id trackingNumber assignedRiderId deliveryFee pricingType riderCommissionType riderCommissionValue riderCommissionPercentageConfigured riderCommissionAmount createdAt deliveredAt")
+        .sort({ deliveredAt: -1 })
+        .limit(500)
+        .lean(),
+      KekeRide.find({
+        status: "COMPLETED",
+        paymentStatus: "PAID",
+        driverId: { $ne: null },
+        totalFare: { $gt: 0 },
+        $or: [{ driverEarning: { $lte: 0 } }, { driverEarning: { $exists: false } }],
+      })
+        .select("_id rideReference driverId totalFare servicePayCommission driverEarning paymentMethod completedAt createdAt")
+        .sort({ completedAt: -1 })
+        .limit(500)
+        .lean()
+        .catch(() => []),
+    ]);
+
+    const deliveryRefs = uncreditedDeliveries.map((d) => `RIDER-DEL-${d._id}-EARNING`);
+    const kekeRefs = zeroEarningKekeRides.map((r) => `RIDER-KEKE-${r._id}-EARNING`);
+    const existingLedger = await RiderWalletLedger.find({
+      reference: { $in: [...deliveryRefs, ...kekeRefs] },
+    }).select("reference").lean();
+    const ledgerSet = new Set(existingLedger.map((l) => l.reference));
+
+    const missedDeliveries = uncreditedDeliveries
+      .filter((d) => !ledgerSet.has(`RIDER-DEL-${d._id}-EARNING`))
+      .map((d) => ({
+        orderId: d._id,
+        trackingNumber: d.trackingNumber,
+        riderId: d.assignedRiderId,
+        deliveryFee: amountOf(d.deliveryFee || 0),
+        recordedCommissionAmount: amountOf(d.riderCommissionAmount || 0),
+        deliveredAt: d.deliveredAt || d.createdAt,
+      }));
+
+    const missedKekeRides = zeroEarningKekeRides
+      .filter((r) => !ledgerSet.has(`RIDER-KEKE-${r._id}-EARNING`))
+      .map((r) => ({
+        rideId: r._id,
+        rideReference: r.rideReference,
+        driverId: r.driverId,
+        totalFare: amountOf(r.totalFare || 0),
+        paymentMethod: r.paymentMethod || "",
+        completedAt: r.completedAt || r.createdAt,
+      }));
+
+    return res.json({
+      success: true,
+      readOnlyAudit: true,
+      note: "Auditable read-only report only. No historical balances have been modified automatically.",
+      summary: {
+        missedDeliveryCount: missedDeliveries.length,
+        missedKekeRideCount: missedKekeRides.length,
+        totalAffectedOrders: missedDeliveries.length + missedKekeRides.length,
+      },
+      missedDeliveries,
+      missedKekeRides,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Unable to generate rider commission reconciliation audit report.",
+    });
+  }
 };
