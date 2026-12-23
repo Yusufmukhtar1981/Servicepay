@@ -146,7 +146,7 @@ class _RiderEarningsPerformanceScreenState extends State<RiderEarningsPerformanc
                   border: Border.all(color: const Color(0xFFFDBA74)),
                 ),
                 child: const Text(
-                  'Commission distribution is currently paused by Head Office policy. Historical earned and settled figures remain displayed truthfully below.',
+                  'Rider commission earning is temporarily paused by Head Office. Existing available balances and withdrawals remain accessible.',
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF9A3412)),
                 ),
               ),
