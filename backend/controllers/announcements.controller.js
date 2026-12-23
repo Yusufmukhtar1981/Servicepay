@@ -544,6 +544,11 @@ const validateCustomerTargets = async (payload) => {
 };
 
 exports.getActive = async (req, res) => {
+  res.set({
+    "Cache-Control": "no-store, no-cache, must-revalidate, proxy-revalidate",
+    Pragma: "no-cache",
+    Expires: "0",
+  });
   try {
     // Dashboard banners must be revalidated against current Admin state.
     // Keep the legacy once-per-login response unchanged for older clients.
@@ -1660,6 +1665,9 @@ exports.create = async (req, res) => {
   try {
     const payload = readPayload(req.body);
     payload.legacyEligible = false;
+    if (payload.campaignTrackingEnabled && payload.isActive && payload.campaignStatus === "DRAFT") {
+      payload.campaignStatus = "ACTIVE";
+    }
     await validateCustomerTargets(payload);
     payload.updatedBy = req.user._id;
     const announcement = await Announcement.create(payload);
@@ -1681,8 +1689,19 @@ exports.update = async (req, res) => {
     const payload = readPayload(req.body, current.toObject());
     payload.legacyEligible = false;
     await validateCustomerTargets(payload);
+    const contentChanged =
+      payload.title !== current.title ||
+      payload.message !== current.message ||
+      payload.imageUrl !== current.imageUrl ||
+      JSON.stringify(payload.cta || null) !== JSON.stringify(current.cta || null);
     Object.assign(current, payload, { updatedBy: req.user._id });
     await current.save();
+    if (contentChanged) {
+      await AnnouncementInteraction.updateMany(
+        { announcementId: current._id, dismissedAt: null, acknowledgedAt: null },
+        { $set: { viewedAt: null, lastLoginKey: null } }
+      );
+    }
     return res.json({ success: true, data: { announcement: adminView(current.toObject()) } });
   } catch (error) {
     if (/Invalid|required|too long|valid|Priority|integer|safe kobo|after|CTA|Selected customer|supported|Eligibility|campaign/i.test(error.message || "")) {
@@ -1700,12 +1719,17 @@ exports.setStatus = async (req, res) => {
       req.body.active === true || req.body.active === "true" ||
       String(req.body.status || "").toUpperCase() === "ACTIVE" ||
       req.path.endsWith("/activate");
+    const existing = await Announcement.findById(req.params.id).lean();
+    if (!existing) return res.status(404).json({ success: false, message: "Announcement not found." });
+    const updateFields = { isActive: active, updatedBy: req.user._id };
+    if (active && existing.campaignTrackingEnabled && existing.campaignStatus === "DRAFT") {
+      updateFields.campaignStatus = "ACTIVE";
+    }
     const announcement = await Announcement.findByIdAndUpdate(
       req.params.id,
-      { $set: { isActive: active, updatedBy: req.user._id } },
+      { $set: updateFields },
       { new: true, runValidators: true }
     ).lean();
-    if (!announcement) return res.status(404).json({ success: false, message: "Announcement not found." });
     return res.json({ success: true, data: { announcement: adminView(announcement) } });
   } catch (error) {
     return res.status(400).json({ success: false, message: "Invalid announcement status." });
