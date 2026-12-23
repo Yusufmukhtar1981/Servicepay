@@ -18,6 +18,26 @@ const riderWalletAdminController = require(
 const riderDeliveryController = require(
   "../controllers/riderDelivery.controller"
 );
+const riderOps = require(
+  "../services/riderOperations.service"
+);
+
+const wrapOps = (fn, okStatus = 200) => async (req, res) => {
+  try {
+    const data = await fn(req, res);
+    if (!res.headersSent) {
+      res.status(okStatus).json({ success: true, data });
+    }
+  } catch (err) {
+    const status = err.status || err.statusCode || 500;
+    if (status >= 500) console.error("[RIDER_OPS_ROUTE]", err);
+    res.status(status).json({
+      success: false,
+      message: err.message || "Rider request failed.",
+      ...(err.code ? { code: err.code } : {}),
+    });
+  }
+};
 
 const router = express.Router();
 
@@ -194,9 +214,40 @@ router.post(
 
 /*
  * ============================================================
- * RIDER DELIVERIES
+ * RIDER DELIVERIES & OPERATIONS (UPGRADED)
  * ============================================================
  */
+
+router.get("/dashboard-summary", protect, wrapOps(riderOps.getRiderDashboardSummary));
+router.get("/delivery-pricing", protect, wrapOps(riderOps.getRiderDeliveryPricing));
+router.get("/earnings-report", protect, wrapOps(riderOps.getRiderEarningsReport));
+router.post("/deliveries", protect, wrapOps(riderOps.createRiderDeliveryOrder, 201));
+
+router.get("/deliveries/:id/receipt.pdf", protect, async (req, res) => {
+  try {
+    const { buffer, filename } = await riderOps.getRiderAuthorizedDeliveryReceipt(req, { pdf: true });
+    const disp = req.query?.download === "1" ? "attachment" : "inline";
+    res.set("Content-Type", "application/pdf");
+    res.set("Content-Disposition", `${disp}; filename="${filename}"`);
+    res.set("Cache-Control", "no-store");
+    res.status(200).send(buffer);
+  } catch (err) {
+    const status = err.status || err.statusCode || 500;
+    res.status(status).json({ success: false, message: err.message || "Unable to generate receipt PDF." });
+  }
+});
+
+router.get("/deliveries/:id/receipt", protect, async (req, res) => {
+  try {
+    const { html } = await riderOps.getRiderAuthorizedDeliveryReceipt(req, { pdf: false });
+    res.set("Content-Type", "text/html; charset=utf-8");
+    res.set("Cache-Control", "no-store");
+    res.status(200).send(html);
+  } catch (err) {
+    const status = err.status || err.statusCode || 500;
+    res.status(status).json({ success: false, message: err.message || "Unable to render receipt." });
+  }
+});
 
 router.get(
   "/deliveries",

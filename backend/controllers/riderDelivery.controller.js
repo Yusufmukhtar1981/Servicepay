@@ -169,11 +169,14 @@ exports.getRiderDeliveries =
         normalizeStatus(
           req.query.status ?? ""
         );
+      const scope = String(req.query.scope || "assigned").trim().toLowerCase();
 
-      const filter = {
-        assignedRiderId:
-          rider._id,
-      };
+      const filter =
+        scope === "created"
+          ? { createdByRiderId: rider._id }
+          : scope === "all"
+          ? { $or: [{ assignedRiderId: rider._id }, { createdByRiderId: rider._id }] }
+          : { assignedRiderId: rider._id };
 
       if (
         requestedStatus &&

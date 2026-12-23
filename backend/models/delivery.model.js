@@ -299,9 +299,44 @@ const deliverySchema =
 
       orderSource: {
         type: String,
-        enum: ["ONLINE_APP", "OFFLINE_OFFICE", "OFFLINE_PHONE", "OFFLINE_WALK_IN"],
+        enum: [
+          "ONLINE_APP",
+          "OFFLINE_OFFICE",
+          "OFFLINE_PHONE",
+          "OFFLINE_WALK_IN",
+          "RIDER_WALK_IN",
+          "RIDER_OFFLINE",
+        ],
         default: "ONLINE_APP",
         index: true,
+      },
+      createdByRiderId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "User",
+        default: null,
+        index: true,
+      },
+      riderIdempotencyKey: {
+        type: String,
+        default: undefined,
+        trim: true,
+      },
+      packageCategory: {
+        type: String,
+        default: "GENERAL",
+        trim: true,
+      },
+      cashCollection: {
+        collectedByRider: { type: Boolean, default: false },
+        collectedAmount: { type: Number, default: 0, min: 0 },
+        collectedAt: { type: Date, default: null },
+        remittedToCompany: { type: Boolean, default: false },
+        remittedAt: { type: Date, default: null },
+        remittedByStaffId: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "User",
+          default: null,
+        },
       },
       deliveryScope: {
         type: String,
@@ -475,6 +510,16 @@ deliverySchema.index(
     unique: true,
     partialFilterExpression: {
       idempotencyKey: { $type: "string" },
+    },
+  }
+);
+
+deliverySchema.index(
+  { createdByRiderId: 1, riderIdempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      riderIdempotencyKey: { $type: "string" },
     },
   }
 );

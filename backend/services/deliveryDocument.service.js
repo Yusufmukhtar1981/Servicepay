@@ -50,9 +50,39 @@ function formatOrderClassification(orderSource) {
   return "ONLINE ORDER";
 }
 
+const SERVICEPAY_WEBSITE = "https://servicepay.ng";
+const SERVICEPAY_SUPPORT_PHONE = "09136151515";
+
+const PDF_CACHE_TTL_MS = 5 * 60 * 1000;
+const PDF_CACHE_MAX_ENTRIES = 120;
+const pdfCache = new Map();
+
+function buildReceiptNumber(order) {
+  const trk = String(order?.trackingNumber || order?._id || "000000").trim().toUpperCase();
+  return trk.startsWith("RCP-") ? trk : `RCP-${trk}`;
+}
+
+function getCachedPdf(key) {
+  const hit = pdfCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    pdfCache.delete(key);
+    return null;
+  }
+  return hit.buffer;
+}
+
+function setCachedPdf(key, buffer) {
+  if (pdfCache.size >= PDF_CACHE_MAX_ENTRIES) {
+    const firstKey = pdfCache.keys().next().value;
+    if (firstKey) pdfCache.delete(firstKey);
+  }
+  pdfCache.set(key, { buffer, expiresAt: Date.now() + PDF_CACHE_TTL_MS });
+}
+
 function formatMoney(amount) {
   const n = Number(amount || 0);
-  return `NGN ${n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `₦${n.toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
 function formatDateTime(dateVal) {
@@ -396,6 +426,10 @@ function drawQrOnPdf(doc, text, x, y, boxSize) {
 async function generateDeliveryDocumentPdf(order, { docType = "RECEIPT", format = "a4" } = {}) {
   const type = normalizeDocType(docType);
   const fmt = normalizeFormat(format);
+  const cacheKey = `${order?._id || order?.trackingNumber || "anon"}:${order?.updatedAt || ""}:${order?.status || ""}:${order?.paymentStatus || ""}:${type}:${fmt}`;
+  const cached = getCachedPdf(cacheKey);
+  if (cached) return cached;
+
   const ctx = await resolveDocumentContext(order);
   const o = ctx.order;
   const isWaybill = type === "WAYBILL";
@@ -422,7 +456,11 @@ async function generateDeliveryDocumentPdf(order, { docType = "RECEIPT", format 
 
     const chunks = [];
     doc.on("data", (c) => chunks.push(c));
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("end", () => {
+      const buf = Buffer.concat(chunks);
+      setCachedPdf(cacheKey, buf);
+      resolve(buf);
+    });
     doc.on("error", reject);
 
     if (hasFont) {
@@ -597,9 +635,13 @@ async function generateDeliveryDocumentPdf(order, { docType = "RECEIPT", format 
 
       doc.fillColor(brandGreen).fontSize(8.5).text("DELIVERY CHARGES & PAYMENT", rx, y + 8, { width: colW - 20 });
       doc.fillColor(brandDark).fontSize(14).text(formatMoney(o.deliveryFee), rx, y + 24, { width: colW - 20 });
-      doc.fillColor(muted).fontSize(9).text(`Payment Status: ${o.paymentStatus || "UNPAID"}`, rx, y + 46, { width: colW - 20 });
-      doc.text(`Payment Method: ${o.paymentMethod || "WALLET"}`, rx, y + 60, { width: colW - 20 });
-      doc.text(`Order Classification: ${ctx.classification}`, rx, y + 74, { width: colW - 20 });
+      const isPaid = String(o.paymentStatus || "").toUpperCase() === "PAID";
+      doc.fillColor(isPaid ? brandGreen : "#B45309").fontSize(9).text(
+        `Payment Status: ${isPaid ? "PAID (CONFIRMED)" : `${o.paymentStatus || "UNPAID"} — NOT A PAYMENT RECEIPT`}`,
+        rx, y + 46, { width: colW - 20 }
+      );
+      doc.fillColor(muted).text(`Payment Method: ${o.paymentMethod || "WALLET"}`, rx, y + 60, { width: colW - 20 });
+      doc.text(`Receipt #: ${buildReceiptNumber(o)}  |  ${ctx.classification}`, rx, y + 74, { width: colW - 20 });
       y += boxH2 + 16;
 
       if (isWaybill) {
@@ -623,7 +665,10 @@ async function generateDeliveryDocumentPdf(order, { docType = "RECEIPT", format 
         "Scan the QR code to verify this ServicePay delivery in real time.\nThis document is computer-generated and does not alter wallet balances.",
         margin, y + 40, { width: contentW - qrSize - 16 }
       );
-      doc.fillColor(brandDark).fontSize(8).text(`Issued: ${ctx.issuedAt}  •  ServicePay Nigeria`, margin, y + 76, { width: contentW - qrSize - 16 });
+      doc.fillColor(brandDark).fontSize(8).text(
+        `Issued: ${ctx.issuedAt}  •  Website: ${SERVICEPAY_WEBSITE}  •  Support: ${SERVICEPAY_SUPPORT_PHONE}`,
+        margin, y + 76, { width: contentW - qrSize - 16 }
+      );
       drawProhibitedItemsDisclaimerPdf(doc, {
         x: margin,
         y: y + qrSize + 10,
@@ -682,8 +727,8 @@ async function renderDeliveryDocumentHtml(order, { docType = "RECEIPT", format =
       ${logoDataUrl ? `<img class="logo" src="${logoDataUrl}" alt="ServicePay Logo"/>` : ""}
       <div>
         <div class="brand">${escapeHtml(title)}</div>
-        <div style="font-size:11.5px;color:#4D6B60;">Tracking #: <strong>${escapeHtml(o.trackingNumber)}</strong> | Ref: ${escapeHtml(ctx.orderReference)}</div>
-        <div style="font-size:11px;color:#0B6E4F;font-weight:700;">${escapeHtml(ctx.classification)} • ${escapeHtml(o.deliveryScope || "INTRASTATE")}</div>
+        <div style="font-size:11.5px;color:#4D6B60;">Receipt #: <strong>${escapeHtml(buildReceiptNumber(o))}</strong> | Tracking #: <strong>${escapeHtml(o.trackingNumber)}</strong></div>
+        <div style="font-size:11px;color:#0B6E4F;font-weight:700;">${escapeHtml(ctx.classification)} • ${escapeHtml(o.deliveryScope || "INTRASTATE")} • Status: ${escapeHtml(o.status || "PENDING")}</div>
       </div>
     </div>
     <span class="badge">${escapeHtml(o.status || "PENDING")} / ${escapeHtml(o.paymentStatus || "UNPAID")}</span>
@@ -727,9 +772,9 @@ async function renderDeliveryDocumentHtml(order, { docType = "RECEIPT", format =
   ${isWaybill ? `<div class="box" style="margin-bottom:12px;"><div class="label">Receiver Sign-off / Proof of Delivery</div><div style="height:36px;border-bottom:1px solid #8BB8A4;margin-top:8px;"></div><div style="font-size:10.5px;color:#547065;margin-top:4px;">Receiver Name, Signature &amp; Date/Time</div></div>` : ""}
   <div class="footer">
     <div>
-      <div style="font-weight:700;color:#0B6E4F;">Track Online</div>
+      <div style="font-weight:700;color:#0B6E4F;">Track Online • ${escapeHtml(SERVICEPAY_WEBSITE)}</div>
       <div style="font-size:11px;color:#4D6B60;word-break:break-all;">${escapeHtml(ctx.trackingUrl)}</div>
-      <div style="font-size:10.5px;color:#547065;margin-top:4px;">Issued: ${escapeHtml(ctx.issuedAt)}</div>
+      <div style="font-size:10.5px;color:#073B2A;margin-top:4px;"><strong>Customer Support:</strong> ${escapeHtml(SERVICEPAY_SUPPORT_PHONE)} &nbsp;|&nbsp; Issued: ${escapeHtml(ctx.issuedAt)}</div>
     </div>
     <img src="${qrDataUrl}" alt="Delivery Tracking QR Code" width="${isThermal ? "92" : "104"}" height="${isThermal ? "92" : "104"}"/>
   </div>
