@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
 import '../servicepay_theme.dart';
@@ -28,6 +30,8 @@ class DeliveryDocumentDialog extends StatefulWidget {
     required this.delivery,
     this.initialWaybill = false,
     this.apiBaseUrl = 'https://api.servicepay.ng/api',
+    this.apiPathPrefix = '/delivery',
+    this.authTokenOverride,
     this.pdfFetcher,
     this.htmlFetcher,
     this.downloadAction = downloadCustomerDeliveryPdf,
@@ -38,6 +42,8 @@ class DeliveryDocumentDialog extends StatefulWidget {
   final Map<String, dynamic> delivery;
   final bool initialWaybill;
   final String apiBaseUrl;
+  final String apiPathPrefix;
+  final String? authTokenOverride;
   final DeliveryDocFetcher? pdfFetcher;
   final DeliveryHtmlFetcher? htmlFetcher;
   final Future<String> Function(Uint8List bytes, String filename) downloadAction;
@@ -63,6 +69,28 @@ class _DeliveryDocumentDialogState extends State<DeliveryDocumentDialog> {
   bool _busy = false;
   String? _statusMessage;
   bool _statusIsError = false;
+  String? _lastFailedMode;
+  final Map<String, Uint8List> _pdfCache = <String, Uint8List>{};
+  final Map<String, String> _htmlCache = <String, String>{};
+
+  String _friendlyError(Object err) {
+    final String raw = err.toString().replaceFirst('Bad state: ', '');
+    final String lower = raw.toLowerCase();
+    if (err is TimeoutException || lower.contains('timeoutexception') || lower.contains('future not completed')) {
+      return 'The receipt took too long to load on this connection. Tap Retry to try again.';
+    }
+    if (lower.contains('socketexception') || lower.contains('failed host lookup') || lower.contains('clientexception')) {
+      return 'Network connection was interrupted while preparing the receipt. Check your internet and tap Retry.';
+    }
+    return raw;
+  }
+
+  Future<String> _resolveToken() async {
+    if (widget.authTokenOverride != null && widget.authTokenOverride!.trim().isNotEmpty) {
+      return widget.authTokenOverride!.trim();
+    }
+    return (await SessionStore.readToken())?.trim() ?? '';
+  }
 
   @override
   void initState() {
@@ -71,22 +99,28 @@ class _DeliveryDocumentDialogState extends State<DeliveryDocumentDialog> {
   }
 
   Future<Uint8List> _fetchPdf(String orderId, {required bool waybill, required String format}) async {
+    final String cacheKey = '$orderId:$waybill:$format';
+    final Uint8List? cached = _pdfCache[cacheKey];
+    if (cached != null && cached.isNotEmpty) return cached;
+
     if (widget.pdfFetcher != null) {
-      return widget.pdfFetcher!(orderId, waybill: waybill, format: format);
+      final bytes = await widget.pdfFetcher!(orderId, waybill: waybill, format: format);
+      _pdfCache[cacheKey] = bytes;
+      return bytes;
     }
-    final token = (await SessionStore.readToken())?.trim() ?? '';
+    final token = await _resolveToken();
     if (token.isEmpty) {
       throw StateError('Your session has expired. Please sign in again.');
     }
     final path = waybill ? 'waybill.pdf' : 'receipt.pdf';
-    final uri = Uri.parse('${widget.apiBaseUrl}/delivery/$orderId/$path?format=$format');
+    final uri = Uri.parse('${widget.apiBaseUrl}${widget.apiPathPrefix}/$orderId/$path?format=$format');
     final res = await http.get(
       uri,
       headers: <String, String>{
         'Authorization': 'Bearer $token',
         'Accept': 'application/pdf',
       },
-    ).timeout(const Duration(seconds: 30));
+    ).timeout(const Duration(seconds: 20));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       String msg = 'Unable to generate PDF (${res.statusCode}).';
       try {
@@ -97,30 +131,49 @@ class _DeliveryDocumentDialogState extends State<DeliveryDocumentDialog> {
       } catch (_) {}
       throw StateError(msg);
     }
+    _pdfCache[cacheKey] = res.bodyBytes;
     return res.bodyBytes;
   }
 
   Future<String> _fetchHtml(String orderId, {required bool waybill, required String format}) async {
+    final String cacheKey = '$orderId:$waybill:$format';
+    final String? cached = _htmlCache[cacheKey];
+    if (cached != null && cached.isNotEmpty) return cached;
+
     if (widget.htmlFetcher != null) {
-      return widget.htmlFetcher!(orderId, waybill: waybill, format: format);
+      final html = await widget.htmlFetcher!(orderId, waybill: waybill, format: format);
+      _htmlCache[cacheKey] = html;
+      return html;
     }
-    final token = (await SessionStore.readToken())?.trim() ?? '';
+    final token = await _resolveToken();
     if (token.isEmpty) {
       throw StateError('Your session has expired. Please sign in again.');
     }
     final path = waybill ? 'waybill' : 'receipt';
-    final uri = Uri.parse('${widget.apiBaseUrl}/delivery/$orderId/$path?format=$format');
+    final uri = Uri.parse('${widget.apiBaseUrl}${widget.apiPathPrefix}/$orderId/$path?format=$format');
     final res = await http.get(
       uri,
       headers: <String, String>{
         'Authorization': 'Bearer $token',
         'Accept': 'text/html',
       },
-    ).timeout(const Duration(seconds: 30));
+    ).timeout(const Duration(seconds: 20));
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw StateError('Unable to load printable preview (${res.statusCode}).');
     }
+    _htmlCache[cacheKey] = res.body;
     return res.body;
+  }
+
+  Future<void> _shareTrackingLink(String tracking) async {
+    final String link = 'https://servicepay.ng/#/track/${Uri.encodeComponent(tracking)}';
+    await Clipboard.setData(ClipboardData(text: link));
+    if (!mounted) return;
+    setState(() {
+      _statusMessage = 'Tracking link copied: $link';
+      _statusIsError = false;
+      _lastFailedMode = null;
+    });
   }
 
   Future<void> _runAction(String mode) async {
@@ -176,12 +229,14 @@ class _DeliveryDocumentDialogState extends State<DeliveryDocumentDialog> {
       setState(() {
         _statusMessage = message;
         _statusIsError = false;
+        _lastFailedMode = null;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _statusMessage = e.toString().replaceFirst('Bad state: ', '');
+        _statusMessage = _friendlyError(e);
         _statusIsError = true;
+        _lastFailedMode = mode;
       });
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -336,24 +391,35 @@ class _DeliveryDocumentDialogState extends State<DeliveryDocumentDialog> {
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
           child: const Text('Close'),
         ),
+        if (_lastFailedMode != null)
+          OutlinedButton.icon(
+            onPressed: _busy ? null : () => _runAction(_lastFailedMode!),
+            icon: const Icon(Icons.refresh_rounded, size: 17),
+            label: const Text('Retry'),
+          ),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () => _shareTrackingLink(tracking),
+          icon: const Icon(Icons.link_rounded, size: 17),
+          label: const Text('Share Tracking Link'),
+        ),
         OutlinedButton.icon(
           onPressed: _busy ? null : () => _runAction('print'),
           icon: const Icon(Icons.print_outlined, size: 17),
-          label: const Text('Print'),
+          label: const Text('Print Receipt'),
         ),
         OutlinedButton.icon(
-          onPressed: _busy ? null : () => _runAction('share'),
-          icon: const Icon(Icons.share_outlined, size: 17),
-          label: const Text('Share PDF'),
+          onPressed: _busy ? null : () => _runAction('download'),
+          icon: const Icon(Icons.download_outlined, size: 17),
+          label: const Text('Download PDF'),
         ),
         FilledButton.icon(
           style: FilledButton.styleFrom(
             backgroundColor: ServicePayColors.brand,
             foregroundColor: Colors.white,
           ),
-          onPressed: _busy ? null : () => _runAction('download'),
-          icon: const Icon(Icons.download_outlined, size: 17),
-          label: const Text('Download PDF'),
+          onPressed: _busy ? null : () => _runAction('share'),
+          icon: const Icon(Icons.share_outlined, size: 17),
+          label: const Text('Share Receipt'),
         ),
       ],
     );

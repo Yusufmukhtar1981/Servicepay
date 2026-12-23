@@ -24,6 +24,31 @@ Future<String> downloadCustomerDeliveryPdf(Uint8List bytes, String filename) asy
     throw StateError('Received invalid PDF data from server.');
   }
   final safeName = _safePdfName(filename);
+
+  if (Platform.isAndroid) {
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final tempFile = File('${tempDir.path}/$safeName');
+      await tempFile.writeAsBytes(bytes, flush: true);
+      final String? savedLocation = await _nativePrintChannel
+          .invokeMethod<String>(
+            'savePdfToDownloads',
+            <String, dynamic>{
+              'filePath': tempFile.path,
+              'fileName': safeName,
+            },
+          )
+          .timeout(const Duration(seconds: 12));
+      if (savedLocation != null && savedLocation.trim().isNotEmpty) {
+        return 'PDF saved to Downloads: $safeName';
+      }
+    } on MissingPluginException {
+      // Fall back to app-accessible storage below
+    } catch (_) {
+      // Fall back to app-accessible storage below
+    }
+  }
+
   Directory? targetDir;
   if (Platform.isAndroid) {
     try {
@@ -79,13 +104,15 @@ Future<String> printCustomerDeliveryDocument({
 
   if (Platform.isAndroid) {
     try {
-      final bool? started = await _nativePrintChannel.invokeMethod<bool>(
-        'printPdf',
-        <String, dynamic>{
-          'filePath': file.path,
-          'jobName': jobName,
-        },
-      );
+      final bool? started = await _nativePrintChannel
+          .invokeMethod<bool>(
+            'printPdf',
+            <String, dynamic>{
+              'filePath': file.path,
+              'jobName': jobName,
+            },
+          )
+          .timeout(const Duration(seconds: 12));
       if (started == true) {
         return 'Android print preview opened.';
       }

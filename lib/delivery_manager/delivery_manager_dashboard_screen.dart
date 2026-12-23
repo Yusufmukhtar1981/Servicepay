@@ -1297,31 +1297,49 @@ class _DeliveryManagerDashboardScreenState
         if (paySt != 'PAID')
           TextButton(onPressed: () => _openConfirmPaymentDialog(id, trk, fee), child: const Text('Confirm Pay')),
       ],
-      TextButton(onPressed: () => _printOrDownloadReceipt(id, trk, pdf: false), child: const Text('Print')),
-      TextButton(onPressed: () => _printOrDownloadReceipt(id, trk, pdf: true), child: const Text('PDF')),
+      TextButton(onPressed: () => _receiptAction(id, trk, mode: 'share'), child: const Text('Share Receipt')),
+      TextButton(onPressed: () => _receiptAction(id, trk, mode: 'pdf'), child: const Text('Download PDF')),
+      TextButton(onPressed: () => _receiptAction(id, trk, mode: 'print'), child: const Text('Print Receipt')),
       TextButton(
         onPressed: () {
-          final link = 'https://servicepay.ng/track?code=$trk';
+          final link = 'https://servicepay.ng/#/track/${Uri.encodeComponent(trk)}';
           Clipboard.setData(ClipboardData(text: link));
           _snack('Tracking link copied: $link');
         },
-        child: const Text('Share'),
+        child: const Text('Share Tracking Link'),
       ),
     ];
   }
 
-  Future<void> _printOrDownloadReceipt(String orderId, String trk, {required bool pdf}) async {
+  Future<void> _receiptAction(String orderId, String trk, {required String mode}) async {
     try {
-      final Uint8List bytes = await _api.getDocumentPdfBytes(orderId, waybill: false, format: _paperSize);
-      if (pdf) {
-        await downloadCustomerDeliveryPdf(bytes, 'receipt-$trk-$_paperSize.pdf');
-        _snack('Receipt PDF ready ($trk)');
+      final safeTrk = trk.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final fileName = 'servicepay-receipt-$safeTrk-$_paperSize.pdf';
+      if (mode == 'share') {
+        final Uint8List bytes = await _api.getDocumentPdfBytes(orderId, waybill: false, format: _paperSize);
+        final msg = await shareCustomerDeliveryPdf(
+          bytes,
+          fileName,
+          title: 'ServicePay Delivery Receipt - $trk',
+          text: 'ServicePay Delivery Receipt for tracking $trk',
+        );
+        _snack(msg);
+      } else if (mode == 'pdf') {
+        final Uint8List bytes = await _api.getDocumentPdfBytes(orderId, waybill: false, format: _paperSize);
+        final msg = await downloadCustomerDeliveryPdf(bytes, fileName);
+        _snack(msg);
       } else {
         final String html = await _api.getDocumentHtml(orderId, waybill: false, format: _paperSize);
-        await printCustomerDeliveryDocument(pdfBytes: bytes, htmlContent: html, jobName: 'Receipt-$trk');
+        final Uint8List bytes = await _api.getDocumentPdfBytes(orderId, waybill: false, format: _paperSize);
+        final msg = await printCustomerDeliveryDocument(pdfBytes: bytes, htmlContent: html, jobName: 'ServicePay-Receipt-$safeTrk');
+        _snack(msg);
       }
     } catch (e) {
-      _snack(e.toString(), error: true);
+      final raw = e.toString();
+      final msg = raw.toLowerCase().contains('timeout')
+          ? 'Receipt request timed out on this connection. Please tap again to retry.'
+          : raw;
+      _snack(msg, error: true);
     }
   }
 

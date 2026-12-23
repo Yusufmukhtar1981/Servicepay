@@ -12,6 +12,8 @@ import 'rider_withdrawal_screen.dart';
 import 'rider_transaction_pin_screen.dart';
 import 'rider_delivery_alert_service.dart';
 import 'rider_auth_session.dart';
+import 'rider_dashboard_home_screen.dart';
+import 'rider_earnings_performance_screen.dart';
 import '../logistics/logistics_operations_screens.dart';
 import '../logistics/logistics_api.dart';
 
@@ -300,9 +302,12 @@ class _RiderMainNavigationState extends State<RiderMainNavigation> {
     super.initState();
 
     pages = <Widget>[
-      KekeDriverScreen(),
+      RiderDashboardHomeScreen(
+        onOpenAssignedOrders: () => setState(() => currentIndex = 1),
+        onOpenEarningsTab: () => setState(() => currentIndex = 2),
+      ),
       RiderDeliveriesScreen(),
-      RiderEarningsScreen(),
+      const RiderEarningsPerformanceScreen(),
       RiderInterstateDeliveriesScreen(
         api: LogisticsApi(tokenLoader: RiderApi.getToken),
       ),
@@ -530,12 +535,12 @@ class _RiderMainNavigationState extends State<RiderMainNavigation> {
         destinations: const <NavigationDestination>[
           NavigationDestination(
             icon: Icon(
-              Icons.electric_rickshaw_outlined,
+              Icons.dashboard_outlined,
             ),
             selectedIcon: Icon(
-              Icons.electric_rickshaw_rounded,
+              Icons.dashboard_rounded,
             ),
-            label: 'Keke',
+            label: 'Dashboard',
           ),
           NavigationDestination(
             icon: Icon(
