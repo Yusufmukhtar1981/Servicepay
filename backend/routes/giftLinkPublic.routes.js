@@ -200,6 +200,8 @@ const CLAIM_CLIENT_JS = `(function () {
       var state = (byId('regState').value || '').trim();
       var localGovernment = (byId('regLga').value || '').trim();
       var acceptTerms = byId('regTerms').checked;
+      var pin = byId('regPin').value || '';
+      var confirmPin = byId('regConfirmPin').value || '';
 
       if (fullName.length < 2) {
         showAlert('Please enter your full name.', false);
@@ -221,6 +223,14 @@ const CLAIM_CLIENT_JS = `(function () {
         showAlert('Your 6-digit passcodes do not match.', false);
         return;
       }
+      if (!/^\\d{4}$/.test(pin)) {
+        showAlert('Please create a 4-digit numeric Transaction PIN.', false);
+        return;
+      }
+      if (pin !== confirmPin) {
+        showAlert('Your Transaction PINs do not match.', false);
+        return;
+      }
       if (!state || !localGovernment) {
         showAlert('Please enter your State and Local Government Area.', false);
         return;
@@ -240,7 +250,9 @@ const CLAIM_CLIENT_JS = `(function () {
           password: password,
           confirmPassword: confirmPassword,
           passcode: password,
-          registrationMode: 'PASSCODE_V1',
+          registrationMode: 'PASSCODE_V2',
+          transactionPin: pin,
+          confirmTransactionPin: confirmPin,
           state: state,
           lga: localGovernment,
           localGovernment: localGovernment,
@@ -545,10 +557,14 @@ function renderGiftHtml({ gift, token, notFoundMessage }) {
                 <input id="regLga" required placeholder="e.g. Nassarawa" />
               </div>
             </div>
-            <label for="regPassword">Create 6-Digit Account Passcode</label>
+            <label for="regPassword">Password / Passcode (6 digits)</label>
             <input id="regPassword" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" required placeholder="6-digit numeric passcode" />
-            <label for="regConfirmPassword">Confirm 6-Digit Passcode</label>
+            <label for="regConfirmPassword">Confirm Password / Passcode</label>
             <input id="regConfirmPassword" type="password" inputmode="numeric" maxlength="6" autocomplete="new-password" required placeholder="Re-enter 6-digit passcode" />
+            <label for="regPin">Transaction PIN (4 digits)</label>
+            <input id="regPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" required placeholder="4-digit PIN for payments" />
+            <label for="regConfirmPin">Confirm Transaction PIN</label>
+            <input id="regConfirmPin" type="password" inputmode="numeric" maxlength="4" autocomplete="off" required placeholder="Re-enter 4-digit PIN" />
             <label class="terms-row">
               <input id="regTerms" type="checkbox" checked />
               <span>I accept the ServicePay Terms of Service and Privacy Policy and want to claim Gift ${reference}.</span>
@@ -594,16 +610,56 @@ function renderGiftHtml({ gift, token, notFoundMessage }) {
     </div>
     <div class="foot">Protected by ServicePay Atomic Wallet Ledger</div>
   </div>
-  <script src="/gift/claim.js?v=2" defer></script>
+  <script src="/gift/claim.js?v=3" defer></script>
 </body>
 </html>`;
 }
+
+// External script because the page CSP blocks inline scripts.
+const PASSWORD_TOGGLE_JS = `
+(function () {
+  var EYE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>';
+  function icon(hidden) { return EYE + (hidden ? '<path d="M4 20L20 4"/>' : '') + '</svg>'; }
+  function enhance(input) {
+    if (input.getAttribute('data-eye')) return;
+    input.setAttribute('data-eye', '1');
+    var style = window.getComputedStyle(input);
+    var wrap = document.createElement('span');
+    wrap.style.display = 'block';
+    wrap.style.position = 'relative';
+    wrap.style.marginTop = style.marginTop;
+    wrap.style.marginBottom = style.marginBottom;
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    input.style.margin = '0';
+    input.style.width = '100%';
+    input.style.paddingRight = '46px';
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.style.cssText = 'position:absolute;right:0;top:0;bottom:0;width:44px;margin:0;padding:0;border:0;background:transparent;color:#0B6E4F;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:none;';
+    function paint() {
+      var hidden = input.type === 'password';
+      button.innerHTML = icon(hidden);
+      button.setAttribute('aria-label', hidden ? 'Show password' : 'Hide password');
+    }
+    button.addEventListener('click', function () {
+      input.type = input.type === 'password' ? 'text' : 'password';
+      paint();
+    });
+    paint();
+    wrap.appendChild(button);
+  }
+  function scan() { Array.prototype.forEach.call(document.querySelectorAll('input[type=password]'), enhance); }
+  scan();
+  new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+})();
+`;
 
 // Serve external same-origin JS so strict Helmet CSP (script-src 'self'; script-src-attr 'none') allows all interactions
 router.get("/claim.js", (req, res) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
   res.setHeader("Content-Type", "application/javascript; charset=utf-8");
-  return res.status(200).send(CLAIM_CLIENT_JS);
+  return res.status(200).send(CLAIM_CLIENT_JS + PASSWORD_TOGGLE_JS);
 });
 
 router.get("/:token", async (req, res) => {

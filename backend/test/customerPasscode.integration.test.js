@@ -15,6 +15,7 @@ const form = { fullName: "Passcode Fixture", phone: "08098880001",
   email: "passcode@fixture.invalid", state: "Lagos", lga: "Ikeja",
   password: "001234", confirmPassword: "001234", registrationMode: "PASSCODE_V1", acceptTerms: true };
 async function post(route, body, token, method = "POST") {
+  require("../middleware/registrationRateLimit.middleware")._resetForTests();
   const response = await fetch(base + route, { method, headers: {
     "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {})
   }, body: JSON.stringify(body) });

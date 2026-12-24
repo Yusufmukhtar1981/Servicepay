@@ -213,7 +213,7 @@ describe("ServicePay Cash Gift Upgrade — OTP-Free Claiming, Bulk Campaigns, Co
     assert.ok(html.includes('id="tabRegister"'));
     assert.ok(html.includes('id="registerForm"'));
     assert.ok(html.includes('id="confirmClaimSection"'));
-    assert.ok(html.includes('<script src="/gift/claim.js?v=2" defer></script>'));
+    assert.ok(html.includes('<script src="/gift/claim.js?v=3" defer></script>'));
     assert.ok(!html.includes("onclick="), "Must remain CSP-compliant with no inline onclick");
     assert.ok(!html.includes("otpSection"), "6-digit OTP section must be completely removed");
     assert.ok(!html.includes("request-otp"), "HTML must not reference OTP request endpoint");

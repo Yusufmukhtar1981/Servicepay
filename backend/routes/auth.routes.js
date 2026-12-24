@@ -25,6 +25,7 @@ const {
 const {
   referralValidationRateLimit,
 } = require("../middleware/referralValidationRateLimit.middleware");
+const { registrationRateLimit } = require("../middleware/registrationRateLimit.middleware");
 const { passwordRecoveryRateLimit } = require("../middleware/passwordRecoveryRateLimit.middleware");
 
 const router = express.Router();
@@ -70,6 +71,7 @@ const profilePhotoUpload = multer({
 
 router.post(
   "/register",
+  registrationRateLimit,
   registerUser
 );
 

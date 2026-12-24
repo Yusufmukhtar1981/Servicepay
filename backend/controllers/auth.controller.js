@@ -691,7 +691,11 @@ exports.registerUser = async (
   // Applied only when creating a NEW account.
   // Existing customers are unaffected.
   {
-    const passcodeRegistration = req.body.registrationMode === "PASSCODE_V1" ||
+    // PASSCODE_V2 clients collect the transaction PIN. Older installed apps do
+    // not, and set it up after sign-up.
+    const pinRequired = req.body.registrationMode === "PASSCODE_V2";
+    const passcodeRegistration = pinRequired ||
+      req.body.registrationMode === "PASSCODE_V1" ||
       Object.prototype.hasOwnProperty.call(req.body, "confirmPassword") ||
       validateCustomerPasscode(req.body.password).valid;
     const passwordCheck = passcodeRegistration
@@ -723,6 +727,15 @@ exports.registerUser = async (
       req.body.transactionPIN || req.body.pin;
     const registrationPinConfirmation = req.body.confirmTransactionPin ||
       req.body.confirmPin;
+
+    if (pinRequired && (registrationPin === undefined ||
+        registrationPin === null || String(registrationPin).trim() === '')) {
+      return res.status(400).json({
+        success: false,
+        message: "Create a 4-digit Transaction PIN.",
+        code: "TRANSACTION_PIN_REQUIRED",
+      });
+    }
 
     if (registrationPin !== undefined &&
         registrationPin !== null &&
@@ -1033,10 +1046,8 @@ fullName: cleanFullName,
       await registrationSession.endSession();
       registrationSession = null;
     }
-    console.error(
-      "Register error:",
-      error
-    );
+    // Database errors can echo submitted values, so log only the error type.
+    console.error("Register error:", { name: error?.name, code: error?.code });
 
     if (error?.code === 11000) {
       return res.status(400).json({
@@ -1079,7 +1090,6 @@ fullName: cleanFullName,
       success: false,
       message:
         "Unable to create account.",
-      error: error.message,
     });
   }
 };
