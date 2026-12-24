@@ -44,9 +44,8 @@ void main() {
     const files = <String>[
       'create_state_manager_screen.dart',
       'create_agent_screen.dart',
-      'create_customer_screen.dart',
+      'aggregator/onboarding_api.dart',
       'management_users_screen.dart',
-      'my_customers_screen.dart',
       'role_dashboard_screen.dart',
     ];
 
@@ -107,13 +106,16 @@ void main() {
     ));
     await tester.pump();
 
+    expect(find.text('Onboard New Customer'), findsOneWidget);
     final Finder customersAction = find.text('My Customers');
     expect(customersAction, findsOneWidget);
+    await tester.ensureVisible(customersAction);
+    await tester.pumpAndSettle();
     await tester.tap(customersAction);
     await tester.pumpAndSettle();
     expect(find.byType(MyCustomersScreen), findsOneWidget);
 
-    await tester.tap(find.text('Create Customer'));
+    await tester.tap(find.text('Onboard New Customer').last);
     await tester.pumpAndSettle();
     expect(find.byType(CreateCustomerScreen), findsOneWidget);
   });

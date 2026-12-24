@@ -1,397 +1,272 @@
-import 'dart:async';
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
-import 'create_customer_screen.dart';
-import 'services/session_store.dart';
+import 'aggregator/onboarding_api.dart';
+import 'aggregator/onboarding_widgets.dart';
 
+/// An Aggregator's own customers and onboarding history.
 class MyCustomersScreen extends StatefulWidget {
-  const MyCustomersScreen({super.key});
+  const MyCustomersScreen({super.key, this.initialTab = 0, this.api});
+  final int initialTab;
+  final OnboardingApi? api;
 
   @override
   State<MyCustomersScreen> createState() => _MyCustomersScreenState();
 }
 
 class _MyCustomersScreenState extends State<MyCustomersScreen> {
-  static const String baseUrl = 'https://api.servicepay.ng/api';
-
-  static const Color primaryGreen = Color(0xFF08783E);
-
-  final TextEditingController searchController = TextEditingController();
-
-  bool isLoading = true;
-  String errorMessage = '';
-  List<Map<String, dynamic>> customers = [];
+  late final OnboardingApi api = widget.api ?? OnboardingApi();
+  final TextEditingController search = TextEditingController();
+  String activity = '';
+  DateTimeRange? range;
+  int page = 1;
+  int total = 0;
+  bool loading = true;
+  String error = '';
+  String activationUrl = '';
+  List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
+  late int tab = widget.initialTab;
+  int _request = 0;
 
   @override
   void initState() {
     super.initState();
-    loadCustomers();
+    load();
   }
 
   @override
   void dispose() {
-    searchController.dispose();
+    search.dispose();
     super.dispose();
   }
 
-  Future<String?> getToken() async {
-    return SessionStore.readToken();
-  }
+  String _day(DateTime value) => value.toIso8601String().substring(0, 10);
 
-  Future<void> loadCustomers() async {
+  Future<void> load({int to = 1}) async {
+    final int request = ++_request;
     setState(() {
-      isLoading = true;
-      errorMessage = '';
+      loading = true;
+      error = '';
+      page = to;
     });
-
     try {
-      final token = await getToken();
-
-      if (token == null) {
-        throw Exception(
-          'Please sign in again.',
-        );
-      }
-
-      final String search = searchController.text.trim();
-
-      final Uri uri = Uri.parse(
-        '$baseUrl/management/customers',
-      ).replace(
-        queryParameters: search.isEmpty ? null : {'search': search},
-      );
-
-      final response = await http.get(
-        uri,
-        headers: {
-          'Accept': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
-      ).timeout(
-        const Duration(seconds: 40),
-      );
-
-      final dynamic decoded = jsonDecode(response.body);
-
-      final Map<String, dynamic> result = decoded is Map
-          ? Map<String, dynamic>.from(
-              decoded,
-            )
-          : {};
-
-      if (response.statusCode >= 200 &&
-          response.statusCode < 300 &&
-          result['success'] == true) {
-        final dynamic raw = result['customers'];
-
-        final List<Map<String, dynamic>> loaded = raw is List
-            ? raw
-                .whereType<Map>()
-                .map(
-                  (item) => Map<String, dynamic>.from(item),
-                )
-                .toList()
-            : [];
-
-        if (!mounted) {
-          return;
-        }
-
-        setState(() {
-          customers = loaded;
-          isLoading = false;
-        });
-
-        return;
-      }
-
-      throw Exception(
-        result['message']?.toString() ?? 'Unable to load customers.',
-      );
-    } on TimeoutException {
-      setState(() {
-        isLoading = false;
-        errorMessage = 'The server took too long to respond.';
+      final Map<String, dynamic> result =
+          await api.get(tab == 0 ? 'customers' : 'history', <String, String>{
+        'page': '$to',
+        if (tab == 0 && search.text.trim().isNotEmpty)
+          'search': search.text.trim(),
+        if (tab == 0 && activity.isNotEmpty) 'activity': activity,
+        if (range != null) 'from': _day(range!.start),
+        if (range != null) 'to': _day(range!.end),
       });
-    } catch (error) {
+      if (!mounted || request != _request) return;
       setState(() {
-        isLoading = false;
-        errorMessage = error.toString().replaceFirst(
-              'Exception: ',
-              '',
-            );
+        rows = ((result[tab == 0 ? 'customers' : 'invitations'] as List?) ??
+                <dynamic>[])
+            .map((dynamic item) => Map<String, dynamic>.from(item as Map))
+            .toList();
+        total = (result['total'] as num?)?.toInt() ?? rows.length;
+        activationUrl = result['activationUrl']?.toString() ?? activationUrl;
+        loading = false;
+      });
+    } catch (failure) {
+      if (!mounted || request != _request) return;
+      setState(() {
+        rows = <Map<String, dynamic>>[];
+        total = 0;
+        error = failure.toString();
+        loading = false;
       });
     }
   }
 
-  Future<void> openCreateCustomer() async {
-    final bool? created = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (_) => const CreateCustomerScreen(),
+  Future<void> pickRange() async {
+    final DateTimeRange? picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2024),
+      lastDate: DateTime.now(),
+      initialDateRange: range,
+    );
+    if (picked == null) return;
+    range = picked;
+    load();
+  }
+
+  Future<void> cancel(Map<String, dynamic> row) async {
+    try {
+      await api.post('invitations/${row['id']}/cancel');
+      load(to: page);
+    } catch (failure) {
+      if (mounted) onboardingMessage(context, failure.toString());
+    }
+  }
+
+  String _date(dynamic value) {
+    final DateTime? parsed = DateTime.tryParse(value?.toString() ?? '');
+    return parsed == null ? '' : _day(parsed.toLocal());
+  }
+
+  Widget customerTile(Map<String, dynamic> row) => Card(
+        child: ListTile(
+          title: Text(row['fullName']?.toString() ?? ''),
+          subtitle: Text(
+              '${row['phone'] ?? ''} · ${row['lga'] ?? ''}\nRegistered ${_date(row['createdAt'])} · ${row['successfulTransactions'] ?? 0} successful · ${naira(row['transactionVolume'])}'),
+          isThreeLine: true,
+          trailing: Text(
+            row['activity'] == 'ACTIVE' ? 'Active' : 'Inactive',
+            style: TextStyle(
+              color: row['activity'] == 'ACTIVE'
+                  ? onboardingGreen
+                  : const Color(0xFF667085),
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      );
+
+  Widget invitationTile(Map<String, dynamic> row) {
+    final bool pending = row['status'] == 'PENDING';
+    final String status = <String, String>{
+          'PENDING': 'Waiting for customer',
+          'ACTIVATED': 'Activated',
+          'CANCELLED': 'Cancelled',
+          'EXPIRED': 'Expired',
+        }[row['status']] ??
+        '';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+        child: Column(children: <Widget>[
+          ListTile(
+            title: Text('${row['firstName']} ${row['lastName']}'),
+            subtitle: Text(
+                '${row['phone']} · ${row['lga']}\n$status · ${_date(row['createdAt'])}'),
+            isThreeLine: true,
+          ),
+          if (pending)
+            OverflowBar(alignment: MainAxisAlignment.end, children: <Widget>[
+              TextButton(
+                  onPressed: () => copyText(
+                      context, activationUrl, 'Activation link copied.'),
+                  child: const Text('Copy link')),
+              TextButton(
+                  onPressed: () => shareActivation(
+                      context, row['phone'].toString(), activationUrl),
+                  child: const Text('WhatsApp')),
+              TextButton(
+                  onPressed: () => cancel(row), child: const Text('Cancel')),
+            ]),
+        ]),
       ),
     );
-
-    if (created == true) {
-      await loadCustomers();
-    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final int pages = total == 0 ? 1 : (total / 25).ceil();
     return Scaffold(
       backgroundColor: const Color(0xFFF7F9FB),
       appBar: AppBar(
         title: const Text('My Customers'),
-        backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF101828),
-        actions: [
-          IconButton(
-            onPressed: loadCustomers,
-            icon: const Icon(
-              Icons.refresh_rounded,
-            ),
-          ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: openCreateCustomer,
-        backgroundColor: primaryGreen,
+        backgroundColor: onboardingDarkGreen,
         foregroundColor: Colors.white,
-        icon: const Icon(
-          Icons.person_add_rounded,
-        ),
-        label: const Text(
-          'Create Customer',
-        ),
       ),
-      body: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: TextField(
-                controller: searchController,
-                onSubmitted: (_) => loadCustomers(),
-                decoration: InputDecoration(
-                  hintText: 'Search name, phone or email',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: IconButton(
-                    onPressed: loadCustomers,
-                    icon: const Icon(
-                      Icons.arrow_forward,
-                    ),
-                  ),
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(
-                      16,
-                    ),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: <Widget>[
+          OnboardNewCustomerButton(onDone: load),
+          const SizedBox(height: 12),
+          SegmentedButton<int>(
+            segments: const <ButtonSegment<int>>[
+              ButtonSegment<int>(value: 0, label: Text('Customers')),
+              ButtonSegment<int>(value: 1, label: Text('Onboarding History')),
+            ],
+            selected: <int>{tab},
+            onSelectionChanged: (Set<int> value) {
+              tab = value.first;
+              load();
+            },
+          ),
+          const SizedBox(height: 12),
+          if (tab == 0) ...<Widget>[
+            TextField(
+              controller: search,
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => load(),
+              decoration: InputDecoration(
+                labelText: 'Search name or phone',
+                border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                    tooltip: 'Search',
+                    onPressed: load,
+                    icon: const Icon(Icons.search_rounded)),
               ),
             ),
-            Expanded(
-              child: Builder(
-                builder: (context) {
-                  if (isLoading) {
-                    return const Center(
-                      child: CircularProgressIndicator(),
-                    );
-                  }
-
-                  if (errorMessage.isNotEmpty) {
-                    return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(
-                          24,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              errorMessage,
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(
-                              height: 14,
-                            ),
-                            FilledButton(
-                              onPressed: loadCustomers,
-                              child: const Text(
-                                'Try Again',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  }
-
-                  if (customers.isEmpty) {
-                    return Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.groups_outlined,
-                            size: 65,
-                            color: primaryGreen,
-                          ),
-                          const SizedBox(
-                            height: 12,
-                          ),
-                          const Text(
-                            'No customers yet',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(
-                            height: 8,
-                          ),
-                          const Text(
-                            'Create your first customer.',
-                          ),
-                          const SizedBox(
-                            height: 18,
-                          ),
-                          FilledButton.icon(
-                            onPressed: openCreateCustomer,
-                            icon: const Icon(
-                              Icons.person_add,
-                            ),
-                            label: const Text(
-                              'Create Customer',
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-
-                  return RefreshIndicator(
-                    onRefresh: loadCustomers,
-                    child: ListView.separated(
-                      padding: const EdgeInsets.fromLTRB(
-                        16,
-                        0,
-                        16,
-                        100,
-                      ),
-                      itemCount: customers.length,
-                      separatorBuilder: (_, __) => const SizedBox(
-                        height: 10,
-                      ),
-                      itemBuilder: (context, index) {
-                        final customer = customers[index];
-
-                        final String name =
-                            customer['fullName']?.toString() ?? 'Customer';
-
-                        final String phone =
-                            customer['phone']?.toString() ?? '';
-
-                        final String email =
-                            customer['email']?.toString() ?? '';
-
-                        final String status =
-                            customer['status']?.toString() ?? 'ACTIVE';
-
-                        return Container(
-                          padding: const EdgeInsets.all(
-                            15,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: const Color(
-                                0xFFE4E7EC,
-                              ),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              CircleAvatar(
-                                radius: 24,
-                                backgroundColor: const Color(
-                                  0xFFEAF7F0,
-                                ),
-                                child: Text(
-                                  name.isEmpty ? 'C' : name[0].toUpperCase(),
-                                  style: const TextStyle(
-                                    color: primaryGreen,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(
-                                width: 12,
-                              ),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      name,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 15,
-                                      ),
-                                    ),
-                                    const SizedBox(
-                                      height: 4,
-                                    ),
-                                    Text(phone),
-                                    if (email.isNotEmpty)
-                                      Text(
-                                        email,
-                                        style: const TextStyle(
-                                          color: Colors.grey,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(
-                                    0xFFEAF7F0,
-                                  ),
-                                  borderRadius: BorderRadius.circular(
-                                    20,
-                                  ),
-                                ),
-                                child: Text(
-                                  status,
-                                  style: const TextStyle(
-                                    color: primaryGreen,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  );
-                },
-              ),
-            ),
+            const SizedBox(height: 8),
           ],
-        ),
+          Wrap(spacing: 8, runSpacing: 6, children: <Widget>[
+            if (tab == 0)
+              for (final MapEntry<String, String> option
+                  in const <String, String>{
+                'All': '',
+                'Active': 'ACTIVE',
+                'Inactive': 'INACTIVE'
+              }.entries)
+                ChoiceChip(
+                  label: Text(option.key),
+                  selected: activity == option.value,
+                  onSelected: (_) {
+                    activity = option.value;
+                    load();
+                  },
+                ),
+            ActionChip(
+              avatar: const Icon(Icons.date_range_rounded, size: 18),
+              label: Text(range == null
+                  ? 'Registration date'
+                  : '${_day(range!.start)} to ${_day(range!.end)}'),
+              onPressed: pickRange,
+            ),
+            if (range != null)
+              ActionChip(
+                  label: const Text('Clear date'),
+                  onPressed: () {
+                    range = null;
+                    load();
+                  }),
+          ]),
+          const SizedBox(height: 8),
+          if (loading)
+            const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()))
+          else if (error.isNotEmpty) ...<Widget>[
+            Text(error, textAlign: TextAlign.center),
+            TextButton(
+                onPressed: () => load(to: page), child: const Text('Retry')),
+          ] else if (rows.isEmpty)
+            const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text('Nothing to show yet.',
+                    textAlign: TextAlign.center))
+          else
+            for (final Map<String, dynamic> row in rows)
+              tab == 0 ? customerTile(row) : invitationTile(row),
+          if (!loading && pages > 1)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                IconButton(
+                    tooltip: 'Previous page',
+                    onPressed: page > 1 ? () => load(to: page - 1) : null,
+                    icon: const Icon(Icons.chevron_left)),
+                Text('Page $page of $pages'),
+                IconButton(
+                    tooltip: 'Next page',
+                    onPressed: page < pages ? () => load(to: page + 1) : null,
+                    icon: const Icon(Icons.chevron_right)),
+              ],
+            ),
+        ],
       ),
     );
   }

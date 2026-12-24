@@ -1,433 +1,218 @@
-import 'dart:async';
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
+import 'package:flutter/services.dart';
 
-import 'services/session_store.dart';
+import 'aggregator/onboarding_api.dart';
+import 'aggregator/onboarding_widgets.dart';
+import 'data/nigeria_state_lgas.dart';
 
+/// Aggregator onboarding form. It collects contact details only: the customer
+/// verifies their phone and creates their own passcode and PIN.
 class CreateCustomerScreen extends StatefulWidget {
-  const CreateCustomerScreen({super.key});
+  const CreateCustomerScreen({super.key, this.api});
+  final OnboardingApi? api;
 
   @override
   State<CreateCustomerScreen> createState() => _CreateCustomerScreenState();
 }
 
 class _CreateCustomerScreenState extends State<CreateCustomerScreen> {
-  static const String baseUrl = 'https://api.servicepay.ng/api';
-
-  static const Color primaryGreen = Color(0xFF08783E);
-
+  late final OnboardingApi api = widget.api ?? OnboardingApi();
   final GlobalKey<FormState> formKey = GlobalKey<FormState>();
-
-  final TextEditingController fullNameController = TextEditingController();
-
-  final TextEditingController phoneController = TextEditingController();
-
-  final TextEditingController emailController = TextEditingController();
-
-  final TextEditingController lgaController = TextEditingController();
-
-  final TextEditingController passwordController = TextEditingController();
-
-  bool isSaving = false;
-  bool hidePassword = true;
+  final TextEditingController firstName = TextEditingController();
+  final TextEditingController lastName = TextEditingController();
+  final TextEditingController phone = TextEditingController();
+  final TextEditingController email = TextEditingController();
+  String? state;
+  String? lga;
+  bool saving = false;
+  String? activationUrl;
 
   @override
   void dispose() {
-    fullNameController.dispose();
-    phoneController.dispose();
-    emailController.dispose();
-    lgaController.dispose();
-    passwordController.dispose();
+    firstName.dispose();
+    lastName.dispose();
+    phone.dispose();
+    email.dispose();
     super.dispose();
   }
 
-  Future<String?> getSavedToken() async {
-    return SessionStore.readToken();
-  }
-
-  void showMessage(
-    String message, {
-    bool isError = true,
-  }) {
-    if (!mounted) {
-      return;
-    }
-
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          backgroundColor: isError ? const Color(0xFFB42318) : primaryGreen,
-          content: Text(message),
-        ),
-      );
-  }
-
-  String? validateRequired(
-    String? value,
-    String fieldName,
-  ) {
-    if (value == null || value.trim().isEmpty) {
-      return '$fieldName is required.';
-    }
-
-    return null;
-  }
-
-  String? validatePhone(String? value) {
-    final String phone = (value ?? '').trim();
-
-    if (phone.isEmpty) {
-      return 'Phone number is required.';
-    }
-
-    if (!RegExp(r'^\d{11}$').hasMatch(phone)) {
-      return 'Enter a valid 11-digit phone number.';
-    }
-
-    return null;
-  }
-
-  String? validateEmail(String? value) {
-    final String email = (value ?? '').trim();
-
-    if (email.isEmpty) {
-      return null;
-    }
-
-    final bool validEmail = RegExp(
-      r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
-    ).hasMatch(email);
-
-    if (!validEmail) {
-      return 'Enter a valid email address.';
-    }
-
-    return null;
-  }
-
-  String? validatePassword(String? value) {
-    final String password = value ?? '';
-
-    if (password.isEmpty) {
-      return 'Temporary password is required.';
-    }
-
-    if (password.length < 6) {
-      return 'Password must be at least 6 characters.';
-    }
-
-    return null;
-  }
-
-  Future<void> createCustomer() async {
-    if (isSaving) {
-      return;
-    }
-
-    final FormState? form = formKey.currentState;
-
-    if (form == null || !form.validate()) {
-      return;
-    }
-
+  Future<void> submit() async {
+    // Every field is validated, including ones scrolled off screen.
+    if (saving || !formKey.currentState!.validate()) return;
     FocusScope.of(context).unfocus();
-
-    setState(() {
-      isSaving = true;
-    });
-
+    setState(() => saving = true);
     try {
-      final String? token = await getSavedToken();
-
-      if (token == null || token.isEmpty) {
-        throw Exception(
-          'Your login session has expired. Please sign in again.',
-        );
-      }
-
-      final http.Response response = await http
-          .post(
-            Uri.parse(
-              '$baseUrl/management/customers',
-            ),
-            headers: {
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-            body: jsonEncode({
-              'fullName': fullNameController.text.trim(),
-              'phone': phoneController.text.trim(),
-              'email': emailController.text.trim(),
-              'lga': lgaController.text.trim(),
-              'password': passwordController.text,
-            }),
-          )
-          .timeout(
-            const Duration(seconds: 45),
-          );
-
-      dynamic decoded;
-
-      try {
-        decoded = jsonDecode(response.body);
-      } catch (_) {
-        decoded = null;
-      }
-
-      final Map<String, dynamic> result = decoded is Map
-          ? Map<String, dynamic>.from(
-              decoded,
-            )
-          : <String, dynamic>{};
-
-      final String message =
-          result['message']?.toString().trim() ?? 'Unable to create Customer.';
-
-      if (response.statusCode >= 200 &&
-          response.statusCode < 300 &&
-          result['success'] == true) {
-        showMessage(
-          message,
-          isError: false,
-        );
-
-        await Future<void>.delayed(
-          const Duration(milliseconds: 700),
-        );
-
-        if (!mounted) {
-          return;
-        }
-
-        Navigator.of(context).pop(true);
-        return;
-      }
-
-      throw Exception(message);
-    } on TimeoutException {
-      showMessage(
-        'The server took too long to respond. Please try again.',
-      );
-    } catch (error) {
-      showMessage(
-        error.toString().replaceFirst(
-              'Exception: ',
-              '',
-            ),
-      );
-    } finally {
+      final Map<String, dynamic> result =
+          await api.post('invitations', <String, dynamic>{
+        'firstName': firstName.text.trim(),
+        'lastName': lastName.text.trim(),
+        'phone': phone.text.trim(),
+        'email': email.text.trim(),
+        'state': state,
+        'lga': lga,
+      });
       if (mounted) {
-        setState(() {
-          isSaving = false;
-        });
+        setState(() => activationUrl = result['activationUrl']?.toString());
       }
+    } catch (failure) {
+      if (mounted) onboardingMessage(context, failure.toString());
+    } finally {
+      if (mounted) setState(() => saving = false);
     }
   }
 
-  InputDecoration fieldDecoration({
-    required String label,
-    required IconData icon,
-    String? hint,
-    Widget? suffixIcon,
-  }) {
-    return InputDecoration(
-      labelText: label,
-      hintText: hint,
-      prefixIcon: Icon(
-        icon,
-        color: primaryGreen,
-      ),
-      suffixIcon: suffixIcon,
-      filled: true,
-      fillColor: Colors.white,
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(
-          color: Color(0xFFE4E7EC),
+  String? required(String? value, String label) =>
+      value == null || value.trim().isEmpty ? '$label is required.' : null;
+
+  InputDecoration decoration(String label) => InputDecoration(
+        labelText: label,
+        filled: true,
+        fillColor: Colors.white,
+        border: const OutlineInputBorder(),
+        focusedBorder: const OutlineInputBorder(
+            borderSide: BorderSide(color: onboardingGreen, width: 1.7)),
+      );
+
+  Widget field(TextEditingController controller, String label,
+          {TextInputType? keyboard,
+          List<TextInputFormatter>? formatters,
+          String? Function(String?)? validator}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: TextFormField(
+          controller: controller,
+          keyboardType: keyboard,
+          inputFormatters: formatters,
+          textCapitalization: keyboard == null
+              ? TextCapitalization.words
+              : TextCapitalization.none,
+          decoration: decoration(label),
+          validator: validator ?? (String? v) => required(v, label),
         ),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
-        borderSide: const BorderSide(
-          color: primaryGreen,
-          width: 1.7,
-        ),
-      ),
-    );
-  }
+      );
+
+  Widget done(String url) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const Icon(Icons.mark_email_read_rounded,
+              color: onboardingGreen, size: 56),
+          const SizedBox(height: 12),
+          const Text('Invitation saved',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 10),
+          Text(
+              'Ask ${firstName.text.trim()} to open the activation page on their phone. They enter the SMS code and create their own passcode and PIN. Never ask for them.',
+              textAlign: TextAlign.center),
+          const SizedBox(height: 14),
+          SelectableText(url, textAlign: TextAlign.center),
+          const SizedBox(height: 14),
+          FilledButton(
+              style:
+                  FilledButton.styleFrom(backgroundColor: onboardingGreen),
+              onPressed: () =>
+                  shareActivation(context, phone.text.trim(), url),
+              child: const Text('Send link on WhatsApp')),
+          OutlinedButton(
+              onPressed: () =>
+                  copyText(context, url, 'Activation link copied.'),
+              child: const Text('Copy link')),
+          TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Done')),
+        ],
+      );
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF7F9FB),
       appBar: AppBar(
-        title: const Text(
-          'Create Customer',
-        ),
-        backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF101828),
+        title: const Text('Onboard New Customer'),
+        backgroundColor: onboardingDarkGreen,
+        foregroundColor: Colors.white,
       ),
       body: SafeArea(
-        child: Form(
-          key: formKey,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(
-              17,
-              18,
-              17,
-              35,
-            ),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [
-                      Color(0xFF004E2C),
-                      primaryGreen,
-                      Color(0xFF12A85B),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(18),
+          child: activationUrl != null
+              ? done(activationUrl!)
+              : Form(
+                  key: formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Image.asset('assets/image/servicepay_logo.png',
+                          height: 56, semanticLabel: 'ServicePay logo'),
+                      const SizedBox(height: 16),
+                      field(firstName, 'First Name'),
+                      field(lastName, 'Last Name'),
+                      field(
+                        phone,
+                        'Phone Number',
+                        keyboard: TextInputType.phone,
+                        formatters: <TextInputFormatter>[
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(11),
+                        ],
+                        validator: (String? v) =>
+                            RegExp(r'^0[789]\d{9}$').hasMatch(v ?? '')
+                                ? null
+                                : 'Enter a valid 11-digit phone number.',
+                      ),
+                      field(
+                        email,
+                        'Email Address (optional)',
+                        keyboard: TextInputType.emailAddress,
+                        validator: (String? v) => (v ?? '').trim().isEmpty ||
+                                RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                                    .hasMatch(v!.trim())
+                            ? null
+                            : 'Enter a valid email address.',
+                      ),
+                      DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        value: state,
+                        decoration: decoration('State'),
+                        items: <DropdownMenuItem<String>>[
+                          for (final String name in nigeriaStateLgaData.keys)
+                            DropdownMenuItem<String>(
+                                value: name, child: Text(name)),
+                        ],
+                        onChanged: (String? value) => setState(() {
+                          state = value;
+                          lga = null;
+                        }),
+                        validator: (String? v) => required(v, 'State'),
+                      ),
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<String>(
+                        key: ValueKey<String?>(state),
+                        isExpanded: true,
+                        value: lga,
+                        decoration: decoration('Local Government Area'),
+                        items: <DropdownMenuItem<String>>[
+                          for (final String name
+                              in nigeriaStateLgaData[state] ?? const <String>[])
+                            DropdownMenuItem<String>(
+                                value: name, child: Text(name)),
+                        ],
+                        onChanged: (String? value) =>
+                            setState(() => lga = value),
+                        validator: (String? v) =>
+                            required(v, 'Local Government Area'),
+                      ),
+                      const SizedBox(height: 20),
+                      FilledButton(
+                        style: FilledButton.styleFrom(
+                            backgroundColor: onboardingGreen,
+                            minimumSize: const Size.fromHeight(52)),
+                        onPressed: saving ? null : submit,
+                        child: Text(saving ? 'Saving…' : 'Send invitation'),
+                      ),
                     ],
                   ),
-                  borderRadius: BorderRadius.circular(22),
                 ),
-                child: const Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 25,
-                      backgroundColor: Color(0x26FFFFFF),
-                      child: Icon(
-                        Icons.person_add_alt_1_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
-                    SizedBox(width: 13),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'New Customer',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 18,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                          SizedBox(height: 4),
-                          Text(
-                            'The customer will be linked automatically to your Aggregator account.',
-                            style: TextStyle(
-                              color: Color(0xFFD9F7E6),
-                              fontSize: 12,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 21),
-              TextFormField(
-                controller: fullNameController,
-                textCapitalization: TextCapitalization.words,
-                decoration: fieldDecoration(
-                  label: 'Full Name',
-                  icon: Icons.person_outline,
-                ),
-                validator: (value) => validateRequired(
-                  value,
-                  'Full name',
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: phoneController,
-                keyboardType: TextInputType.phone,
-                maxLength: 11,
-                decoration: fieldDecoration(
-                  label: 'Phone Number',
-                  icon: Icons.phone_outlined,
-                ).copyWith(
-                  counterText: '',
-                ),
-                validator: validatePhone,
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: emailController,
-                keyboardType: TextInputType.emailAddress,
-                decoration: fieldDecoration(
-                  label: 'Email Address (Optional)',
-                  icon: Icons.email_outlined,
-                ),
-                validator: validateEmail,
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: lgaController,
-                textCapitalization: TextCapitalization.words,
-                decoration: fieldDecoration(
-                  label: 'LGA (Optional)',
-                  icon: Icons.map_outlined,
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: passwordController,
-                obscureText: hidePassword,
-                decoration: fieldDecoration(
-                  label: 'Temporary Password',
-                  icon: Icons.lock_outline,
-                  suffixIcon: IconButton(
-                    onPressed: () {
-                      setState(() {
-                        hidePassword = !hidePassword;
-                      });
-                    },
-                    icon: Icon(
-                      hidePassword
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                    ),
-                  ),
-                ),
-                validator: validatePassword,
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                height: 55,
-                child: FilledButton.icon(
-                  onPressed: isSaving ? null : createCustomer,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: primaryGreen,
-                  ),
-                  icon: isSaving
-                      ? const SizedBox(
-                          width: 21,
-                          height: 21,
-                          child: CircularProgressIndicator(
-                            color: Colors.white,
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : const Icon(
-                          Icons.person_add_rounded,
-                        ),
-                  label: Text(
-                    isSaving ? 'Creating Customer...' : 'Create Customer',
-                  ),
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );

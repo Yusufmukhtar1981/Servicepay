@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'services/session_store.dart';
 import 'create_state_manager_screen.dart';
 import 'create_agent_screen.dart';
+import 'aggregator/onboarding_widgets.dart';
 import 'my_customers_screen.dart';
 import 'main_navigation.dart';
 import 'profile_screen.dart';
@@ -744,6 +745,10 @@ class _RoleDashboardScreenState extends State<RoleDashboardScreen> {
               ),
             ),
             const SizedBox(height: 20),
+            if (normalizedRole == 'AGENT') ...[
+              const AggregatorOnboardingPanel(),
+              const SizedBox(height: 20),
+            ],
             Container(
               padding: const EdgeInsets.all(21),
               decoration: BoxDecoration(
