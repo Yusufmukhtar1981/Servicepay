@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 
@@ -310,11 +311,11 @@ class SvpManagementScreenState extends State<SvpManagementScreen> {
         context: context,
         builder: (_) => AlertDialog(
                 title: const Text('Reset password'),
-                content: TextField(
+                content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
                     controller: c,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                        labelText: 'Strong temporary password')),
+                    obscureText: hidden,
+                    decoration: (const InputDecoration(
+                        labelText: 'Strong temporary password')).copyWith(suffixIcon: secretToggle))),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(context),
@@ -439,9 +440,9 @@ class _SvpFormState extends State<_SvpForm> {
                       'department'
                     ].map((k) => Padding(
                         padding: const EdgeInsets.only(bottom: 10),
-                        child: TextFormField(
+                        child: SecretVisibility(builder: (hidden, secretToggle) => TextFormField(
                             controller: c[k],
-                            obscureText: k == 'password',
+                            obscureText: k == 'password' && hidden,
                             validator: (v) =>
                                 widget.existing != null && k == 'password'
                                     ? null
@@ -457,7 +458,7 @@ class _SvpFormState extends State<_SvpForm> {
                               'password': 'Temporary Password',
                               'title': 'Position / Title',
                               'department': 'Department',
-                            }[k])))),
+                            }[k]).copyWith(suffixIcon: k == 'password' ? secretToggle : null))))),
                     DropdownButtonFormField<String>(
                         value: scopeType,
                         decoration: const InputDecoration(labelText: 'Scope'),

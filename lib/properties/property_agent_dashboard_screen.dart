@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -326,17 +327,17 @@ class _PropertyAgentDashboardScreenState
                         style: const TextStyle(color: _ink, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 10),
-                      TextField(
+                      SecretVisibility(builder: (hidden, secretToggle) => TextField(
                         controller: pinCtrl,
-                        obscureText: true,
+                        obscureText: hidden,
                         maxLength: 4,
                         keyboardType: TextInputType.number,
                         scrollPadding: const EdgeInsets.only(bottom: 120),
                         style: const TextStyle(color: _ink),
-                        decoration: const InputDecoration(
+                        decoration: (const InputDecoration(
                           labelText: '4-Digit Transaction PIN',
-                        ),
-                      ),
+                        )).copyWith(suffixIcon: secretToggle),
+                      )),
                     ],
                   ),
                 ),

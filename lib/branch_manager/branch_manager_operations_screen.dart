@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import '../services/session_store.dart';
 import 'dart:convert';
 
@@ -914,11 +915,11 @@ class _BranchManagerOperationsScreenState
               controller: email,
               keyboardType: TextInputType.emailAddress,
               decoration: const InputDecoration(labelText: 'Email (optional)')),
-          TextField(
+          SecretVisibility(builder: (hidden, secretToggle) => TextField(
               controller: password,
-              obscureText: true,
+              obscureText: hidden,
               decoration:
-                  const InputDecoration(labelText: 'Temporary password')),
+                  (const InputDecoration(labelText: 'Temporary password')).copyWith(suffixIcon: secretToggle))),
         ]),
         actions: <Widget>[
           TextButton(

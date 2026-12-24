@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -948,12 +949,12 @@ class _RiderShipmentCard extends StatelessWidget {
         context: context,
         builder: (ctx) => AlertDialog(
                 title: const Text('Receiver OTP'),
-                content: TextField(
+                content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
                     controller: otp,
                     keyboardType: TextInputType.number,
-                    obscureText: true,
+                    obscureText: hidden,
                     decoration:
-                        const InputDecoration(labelText: 'Enter receiver OTP')),
+                        (const InputDecoration(labelText: 'Enter receiver OTP')).copyWith(suffixIcon: secretToggle))),
                 actions: <Widget>[
                   TextButton(
                       onPressed: () => Navigator.pop(ctx),

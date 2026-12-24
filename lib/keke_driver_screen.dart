@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -2033,7 +2034,7 @@ class _KekeDriverScreenState
 
           if (status ==
               'DRIVER_ARRIVED') ...<Widget>[
-            TextField(
+            SecretVisibility(builder: (hidden, secretToggle) => TextField(
               controller:
                   otpController,
               keyboardType:
@@ -2041,9 +2042,9 @@ class _KekeDriverScreenState
               maxLength:
                   4,
               obscureText:
-                  true,
+                  hidden,
               decoration:
-                  const InputDecoration(
+                  (const InputDecoration(
                 labelText:
                     'Ride OTP',
                 hintText:
@@ -2056,8 +2057,8 @@ class _KekeDriverScreenState
                     OutlineInputBorder(),
                 counterText:
                     '',
-              ),
-            ),
+              )).copyWith(suffixIcon: secretToggle),
+            )),
 
             const SizedBox(
               height:

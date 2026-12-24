@@ -22,6 +22,8 @@ Map<String, dynamic> buildRegistrationPayload({
   required String confirmPassword,
   required String state,
   required String lga,
+  required String transactionPin,
+  required String confirmTransactionPin,
   String? referralCode,
 }) =>
     <String, dynamic>{
@@ -30,7 +32,9 @@ Map<String, dynamic> buildRegistrationPayload({
       'email': email,
       'password': password,
       'confirmPassword': confirmPassword,
-      'registrationMode': 'PASSCODE_V1',
+      'registrationMode': 'PASSCODE_V2',
+      'transactionPin': transactionPin,
+      'confirmTransactionPin': confirmTransactionPin,
       'state': state,
       'lga': lga,
       'acceptTerms': true,
@@ -68,6 +72,8 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
 
   final passwordController = TextEditingController();
   final confirmPasswordController = TextEditingController();
+  final pinController = TextEditingController();
+  final confirmPinController = TextEditingController();
 
   bool loading = false;
   late final http.Client _client;
@@ -972,6 +978,8 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
       lgaController,
       passwordController,
       confirmPasswordController,
+      pinController,
+      confirmPinController,
     ]) {
       c.dispose();
     }
@@ -1028,6 +1036,8 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
           email: emailController.text.trim().toLowerCase(),
           password: passwordController.text,
           confirmPassword: confirmPasswordController.text,
+          transactionPin: pinController.text,
+          confirmTransactionPin: confirmPinController.text,
           state: stateController.text.trim(),
           lga: lgaController.text.trim(),
           referralCode: referralCode,
@@ -1058,6 +1068,8 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
         for (final controller in [
           passwordController,
           confirmPasswordController,
+          pinController,
+          confirmPinController,
         ]) {
           controller.clear();
         }
@@ -1072,7 +1084,7 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
             content: const Text(
               'Your ServicePay account has been created successfully. '
               'Sign in with your email or phone number and your passcode. '
-              'Set your separate transaction PIN before making payments.',
+              'Use your 4-digit transaction PIN to approve payments.',
             ),
             actions: [
               TextButton(
@@ -1236,11 +1248,11 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
                   : (value) => setState(() => lgaController.text = value ?? ''),
             ),
           ),
-          // Account passcodes remain separate from the existing transaction PIN.
+          // The account passcode (sign-in) is separate from the transaction PIN.
           SecretTextField(
             key: const Key('reg-password'),
             controller: passwordController,
-            label: 'Passcode (6 digits)',
+            label: 'Password / Passcode',
             secretName: 'passcode',
             toggleKeyName: 'password',
             keyboardType: TextInputType.number,
@@ -1251,13 +1263,38 @@ class _SecureRegistrationScreenState extends State<SecureRegistrationScreen> {
           SecretTextField(
             key: const Key('reg-confirmPassword'),
             controller: confirmPasswordController,
-            label: 'Confirm Passcode',
+            label: 'Confirm Password / Passcode',
             secretName: 'passcode confirmation',
             toggleKeyName: 'confirmPassword',
             keyboardType: TextInputType.number,
             inputFormatters: digits,
             validator: RegistrationValidators.matches(
                 passwordController, 'Passcodes do not match.'),
+            enabled: !loading,
+          ),
+          SecretTextField(
+            key: const Key('reg-pin'),
+            controller: pinController,
+            label: 'Transaction PIN (4 digits)',
+            secretName: 'transaction PIN',
+            toggleKeyName: 'pin',
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            inputFormatters: digits,
+            validator: RegistrationValidators.transactionPin,
+            enabled: !loading,
+          ),
+          SecretTextField(
+            key: const Key('reg-confirmPin'),
+            controller: confirmPinController,
+            label: 'Confirm Transaction PIN',
+            secretName: 'transaction PIN confirmation',
+            toggleKeyName: 'confirmPin',
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            inputFormatters: digits,
+            validator: RegistrationValidators.matches(
+                pinController, 'Transaction PINs do not match.'),
             enabled: !loading,
           ),
           referralSection(),

@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'services/session_store.dart';
 import 'dart:convert';
 
@@ -655,21 +656,21 @@ class _KycScreenState extends State<KycScreen> {
               style: const TextStyle(fontWeight: FontWeight.w800)),
           const SizedBox(height: 8),
           if (!submitted)
-            TextField(
+            SecretVisibility(builder: (hidden, secretToggle) => TextField(
               controller: controller,
               enabled: !_isLocked,
               keyboardType: TextInputType.number,
               maxLength: 11,
-              obscureText: true,
+              obscureText: hidden,
               inputFormatters: <TextInputFormatter>[
                 FilteringTextInputFormatter.digitsOnly,
               ],
-              decoration: InputDecoration(
+              decoration: (InputDecoration(
                 labelText: 'Enter your $type',
                 counterText: '',
                 border: const OutlineInputBorder(),
-              ),
-            ),
+              )).copyWith(suffixIcon: secretToggle),
+            )),
           if (submitted)
             Text('${verified ? 'Verified' : 'Submitted'} •••• $last4',
                 style: TextStyle(color: color, fontWeight: FontWeight.w600)),

@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'package:flutter/material.dart';
 
 import 'trust_api_service.dart';
@@ -214,12 +215,12 @@ class _TrustDealDetailScreenState extends State<TrustDealDetailScreen> {
         context: context,
         builder: (BuildContext c) => AlertDialog(
               title: const Text('Release funds'),
-              content: TextField(
+              content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
                   controller: pin,
-                  obscureText: true,
+                  obscureText: hidden,
                   keyboardType: TextInputType.number,
                   decoration:
-                      const InputDecoration(labelText: 'Transaction PIN')),
+                      (const InputDecoration(labelText: 'Transaction PIN')).copyWith(suffixIcon: secretToggle))),
               actions: <Widget>[
                 TextButton(
                     onPressed: () => Navigator.pop(c, false),

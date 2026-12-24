@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -130,18 +131,18 @@ class _ChangeTransactionPinScreenState
   }
 
   Widget _field(Key key, TextEditingController controller, String label) =>
-      TextField(
+      SecretVisibility(builder: (hidden, secretToggle) => TextField(
         key: key,
         controller: controller,
-        obscureText: true,
+        obscureText: hidden,
         keyboardType: TextInputType.number,
         maxLength: 4,
         inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-        decoration: InputDecoration(
+        decoration: (InputDecoration(
             labelText: label,
             counterText: '',
-            border: const OutlineInputBorder()),
-      );
+            border: const OutlineInputBorder())).copyWith(suffixIcon: secretToggle),
+      ));
 
   @override
   Widget build(BuildContext context) => Scaffold(

@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -788,21 +789,21 @@ class _EmpowermentScreenState extends State<EmpowermentScreen>
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: TextFormField(
+      child: SecretVisibility(builder: (hidden, secretToggle) => TextFormField(
         controller: controller,
         maxLines: obscure ? 1 : lines,
-        obscureText: obscure,
+        obscureText: hidden,
         keyboardType: keyboard,
-        decoration: InputDecoration(
+        decoration: (InputDecoration(
           labelText: label,
           border: const OutlineInputBorder(),
-        ),
+        )).copyWith(suffixIcon: secretToggle),
         validator: required
             ? (String? value) => value == null || value.trim().isEmpty
                 ? '$label is required.'
                 : null
             : null,
-      ),
+      )),
     );
   }
 

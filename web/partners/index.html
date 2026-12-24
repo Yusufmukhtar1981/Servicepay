@@ -1797,5 +1797,43 @@ function copyTrack(code){
 window.addEventListener('online', () => { renderOfflineBar(); toast('Connection restored'); });
 if (TOKEN) bootPortal();
 </script>
+<script>
+(function () {
+  var EYE = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>';
+  function icon(hidden) { return EYE + (hidden ? '<path d="M4 20L20 4"/>' : '') + '</svg>'; }
+  function enhance(input) {
+    if (input.getAttribute('data-eye')) return;
+    input.setAttribute('data-eye', '1');
+    var style = window.getComputedStyle(input);
+    var wrap = document.createElement('span');
+    wrap.style.display = 'block';
+    wrap.style.position = 'relative';
+    wrap.style.marginTop = style.marginTop;
+    wrap.style.marginBottom = style.marginBottom;
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    input.style.margin = '0';
+    input.style.width = '100%';
+    input.style.paddingRight = '46px';
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.style.cssText = 'position:absolute;right:0;top:0;bottom:0;width:44px;margin:0;padding:0;border:0;background:transparent;color:#0B6E4F;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:none;';
+    function paint() {
+      var hidden = input.type === 'password';
+      button.innerHTML = icon(hidden);
+      button.setAttribute('aria-label', hidden ? 'Show password' : 'Hide password');
+    }
+    button.addEventListener('click', function () {
+      input.type = input.type === 'password' ? 'text' : 'password';
+      paint();
+    });
+    paint();
+    wrap.appendChild(button);
+  }
+  function scan() { Array.prototype.forEach.call(document.querySelectorAll('input[type=password]'), enhance); }
+  scan();
+  new MutationObserver(scan).observe(document.body, { childList: true, subtree: true });
+})();
+</script>
 </body>
 </html>

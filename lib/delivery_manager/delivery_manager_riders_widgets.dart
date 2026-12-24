@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -284,11 +285,11 @@ class _DeliveryManagerRidersTabState extends State<DeliveryManagerRidersTab> {
                   TextField(controller: emgNameCtrl, decoration: const InputDecoration(labelText: 'Emergency Contact Name *')),
                   TextField(controller: emgPhoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Emergency Contact Phone *')),
                   TextField(controller: opLocCtrl, decoration: const InputDecoration(labelText: 'Operational Location (Area / LGA / State) *')),
-                  TextField(
+                  SecretVisibility(builder: (hidden, secretToggle) => TextField(
                     controller: passcodeCtrl,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Secure Login Passcode / Password (min 6 chars) *'),
-                  ),
+                    obscureText: hidden,
+                    decoration: (const InputDecoration(labelText: 'Secure Login Passcode / Password (min 6 chars) *')).copyWith(suffixIcon: secretToggle),
+                  )),
                   const SizedBox(height: 6),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,

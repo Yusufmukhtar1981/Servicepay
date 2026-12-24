@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'services/biometric_auth_service.dart';
@@ -125,22 +126,22 @@ Future<String?> showFeatureTransactionPinDialog(
           children: [
             Text(message),
             const SizedBox(height: 16),
-            TextField(
+            SecretVisibility(builder: (hidden, secretToggle) => TextField(
               controller: controller,
               autofocus: true,
-              obscureText: true,
+              obscureText: hidden,
               maxLength: 4,
               keyboardType: TextInputType.number,
               inputFormatters: [
                 FilteringTextInputFormatter.digitsOnly,
                 LengthLimitingTextInputFormatter(4),
               ],
-              decoration: const InputDecoration(
+              decoration: (const InputDecoration(
                 labelText: 'Transaction PIN',
                 border: OutlineInputBorder(),
                 counterText: '',
-              ),
-            ),
+              )).copyWith(suffixIcon: secretToggle),
+            )),
           ],
         ),
         actions: [

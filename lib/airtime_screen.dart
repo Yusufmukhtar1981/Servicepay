@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -293,19 +294,19 @@ class _AirtimeScreenState extends State<AirtimeScreen> {
         builder: (dialogContext) {
           return AlertDialog(
             title: const Text('Enter Transaction PIN'),
-            content: TextField(
+            content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
               controller: transactionPinController,
               autofocus: true,
-              obscureText: true,
+              obscureText: hidden,
               keyboardType: TextInputType.number,
               maxLength: 4,
-              decoration: const InputDecoration(
+              decoration: (const InputDecoration(
                 labelText: '4-digit PIN',
                 hintText: '••••',
                 counterText: '',
                 border: OutlineInputBorder(),
-              ),
-            ),
+              )).copyWith(suffixIcon: secretToggle),
+            )),
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(),

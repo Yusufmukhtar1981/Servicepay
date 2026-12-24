@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'package:flutter/material.dart';
 import 'organization_models.dart';
 import 'organizations_api.dart';
@@ -1369,13 +1370,13 @@ class _OrganizationPaymentsScreenState
           context: context,
           builder: (c) => AlertDialog(
             title: const Text('Pay securely from wallet'),
-            content: TextField(
+            content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
               controller: pin,
-              obscureText: true,
+              obscureText: hidden,
               maxLength: 4,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Transaction PIN'),
-            ),
+              decoration: (const InputDecoration(labelText: 'Transaction PIN')).copyWith(suffixIcon: secretToggle),
+            )),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(c),

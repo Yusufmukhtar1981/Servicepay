@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -1502,7 +1503,7 @@ class _DeliveryManagerDashboardScreenState
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Full Name *')),
                 TextField(controller: emailCtrl, decoration: const InputDecoration(labelText: 'Email Address *')),
                 TextField(controller: phoneCtrl, decoration: const InputDecoration(labelText: 'Phone Number *')),
-                TextField(controller: passCtrl, obscureText: true, decoration: const InputDecoration(labelText: 'Initial Password (min 6 chars) *')),
+                SecretVisibility(builder: (hidden, secretToggle) => TextField(controller: passCtrl, obscureText: hidden, decoration: (const InputDecoration(labelText: 'Initial Password (min 6 chars) *')).copyWith(suffixIcon: secretToggle))),
                 TextField(controller: addrCtrl, decoration: const InputDecoration(labelText: 'Residential Address *')),
                 DropdownButtonFormField<String>(
                   // ignore: deprecated_member_use

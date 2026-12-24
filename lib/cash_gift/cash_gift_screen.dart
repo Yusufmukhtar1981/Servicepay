@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -1949,21 +1950,21 @@ class _CashGiftPinDialogState extends State<_CashGiftPinDialog> {
             style: const TextStyle(fontSize: 13),
           ),
           const SizedBox(height: 12),
-          TextField(
+          SecretVisibility(builder: (hidden, secretToggle) => TextField(
             key: const Key('cash_gift_pin_field'),
             controller: _pinCtrl,
-            obscureText: true,
+            obscureText: hidden,
             keyboardType: TextInputType.number,
             maxLength: 4,
             inputFormatters: <TextInputFormatter>[
               FilteringTextInputFormatter.digitsOnly,
               LengthLimitingTextInputFormatter(4),
             ],
-            decoration: const InputDecoration(
+            decoration: (const InputDecoration(
               labelText: '4-Digit Transaction PIN',
               border: OutlineInputBorder(),
-            ),
-          ),
+            )).copyWith(suffixIcon: secretToggle),
+          )),
         ],
       ),
       actions: [

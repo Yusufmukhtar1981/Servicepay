@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'dart:async';
 import 'services/session_store.dart';
 import 'services/pin_session_client.dart';
@@ -1295,17 +1296,17 @@ class _CurrentPasswordDialogState extends State<_CurrentPasswordDialog> {
           children: [
             Text('We will send a verification code to ${widget.phone}.'),
             const SizedBox(height: 12),
-            TextField(
+            SecretVisibility(builder: (hidden, secretToggle) => TextField(
               controller: _controller,
-              obscureText: true,
+              obscureText: hidden,
               autofocus: true,
               textInputAction: TextInputAction.done,
-              decoration: const InputDecoration(
+              decoration: (const InputDecoration(
                 labelText: 'Current password',
                 border: OutlineInputBorder(),
-              ),
+              )).copyWith(suffixIcon: secretToggle),
               onSubmitted: (_) => Navigator.of(context).pop(_controller.text),
-            ),
+            )),
           ],
         ),
       ),

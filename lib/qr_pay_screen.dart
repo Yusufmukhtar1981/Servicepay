@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'services/session_store.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -645,17 +646,17 @@ class _QrPaymentSheetState extends State<QrPaymentSheet> {
           barrierDismissible: false,
           builder: (dialogContext) => AlertDialog(
             title: const Text('Confirm Payment'),
-            content: TextField(
+            content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
               autofocus: true,
-              obscureText: true,
+              obscureText: hidden,
               maxLength: 4,
               keyboardType: TextInputType.number,
               controller: pinController,
-              decoration: const InputDecoration(
+              decoration: (const InputDecoration(
                 labelText: 'Transaction PIN',
                 counterText: '',
-              ),
-            ),
+              )).copyWith(suffixIcon: secretToggle),
+            )),
             actions: [
               TextButton(
                 onPressed: () {
@@ -1278,20 +1279,20 @@ class _QrPaymentSheetState extends State<QrPaymentSheet> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    TextField(
+                    SecretVisibility(builder: (hidden, secretToggle) => TextField(
                       controller: pinController,
                       enabled: status != QrPaymentStatus.submitting,
                       keyboardType: TextInputType.number,
-                      obscureText: true,
+                      obscureText: hidden,
                       maxLength: 4,
-                      decoration: InputDecoration(
+                      decoration: (InputDecoration(
                         labelText: 'Transaction PIN',
                         counterText: '',
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(16),
                         ),
-                      ),
-                    ),
+                      )).copyWith(suffixIcon: secretToggle),
+                    )),
                     const SizedBox(height: 18),
                     SizedBox(
                       width: double.infinity,

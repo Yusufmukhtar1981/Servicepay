@@ -64,6 +64,11 @@ abstract final class RegistrationValidators {
           ? null
           : 'Enter exactly 6 digits (0–9).';
 
+  static String? transactionPin(String? value) =>
+      RegExp(r'^[0-9]{4}$').hasMatch(value ?? '')
+          ? null
+          : 'Enter exactly 4 digits for your Transaction PIN.';
+
   /// Builds a confirmation validator bound to [original].
   static FormFieldValidator<String> matches(
     TextEditingController original,
@@ -165,6 +170,7 @@ class _SecretTextFieldState extends State<SecretTextField> {
       child: TextFormField(
         controller: widget.controller,
         enabled: widget.enabled,
+        scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 96),
         keyboardType: widget.keyboardType,
         obscureText: _hidden,
         autocorrect: false,

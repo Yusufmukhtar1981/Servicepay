@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -456,18 +457,18 @@ class _CustomerProfileEditSheetState extends State<CustomerProfileEditSheet> {
                     if (widget.contactsEnabled &&
                         (_changed('email') || _changed('phone'))) ...[
                       const SizedBox(height: 12),
-                      TextField(
+                      SecretVisibility(builder: (hidden, secretToggle) => TextField(
                         controller: _password,
-                        obscureText: true,
-                        decoration: InputDecoration(
+                        obscureText: hidden,
+                        decoration: (InputDecoration(
                           labelText:
                               'Current password (required for contact changes)',
                           prefixIcon: const Icon(Icons.lock_outline_rounded),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(13),
                           ),
-                        ),
-                      ),
+                        )).copyWith(suffixIcon: secretToggle),
+                      )),
                     ],
                     const SizedBox(height: 18),
                     _textField(

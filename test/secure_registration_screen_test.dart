@@ -17,7 +17,9 @@ const orderedKeys = [
   'reg-state',
   'reg-lga',
   'reg-password',
-  'reg-confirmPassword'
+  'reg-confirmPassword',
+  'reg-pin',
+  'reg-confirmPin'
 ];
 Finder field(String k) => find.byWidgetPredicate((w) {
       final key = w.key;
@@ -62,6 +64,8 @@ void main() {
       'reg-email': 'Ada@Example.com',
       'reg-password': '001234',
       'reg-confirmPassword': '001234',
+      'reg-pin': '0420',
+      'reg-confirmPin': '0420',
     }.entries) {
       await t.ensureVisible(field(pair.key));
       await t.enterText(field(pair.key), pair.value);
@@ -82,7 +86,7 @@ void main() {
     }
   }
 
-  testWidgets('exactly seven inputs retain the requested order and branding',
+  testWidgets('exactly nine inputs retain the requested order and branding',
       (t) async {
     await pump(t);
     double y = -1;
@@ -91,12 +95,10 @@ void main() {
       expect(t.getTopLeft(field(k)).dy, greaterThan(y));
       y = t.getTopLeft(field(k)).dy;
     }
-    expect(find.byType(TextFormField), findsNWidgets(5));
+    expect(find.byType(TextFormField), findsNWidgets(7));
     for (final k in [
       'reg-dob',
       'reg-identity',
-      'reg-pin',
-      'reg-confirmPin',
       'reg-address',
       'reg-gender',
       'reg-kyc',
@@ -110,10 +112,10 @@ void main() {
     expect(find.byType(PageView), findsNothing);
   });
   testWidgets(
-      'both passcodes have numeric keyboards, hidden text and working toggles',
+      'passcodes and PINs have numeric keyboards, hidden text and working toggles',
       (t) async {
     await pump(t);
-    for (final k in ['password', 'confirmPassword']) {
+    for (final k in ['password', 'confirmPassword', 'pin', 'confirmPin']) {
       EditableText edit() => t.widget<EditableText>(find.descendant(
           of: field('reg-$k'), matching: find.byType(EditableText)));
       expect(edit().obscureText, isTrue);
@@ -170,7 +172,7 @@ void main() {
     });
   }
   testWidgets(
-      'seven-field submit preserves zeros, normalizes contacts and sends no KYC or PIN',
+      'submit preserves zeros, normalizes contacts, sends the PIN and no KYC',
       (t) async {
     await pump(t);
     await valid(t);
@@ -180,7 +182,9 @@ void main() {
         .body) as Map;
     expect(body['password'], '001234');
     expect(body['confirmPassword'], '001234');
-    expect(body['registrationMode'], 'PASSCODE_V1');
+    expect(body['registrationMode'], 'PASSCODE_V2');
+    expect(body['transactionPin'], '0420');
+    expect(body['confirmTransactionPin'], '0420');
     expect(body['phone'], '08031234567');
     expect(body['email'], 'ada@example.com');
     expect(body['state'], 'Lagos');
@@ -189,7 +193,6 @@ void main() {
       'nin',
       'bvn',
       'dateOfBirth',
-      'transactionPin',
       'identityType',
       'kycConsent'
     ]) {
@@ -199,11 +202,25 @@ void main() {
     final state = t.state(find.byType(SecureRegistrationScreen)) as dynamic;
     expect(state.passwordController.text, isEmpty);
     expect(state.confirmPasswordController.text, isEmpty);
+    expect(state.pinController.text, isEmpty);
+    expect(state.confirmPinController.text, isEmpty);
     await t.tap(find.text('Continue'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
     await t.pump(const Duration(milliseconds: 400));
     expect(find.byType(LoginScreen), findsOneWidget);
+  });
+  testWidgets('invalid or mismatched transaction PINs never reach the server',
+      (t) async {
+    await pump(t);
+    await valid(t);
+    await t.enterText(field('reg-pin'), '12a');
+    await t.enterText(field('reg-confirmPin'), '1234');
+    await submit(t);
+    expect(find.text('Enter exactly 4 digits for your Transaction PIN.'),
+        findsOneWidget);
+    expect(find.text('Transaction PINs do not match.'), findsOneWidget);
+    expect(requests.where((r) => r.url.path.endsWith('/auth/register')), isEmpty);
   });
   testWidgets('terms still require customer consent', (t) async {
     await pump(t);

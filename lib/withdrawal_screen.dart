@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -389,20 +390,20 @@ class _WithdrawalScreenState extends State<WithdrawalScreen> {
               'to $bank • $accountNumber.',
             ),
             const SizedBox(height: 16),
-            TextField(
+            SecretVisibility(builder: (hidden, secretToggle) => TextField(
               autofocus: true,
-              obscureText: true,
+              obscureText: hidden,
               maxLength: 4,
               keyboardType: TextInputType.number,
               onChanged: (value) {
                 pin = value.replaceAll(RegExp(r'\D'), '');
               },
-              decoration: const InputDecoration(
+              decoration: (const InputDecoration(
                 labelText: 'Transaction PIN',
                 border: OutlineInputBorder(),
                 counterText: '',
-              ),
-            ),
+              )).copyWith(suffixIcon: secretToggle),
+            )),
           ],
         ),
         actions: [

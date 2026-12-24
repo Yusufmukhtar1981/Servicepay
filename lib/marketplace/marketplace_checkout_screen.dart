@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import '../services/session_store.dart';
 import 'dart:convert';
 
@@ -858,17 +859,17 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      TextFormField(
+                      SecretVisibility(builder: (hidden, secretToggle) => TextFormField(
                         controller: transactionPinController,
                         keyboardType: TextInputType.number,
-                        obscureText: true,
+                        obscureText: hidden,
                         maxLength: 4,
                         textInputAction: TextInputAction.done,
-                        decoration: _inputDecoration(
+                        decoration: (_inputDecoration(
                           label: 'Transaction PIN',
                           icon: Icons.lock_outline_rounded,
                           hint: 'Enter your 4-digit PIN',
-                        ).copyWith(counterText: ''),
+                        ).copyWith(counterText: '')).copyWith(suffixIcon: secretToggle),
                         validator: (value) {
                           if (!RegExp(r'^\d{4}$')
                               .hasMatch((value ?? '').trim())) {
@@ -876,7 +877,7 @@ class _MarketplaceCheckoutScreenState extends State<MarketplaceCheckoutScreen> {
                           }
                           return null;
                         },
-                      ),
+                      )),
                       const SizedBox(height: 22),
                       const Text(
                         'Order Summary',

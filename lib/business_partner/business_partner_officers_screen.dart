@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'package:flutter/material.dart';
 
 import '../services/business_partner_api_service.dart';
@@ -589,15 +590,15 @@ class _BusinessPartnerOfficersScreenState
             if (!editing)
               SizedBox(
                 width: 245,
-                child: TextFormField(
+                child: SecretVisibility(builder: (hidden, secretToggle) => TextFormField(
                   controller: controllers['password'],
-                  obscureText: true,
+                  obscureText: hidden,
                   decoration:
-                      const InputDecoration(labelText: 'Temporary password'),
+                      (const InputDecoration(labelText: 'Temporary password')).copyWith(suffixIcon: secretToggle),
                   validator: (String? value) => (value ?? '').length < 8
                       ? 'Use at least 8 characters'
                       : null,
-                ),
+                )),
               ),
           ];
 
@@ -767,11 +768,11 @@ class _BusinessPartnerOfficersScreenState
         context: context,
         builder: (_) => AlertDialog(
                 title: const Text('Reset access'),
-                content: TextField(
+                content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
                     controller: password,
-                    obscureText: true,
+                    obscureText: hidden,
                     decoration:
-                        const InputDecoration(labelText: 'New password')),
+                        (const InputDecoration(labelText: 'New password')).copyWith(suffixIcon: secretToggle))),
                 actions: <Widget>[
                   TextButton(
                       onPressed: () => Navigator.pop(context, false),

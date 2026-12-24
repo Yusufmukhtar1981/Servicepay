@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -493,21 +494,21 @@ class _ManagementWorkspacePanelState extends State<ManagementWorkspacePanel> {
                 '$accountName · $accountNumber.',
               ),
               const SizedBox(height: 14),
-              TextField(
+              SecretVisibility(builder: (hidden, secretToggle) => TextField(
                 autofocus: true,
-                obscureText: true,
+                obscureText: hidden,
                 maxLength: 4,
                 keyboardType: TextInputType.number,
                 onChanged: (value) => setDialogState(
                   () => pin = value.replaceAll(RegExp(r'\D'), ''),
                 ),
-                decoration: const InputDecoration(
+                decoration: (const InputDecoration(
                   labelText: 'Transaction PIN',
                   helperText: 'Enter your current 4-digit PIN.',
                   counterText: '',
                   border: OutlineInputBorder(),
-                ),
-              ),
+                )).copyWith(suffixIcon: secretToggle),
+              )),
             ],
           ),
           actions: [

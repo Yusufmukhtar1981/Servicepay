@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'package:flutter/material.dart';
 
 import 'admin_permissions.dart';
@@ -371,16 +372,16 @@ class _AdminRolesPermissionsScreenState
       context: context,
       builder: (BuildContext context) => AlertDialog(
         title: const Text('Reset staff password'),
-        content: TextField(
+        content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
           controller: controller,
-          obscureText: true,
+          obscureText: hidden,
           autofocus: true,
-          decoration: const InputDecoration(
+          decoration: (const InputDecoration(
             labelText: 'Temporary password',
             helperText:
                 'At least 6 characters. The staff member must change it.',
-          ),
-        ),
+          )).copyWith(suffixIcon: secretToggle),
+        )),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.pop(context),
@@ -874,12 +875,12 @@ class _StaffEditorDialogState extends State<_StaffEditorDialog> {
                 decoration: const InputDecoration(labelText: 'Phone number'),
               ),
               if (creating)
-                TextField(
+                SecretVisibility(builder: (hidden, secretToggle) => TextField(
                   controller: temporaryPassword,
-                  obscureText: true,
+                  obscureText: hidden,
                   decoration:
-                      const InputDecoration(labelText: 'Temporary password'),
-                ),
+                      (const InputDecoration(labelText: 'Temporary password')).copyWith(suffixIcon: secretToggle),
+                )),
               if (creating || widget.canAssignRole)
                 DropdownButtonFormField<String>(
                   value: roleId,

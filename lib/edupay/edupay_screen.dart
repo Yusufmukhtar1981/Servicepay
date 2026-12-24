@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import 'edupay_api.dart';
@@ -1287,13 +1288,13 @@ class _EduPayScreenState extends State<EduPayScreen> {
       context: context,
       builder: (_) => AlertDialog(
         title: Text(title),
-        content: TextField(
+        content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
           controller: c,
-          obscureText: true,
+          obscureText: hidden,
           maxLength: 4,
           keyboardType: TextInputType.number,
-          decoration: const InputDecoration(labelText: 'Transaction PIN'),
-        ),
+          decoration: (const InputDecoration(labelText: 'Transaction PIN')).copyWith(suffixIcon: secretToggle),
+        )),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),

@@ -1,3 +1,4 @@
+import 'widgets/secret_visibility.dart';
 import 'dart:async';
 import 'dart:developer' as developer;
 
@@ -537,19 +538,19 @@ class _DataScreenState extends State<DataScreen> {
           return StatefulBuilder(builder: (dialogContext, setPinState) {
             return AlertDialog(
               title: const Text('Enter Transaction PIN'),
-              content: TextField(
+              content: SecretVisibility(builder: (hidden, secretToggle) => TextField(
                 controller: transactionPinController,
                 autofocus: true,
-                obscureText: true,
+                obscureText: hidden,
                 keyboardType: TextInputType.number,
                 maxLength: 4,
-                decoration: const InputDecoration(
+                decoration: (const InputDecoration(
                   labelText: '4-digit PIN',
                   hintText: '••••',
                   counterText: '',
                   border: OutlineInputBorder(),
-                ),
-              ),
+                )).copyWith(suffixIcon: secretToggle),
+              )),
               actions: [
                 TextButton(
                   onPressed: () => Navigator.of(dialogContext).pop(),

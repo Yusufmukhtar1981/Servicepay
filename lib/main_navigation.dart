@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -10,6 +11,7 @@ import 'wallet_screen.dart';
 import 'servicepay_theme.dart';
 import 'edupay/edupay_screen.dart';
 import 'widgets/customer_dashboard_visuals.dart';
+import 'widgets/transaction_pin_setup_prompt.dart';
 
 class MainNavigation extends StatefulWidget {
   const MainNavigation({super.key, this.electricityScreenBuilder});
@@ -34,6 +36,9 @@ class _MainNavigationState extends State<MainNavigation> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(TransactionPinSetupPrompt.maybeShow(context));
+    });
 
     // Show customer dashboard immediately.
     // Role loading can continue in the background.

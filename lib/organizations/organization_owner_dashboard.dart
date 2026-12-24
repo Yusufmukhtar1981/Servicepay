@@ -1,3 +1,4 @@
+import '../widgets/secret_visibility.dart';
 import 'package:flutter/material.dart';
 import '../servicepay_theme.dart';
 
@@ -1380,16 +1381,16 @@ Future<Map<String, dynamic>?> _organizationWithdrawalForm(
                   validator: (v) =>
                       v!.trim().isEmpty ? 'Purpose is required' : null,
                 ),
-                TextFormField(
+                SecretVisibility(builder: (hidden, secretToggle) => TextFormField(
                   controller: pin,
-                  obscureText: true,
+                  obscureText: hidden,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
+                  decoration: (const InputDecoration(
                     labelText: 'Transaction PIN',
-                  ),
+                  )).copyWith(suffixIcon: secretToggle),
                   validator: (v) =>
                       v!.trim().isEmpty ? 'PIN is required' : null,
-                ),
+                )),
               ],
             ),
           ),
