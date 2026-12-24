@@ -30,6 +30,7 @@ router.use(protect);
 router.use("/workspace", require("./managementWorkspace.routes"));
 router.use("/analytics", require("./managementAnalytics.routes"));
 router.use("/records", managedRecords);
+router.use("/onboarding", require("./aggregatorOnboarding.routes").aggregatorRouter);
 // Keep hierarchy paths explicit: generic section routes would swallow zonal
 // oversight paths and the existing management APIs below.
 for (const section of ["state-managers", "aggregators", "customers"]) {

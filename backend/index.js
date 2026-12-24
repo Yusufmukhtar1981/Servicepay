@@ -447,6 +447,9 @@ app.use('/api/admin/cards', adminCardRoutes);
 
 // ServicePay management routes
 app.use('/api/management', managementRoutes);
+const onboardingRoutes = require("./routes/aggregatorOnboarding.routes");
+app.use("/api/onboarding", onboardingRoutes.publicRouter);
+app.use("/api/admin/onboarding", onboardingRoutes.adminRouter);
 app.use("/api/admin/hierarchy", hierarchyAssignmentRoutes);
 app.use("/api/admin/management-performance", require("./routes/adminManagementPerformance.routes"));
 

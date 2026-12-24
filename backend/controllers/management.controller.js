@@ -657,148 +657,25 @@ exports.getAgents = async (req, res) => {
 };
 
 
+// Aggregators never set customer credentials. Older app versions still post
+// here (with a password, which is ignored): the request becomes an invitation
+// that the customer completes after verifying their own phone.
 exports.createCustomer = async (req, res) => {
   try {
-    const loggedInUser = req.user;
-
-    if (!loggedInUser) {
-      return res.status(401).json({
-        success: false,
-        message: "Unauthorized.",
-      });
-    }
-
-    const loggedInRole = normalizeText(
-      loggedInUser.role
-    ).toUpperCase();
-
-    if (loggedInRole !== "AGENT") {
-      return res.status(403).json({
-        success: false,
-        message:
-          "Only an Agent can create a Customer.",
-      });
-    }
-
-    const {
-      fullName,
-      phone,
-      email,
-      password,
-      lga,
-    } = req.body || {};
-
-    const cleanFullName = normalizeText(fullName);
-    const cleanPhone = normalizePhone(phone);
-    const cleanEmail = normalizeEmail(email);
-    const cleanPassword = String(password || "");
-    const cleanLga = normalizeText(lga);
-
-    if (!cleanFullName) {
-      return res.status(400).json({
-        success: false,
-        message: "Full name is required.",
-      });
-    }
-
-    if (!cleanPhone) {
-      return res.status(400).json({
-        success: false,
-        message: "Phone number is required.",
-      });
-    }
-
-    if (!/^\d{11}$/.test(cleanPhone)) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Phone number must contain exactly 11 digits.",
-      });
-    }
-
-    if (!cleanPassword || cleanPassword.length < 6) {
-      return res.status(400).json({
-        success: false,
-        message:
-          "Password must contain at least 6 characters.",
-      });
-    }
-
-    const duplicateConditions = [
-      { phone: cleanPhone },
-    ];
-
-    if (cleanEmail) {
-      duplicateConditions.push({
-        email: cleanEmail,
-      });
-    }
-
-    let customer;
-    await withParentFence(
-      loggedInUser._id || loggedInUser.id,
-      "AGENT",
-      async (actor, lineage, session) => {
-        const existingUser = await User.findOne({ $or: duplicateConditions })
-          .session(session).select("_id phone email");
-        if (existingUser) {
-          const samePhone = normalizePhone(existingUser.phone) === cleanPhone;
-          const error = new Error(samePhone ? "A user with this phone number already exists." : "A user with this email address already exists.");
-          error.statusCode = 409;
-          throw error;
-        }
-
-        customer = new User({
-          fullName: cleanFullName,
-          phone: cleanPhone,
-          email: cleanEmail || undefined,
-          password: cleanPassword,
-
-          role: "CUSTOMER",
-          status: "ACTIVE",
-
-          zone: lineage.zone,
-          state: lineage.state,
-          lga: cleanLga || normalizeText(actor.lga) || undefined,
-
-          zonalManagerId: lineage.zonalManagerId,
-          stateManagerId: lineage.stateManagerId,
-          agentId: actor._id,
-          walletBalance: 0,
-        });
-
-        await customer.save({ session });
-      },
-    );
-
+    const onboarding = require("../services/aggregatorOnboarding.service");
+    const result = await onboarding.invite(req.user, req.body || {});
     return res.status(201).json({
       success: true,
-      message: "Customer created successfully.",
-      customer: publicUser(customer),
+      message: `Invitation saved. Ask the customer to open ${result.activationUrl.replace("https://", "")} and create their own passcode and PIN.`,
+      ...result,
     });
   } catch (error) {
-    console.error("createCustomer error:", error);
-
-    if (error?.code === 11000) {
-      return res.status(409).json({
-        success: false,
-        message:
-          "Phone number or email address already exists.",
-      });
-    }
-
-    if (error?.status || error?.statusCode) {
-      return res.status(error.status || error.statusCode).json({
-        success: false,
-        code: error.code,
-        message: error.message,
-      });
-    }
-
-    return res.status(error.statusCode || 500).json({
+    const status = Number(error.statusCode) || 500;
+    if (status >= 500) console.error("createCustomer error:", { name: error.name, code: error.code });
+    return res.status(status).json({
       success: false,
-      message:
-        error.statusCode ? error.message : "Server error while creating Customer.",
+      code: error.code,
+      message: status < 500 ? error.message : "Server error while creating Customer.",
     });
   }
 };

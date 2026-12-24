@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Activate your ServicePay account</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Arial,sans-serif;background:#0b3b2b;color:#10231b;padding:16px}
+main{max-width:430px;margin:0 auto;background:#fff;border-radius:18px;padding:24px 20px}
+.logo{display:block;margin:0 auto 6px;max-width:170px;max-height:90px}
+h1{font-size:21px;margin:10px 0 4px;color:#064e36}p{font-size:14px;line-height:1.5;color:#44564d}
+label{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}
+input[type=tel],input[type=password],input[type=text]{width:100%;font-size:16px;padding:12px;border:1px solid #c9d8d0;border-radius:10px}
+.f{position:relative}.f input{padding-right:64px}
+.eye{position:absolute;right:6px;top:6px;width:auto;margin:0;padding:8px;background:none;color:#08783e;font-size:13px}
+.check{display:flex;gap:10px;font-weight:400;align-items:flex-start;line-height:1.4}.check input{margin-top:3px}
+button{width:100%;margin-top:18px;padding:14px;border:0;border-radius:10px;background:#08783e;color:#fff;font-size:16px;font-weight:700}
+button.link{background:none;color:#08783e;margin-top:6px}button:disabled{opacity:.6}
+#msg{margin-top:14px;font-size:14px;font-weight:600}#msg.err{color:#b42318}#msg.ok{color:#08783e}
+[hidden]{display:none!important}a{color:#08783e}
+</style>
+</head>
+<body>
+<main>
+<img class="logo" src="logo.png" alt="ServicePay">
+<h1>Activate your account</h1>
+<p>Only you should enter the code, passcode and PIN. No ServicePay staff or agent will ask for them.</p>
+<form id="start">
+  <label for="phone">Your phone number</label>
+  <input id="phone" type="tel" inputmode="numeric" autocomplete="tel" placeholder="080..." required>
+  <button>Send my SMS code</button>
+</form>
+<form id="finish" hidden>
+  <label for="code">6-digit SMS code</label>
+  <input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+  <label for="passcode">Create a 6-digit passcode (for sign-in)</label>
+  <div class="f"><input id="passcode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" required></div>
+  <label for="confirmPasscode">Confirm passcode</label>
+  <div class="f"><input id="confirmPasscode" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" required></div>
+  <label for="pin">Create a 4-digit transaction PIN</label>
+  <div class="f"><input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" required></div>
+  <label for="confirmPin">Confirm transaction PIN</label>
+  <div class="f"><input id="confirmPin" type="password" inputmode="numeric" autocomplete="off" maxlength="4" required></div>
+  <label class="check"><input id="terms" type="checkbox" required><span>I accept the ServicePay <a href="https://servicepay.ng/privacy-policy" target="_blank" rel="noopener">Terms and Privacy Policy</a>.</span></label>
+  <label class="check"><input id="va" type="checkbox"><span>Create my dedicated bank accounts for wallet funding (optional).</span></label>
+  <button>Create my account</button>
+  <button type="button" class="link" id="resend">Send a new code</button>
+</form>
+<p id="done" hidden><a href="https://servicepay.ng/?mode=login">Sign in to ServicePay</a></p>
+<div id="msg" role="status"></div>
+</main>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  function show(text,ok){$("msg").textContent=text;$("msg").className=ok?"ok":"err"}
+  document.querySelectorAll(".f input").forEach(function(input){
+    var b=document.createElement("button");b.type="button";b.className="eye";b.textContent="Show";
+    b.onclick=function(){var h=input.type==="password";input.type=h?"text":"password";b.textContent=h?"Hide":"Show"};
+    input.parentNode.appendChild(b);
+  });
+  async function post(path,body){
+    var r=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    var d=await r.json().catch(function(){return {}});
+    if(!r.ok||!d.success)throw new Error(d.message||"Something went wrong. Please try again.");
+    return d;
+  }
+  async function busy(form,fn){
+    var buttons=form.querySelectorAll("button");buttons.forEach(function(b){b.disabled=true});
+    try{await fn()}catch(e){show(e.message||"Check your connection and try again.")}
+    buttons.forEach(function(b){b.disabled=false});
+  }
+  async function send(){var d=await post("start",{phone:$("phone").value});$("finish").hidden=false;$("start").hidden=true;show(d.message,true)}
+  $("start").onsubmit=function(e){e.preventDefault();busy(e.target,send)};
+  $("resend").onclick=function(){busy($("finish"),send)};
+  $("finish").onsubmit=function(e){e.preventDefault();busy(e.target,async function(){
+    var d=await post("complete",{phone:$("phone").value,code:$("code").value,passcode:$("passcode").value,
+      confirmPasscode:$("confirmPasscode").value,pin:$("pin").value,confirmPin:$("confirmPin").value,
+      acceptTerms:$("terms").checked,virtualAccountConsentAccepted:$("va").checked});
+    $("finish").reset();$("finish").hidden=true;$("done").hidden=false;show(d.message,true);
+  })};
+})();
+</script>
+</body>
+</html>

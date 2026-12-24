@@ -10,6 +10,20 @@ const adminController = require("../controllers/admin.controller");
 const { protect, adminOnly } = require("../middleware/auth.middleware");
 const User = require("../models/user.model");
 const Transaction = require("../models/transaction.model");
+const Onboarding = require("../models/customerOnboarding.model");
+const onboarding = require("../services/aggregatorOnboarding.service");
+onboarding.hooks.ready = () => true;
+onboarding.hooks.reserveIp = async () => {};
+onboarding.hooks.reserveSend = async () => {};
+onboarding.hooks.start = async () => ({ success: true, verificationSid: "VE-test", serviceFingerprint: "f" });
+onboarding.hooks.check = async () => ({ success: true, status: "APPROVED" });
+onboarding.hooks.afterActivation = () => {};
+// The customer proves the phone and sets their own credentials.
+const activate = async (phone) => {
+  await onboarding.startActivation({ phone }, "127.0.0.1");
+  return onboarding.completeActivation({ phone, code: "123456", passcode: "001234",
+    confirmPasscode: "001234", pin: "0420", confirmPin: "0420", acceptTerms: true });
+};
 const Role = require("../models/role.model");
 const { STAFF_PERMISSIONS } = require("../config/staffPermissions");
 
@@ -58,7 +72,7 @@ test.before(async () => {
   await mongoose.connect(replicaSet.getUri(), {
     dbName: "management-creation-tests",
   });
-  await Promise.all([User.init(), Transaction.init(), Role.init()]);
+  await Promise.all([User.init(), Transaction.init(), Role.init(), Onboarding.init()]);
   hierarchyStaffRoleId = (await Role.create({
     name: "HIERARCHY_TEST_ADMIN",
     displayName: "Hierarchy test admin",
@@ -94,7 +108,7 @@ test.after(async () => {
 });
 
 test.beforeEach(async () => {
-  await Promise.all([User.deleteMany({}), Transaction.deleteMany({})]);
+  await Promise.all([User.deleteMany({}), Transaction.deleteMany({}), Onboarding.deleteMany({})]);
   nextUser = 0;
 });
 
@@ -162,6 +176,8 @@ test("parent roles create trusted State Manager, Aggregator, and Customer lineag
     },
   });
   assert.equal(customerResponse.status, 201, JSON.stringify(customerResponse.body));
+  assert.equal(await User.countDocuments({ phone: "08055500003" }), 0);
+  await activate("08055500003");
   const customer = await User.findOne({ phone: "08055500003" });
   assert.equal(customer.role, "CUSTOMER");
   assert.equal(customer.zone, "South West");
@@ -360,6 +376,8 @@ test("customer creation serializes with a concurrent Aggregator move", async () 
   const agent = await createUser("AGENT", {
     zone: "North", state: "Lagos", zonalManagerId: zonal._id, stateManagerId: sourceState._id,
   });
+  assert.equal((await request({ method: "POST", path: "/api/management/customers", actor: agent,
+    body: { fullName: "Racing Customer", phone: "08055500102", lga: "Ikeja" } })).status, 201);
   const headOffice = await createUser("HEAD_OFFICE");
   let enteredResolve;
   let releaseResolve;
@@ -367,7 +385,14 @@ test("customer creation serializes with a concurrent Aggregator move", async () 
   let moveAttemptResolve;
   const moveAttempted = new Promise((resolve) => { moveAttemptResolve = resolve; });
   const hold = new Promise((resolve) => { releaseResolve = resolve; });
-  const originalSave = User.prototype.save;
+  const originalCreate = User.create;
+  User.create = async function (docs, ...args) {
+    if (docs?.[0]?.fullName === "Racing Customer") {
+      enteredResolve();
+      await hold;
+    }
+    return originalCreate.call(this, docs, ...args);
+  };
   const originalUpdateOne = User.updateOne;
   User.prototype.save = async function (...args) {
     if (this.role === "CUSTOMER" && this.fullName === "Racing Customer") {
@@ -384,12 +409,7 @@ test("customer creation serializes with a concurrent Aggregator move", async () 
   let createResponse;
   let moveResponse;
   try {
-    const createPromise = request({
-      method: "POST",
-      path: "/api/management/customers",
-      actor: agent,
-      body: { fullName: "Racing Customer", phone: "08055500102", password: "password123" },
-    });
+    const createPromise = activate("08055500102");
     await entered;
     const movePromise = request({
       method: "PATCH",
@@ -406,10 +426,10 @@ test("customer creation serializes with a concurrent Aggregator move", async () 
     [createResponse, moveResponse] = await Promise.all([createPromise, movePromise]);
   } finally {
     releaseResolve();
-    User.prototype.save = originalSave;
+    User.create = originalCreate;
     User.updateOne = originalUpdateOne;
   }
-  assert.equal(createResponse.status, 201, JSON.stringify(createResponse.body));
+  assert.match(createResponse.message, /ready/);
   assert.equal(moveResponse.status, 200, JSON.stringify(moveResponse.body));
   const created = await User.findOne({ phone: "08055500102" }).lean();
   assert.equal(String(created.agentId), String(agent._id));

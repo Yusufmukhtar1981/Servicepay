@@ -869,6 +869,10 @@ exports.registerUser = async (
      * ignored so they can never prevent an otherwise valid registration.
      */
     const eligibleReferrer = await findEligibleReferrer(referralCode);
+    const aggregatorLink = eligibleReferrer || zonalManagerId || stateManagerId || agentId
+      ? {}
+      : await require("../services/aggregatorOnboarding.service").referralAttribution(
+          normalizeReferralCode(referralCode));
     const referralAttribution = eligibleReferrer
       ? {
           referredBy: eligibleReferrer._id,
@@ -997,6 +1001,7 @@ fullName: cleanFullName,
         registrationParent?._id ||
         agentId || undefined,
       ...referralAttribution,
+      ...aggregatorLink,
     }, cleanFullName, registrationSession);
     if (registrationSession) {
       await registrationSession.commitTransaction();

@@ -222,7 +222,8 @@ test("invalid referral does not block normal registration or add attribution", a
     });
 
     assert.equal(result.status, 201);
-    assert.equal(findOneCalls, 2);
+    // Duplicate check, customer referrer, then Aggregator referral link.
+    assert.equal(findOneCalls, 3);
     assert.equal("referredBy" in createdPayload, false);
     assert.equal("referralCapturedAt" in createdPayload, false);
     assert.match(createdPayload.referralCode, /^SP-NORM-[A-F0-9]{10}$/);
