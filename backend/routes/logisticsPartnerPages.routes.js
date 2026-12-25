@@ -33,9 +33,15 @@ th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--sp-bord
 .timeline .step { margin-bottom:12px; }
 `;
 
+// These two dashboards use inline scripts, which the site-wide security policy
+// blocks. Allow them here only, and neutralise markup in every API string first.
+const PAGE_CSP = "default-src 'self';base-uri 'self';form-action 'self';frame-ancestors 'self';object-src 'none';img-src 'self' data:;style-src 'self' 'unsafe-inline';script-src 'self' 'unsafe-inline';script-src-attr 'unsafe-inline';frame-src 'self' blob:";
+const SAFE_JSON_JS = "function spSafe(v){if(typeof v==='string')return v.replace(/</g,'\\u2039').replace(/>/g,'\\u203a').replace(/\"/g,'\\u201d').replace(/'/g,'\\u2019');if(Array.isArray(v))return v.map(spSafe);if(v&&typeof v==='object')Object.keys(v).forEach(function(k){v[k]=spSafe(v[k]);});return v;}";
+
 // 1. PUBLIC TRACKING PAGE (/track)
 router.get("/track", (req, res) => {
   res.set("Content-Type", "text/html; charset=utf-8");
+  res.set("Content-Security-Policy", PAGE_CSP);
   res.send(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Track Delivery — ServicePay Logistics Partner Network</title><style>${BASE_CSS}</style></head>
@@ -53,6 +59,7 @@ router.get("/track", (req, res) => {
   <div id="out"></div>
 </div>
 <script>
+${SAFE_JSON_JS}
 const params = new URLSearchParams(location.search);
 if (params.get('code')) { document.getElementById('code').value = params.get('code'); setTimeout(lookup, 100); }
 async function lookup() {
@@ -62,7 +69,7 @@ async function lookup() {
   out.innerHTML = '<div class="card">Searching...</div>';
   try {
     const r = await fetch('/api/logistics-partners/public/track/' + encodeURIComponent(code));
-    const j = await r.json();
+    const j = spSafe(await r.json());
     if (!r.ok || !j.success) { out.innerHTML = '<div class="err">' + (j.message || 'Tracking number not found.') + '</div>'; return; }
     const d = j.data;
     out.innerHTML = '<div class="card">' +
@@ -229,6 +236,7 @@ async function bookOrder() {
 // 4. DEDICATED RESPONSIVE PARTNER PORTAL (/partners) — All 17 Modules + Offline Draft Sync!
 router.get("/partners", (req, res) => {
   res.set("Content-Type", "text/html; charset=utf-8");
+  res.set("Content-Security-Policy", PAGE_CSP);
   res.send(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Partner Portal — ServicePay Logistics Partner Network</title><style>${BASE_CSS}</style></head>
@@ -253,7 +261,9 @@ router.get("/partners", (req, res) => {
     <div id="content"></div>
   </div>
 </div>
+<script src="/api/printing/web.js"></script>
 <script>
+${SAFE_JSON_JS}
 const MODULES = ['Dashboard','New Delivery','All Orders','Live Tracking','Riders','Branches','Employees','Customers','Receipts','Pricing','Financial Reports','Expenses','Service Credits','Complaints','Notifications','Company Settings','Support'];
 let TOKEN = localStorage.getItem('sp_lpn_token') || '';
 let SESSION = null;
@@ -264,14 +274,14 @@ function api(path, opts = {}) {
   return fetch('/api/logistics-partners/portal' + path, {
     ...opts,
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + TOKEN, ...(opts.headers || {}) }
-  }).then(async r => { const j = await r.json().catch(()=>({})); if (!r.ok) throw new Error(j.message || 'Request failed'); return j.data; });
+  }).then(async r => { const j = spSafe(await r.json().catch(()=>({}))); if (!r.ok) throw new Error(j.message || 'Request failed'); return j.data; });
 }
 
 async function doLogin() {
   lMsg.innerHTML = '';
   try {
     const r = await fetch('/api/logistics-partners/auth/login', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ email: lEmail.value.trim(), password: lPass.value }) });
-    const j = await r.json();
+    const j = spSafe(await r.json());
     if (!r.ok || !j.success) throw new Error(j.message || 'Login failed');
     TOKEN = j.data.token;
     localStorage.setItem('sp_lpn_token', TOKEN);
@@ -360,10 +370,9 @@ async function openModule(mod) {
       '<button class="btn" onclick="createOrder(false)">Create Confirmed Order</button> <button class="btn btn-out" onclick="createOrder(true)">Save Offline Draft</button></div>';
     } else if (mod === 'All Orders' || mod === 'Receipts') {
       const orders = await api('/orders');
-      content.innerHTML = '<div class="card"><h3>' + mod + ' (' + orders.length + ')</h3><table><tr><th>Tracking</th><th>Route</th><th>Receiver</th><th>Total / Payment</th><th>Status</th><th>Receipt</th></tr>' +
+      content.innerHTML = '<div class="card"><button class="btn btn-out" style="float:right" onclick="SPPrint.settings()">Printer settings</button><h3>' + mod + ' (' + orders.length + ')</h3><table><tr><th>Tracking</th><th>Route</th><th>Receiver</th><th>Total / Payment</th><th>Status</th><th>Receipt</th></tr>' +
         orders.map(o => '<tr><td><strong>' + o.trackingNumber + '</strong></td><td>' + o.pickupState + ' &rarr; ' + o.destinationState + '</td><td>' + o.receiverName + '</td><td>₦' + o.totalAmount + ' (' + o.paymentStatus + ')</td><td><span class="badge">' + o.status + '</span></td><td>' +
-          '<button class="btn btn-out" onclick="openReceipt(\\'' + o._id + '\\',\\'html\\')">Print/Share</button> ' +
-          '<button class="btn btn-out" onclick="openReceipt(\\'' + o._id + '\\',\\'pdf\\')">PDF</button></td></tr>').join('') +
+          '<button class="btn btn-out" onclick="SPPrint.open(\\'' + o._id + '\\',\\'' + o.trackingNumber + '\\')">Print / Share</button></td></tr>').join('') +
       '</table></div>';
     } else if (mod === 'Branches') {
       const rows = await api('/branches');
@@ -395,7 +404,7 @@ async function openModule(mod) {
     } else if (mod === 'Live Tracking') {
       content.innerHTML = '<div class="card"><h3>Live Public Tracking Link</h3><p>Share <a target="_blank" href="/track">https://api.servicepay.ng/track</a> or scan the QR code printed on every co-branded delivery receipt.</p></div>';
     } else if (mod === 'Company Settings') {
-      content.innerHTML = '<div class="card"><h3>Company Profile & Booking Page</h3><p><strong>' + SESSION.partner.companyName + '</strong> • Partner ID: ' + SESSION.partner.partnerId + '<br/>Public Online Booking URL: <a target="_blank" href="/logistics/' + SESSION.partner.slug + '">/logistics/' + SESSION.partner.slug + '</a></p></div>';
+      content.innerHTML = '<div class="card"><h3>Printer Settings</h3><button class="btn" onclick="SPPrint.settings()">Open printer settings</button></div><div class="card"><h3>Company Profile & Booking Page</h3><p><strong>' + SESSION.partner.companyName + '</strong> • Partner ID: ' + SESSION.partner.partnerId + '<br/>Public Online Booking URL: <a target="_blank" href="/logistics/' + SESSION.partner.slug + '">/logistics/' + SESSION.partner.slug + '</a></p></div>';
     } else {
       content.innerHTML = '<div class="card"><h3>ServicePay Partner Support</h3><p>For billing adjustments, credit top-ups, branch limits, or technical support, contact ServicePay Head Office Support.</p></div>';
     }
@@ -429,13 +438,7 @@ async function createOrder(asDraft) {
   const res = await api('/orders', { method:'POST', body:JSON.stringify(payload) });
   alert('Order confirmed! Tracking Number: ' + res.order.trackingNumber + ' | Delivery OTP: ' + (res.deliveryOtp || 'N/A'));
   openModule('All Orders');
-}
-
-async function openReceipt(id, kind) {
-  const r = await fetch('/api/logistics-partners/portal/orders/' + id + '/receipt.' + kind, { headers: { Authorization: 'Bearer ' + TOKEN } });
-  const blob = await r.blob();
-  const url = URL.createObjectURL(blob);
-  window.open(url, '_blank');
+  SPPrint.afterRegistration(res.order._id, res.order.trackingNumber);
 }
 
 window.addEventListener('online', () => { renderOfflineBar(); });

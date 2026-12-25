@@ -20,6 +20,7 @@ const {
   PartnerNotification,
   PartnerAuditLog,
 } = require("../models/logisticsPartner.models");
+const { findPartnerOrderForMember } = require("./printing.routes");
 const {
   authenticatePartner,
   requirePartnerPermission,
@@ -247,7 +248,7 @@ p.post("/orders/:id/status", wrap((req) => lpn.transitionOrderStatus(req)));
 // Receipts (HTML, PDF A4 / 80mm / 58mm, SVG Image)
 p.get("/orders/:id/receipt.html", requirePartnerPermission("PRINT_RECEIPTS"), async (req, res) => {
   try {
-    const order = await PartnerDeliveryOrder.findOne({ _id: req.params.id, partnerId: req.tenantPartnerId }).lean();
+    const order = await findPartnerOrderForMember(req, req.params.id).catch((e) => { if (e.status === 404 || e.status === 400) return null; throw e; });
     if (!order) return res.status(404).send("Order not found.");
     const receipt = await PartnerReceipt.findOneAndUpdate(
       { partnerId: req.tenantPartnerId, orderId: order._id },
@@ -263,7 +264,7 @@ p.get("/orders/:id/receipt.html", requirePartnerPermission("PRINT_RECEIPTS"), as
 
 p.get("/orders/:id/receipt.pdf", requirePartnerPermission("PRINT_RECEIPTS"), async (req, res) => {
   try {
-    const order = await PartnerDeliveryOrder.findOne({ _id: req.params.id, partnerId: req.tenantPartnerId }).lean();
+    const order = await findPartnerOrderForMember(req, req.params.id).catch((e) => { if (e.status === 404 || e.status === 400) return null; throw e; });
     if (!order) return res.status(404).json({ success: false, message: "Order not found." });
     const receipt = await PartnerReceipt.findOne({ partnerId: req.tenantPartnerId, orderId: order._id }).lean();
     const pdf = await receiptSvc.generateCoBrandedReceiptPdf({ partner: req.partner, order, receipt, format: req.query.format || "a4" });
@@ -277,7 +278,7 @@ p.get("/orders/:id/receipt.pdf", requirePartnerPermission("PRINT_RECEIPTS"), asy
 
 p.get("/orders/:id/receipt.svg", requirePartnerPermission("PRINT_RECEIPTS"), async (req, res) => {
   try {
-    const order = await PartnerDeliveryOrder.findOne({ _id: req.params.id, partnerId: req.tenantPartnerId }).lean();
+    const order = await findPartnerOrderForMember(req, req.params.id).catch((e) => { if (e.status === 404 || e.status === 400) return null; throw e; });
     if (!order) return res.status(404).send("Order not found.");
     const receipt = await PartnerReceipt.findOne({ partnerId: req.tenantPartnerId, orderId: order._id }).lean();
     res.set("Content-Type", "image/svg+xml; charset=utf-8");
@@ -290,7 +291,7 @@ p.get("/orders/:id/receipt.svg", requirePartnerPermission("PRINT_RECEIPTS"), asy
 
 p.get("/orders/:id/receipt.png", requirePartnerPermission("PRINT_RECEIPTS"), async (req, res) => {
   try {
-    const order = await PartnerDeliveryOrder.findOne({ _id: req.params.id, partnerId: req.tenantPartnerId }).lean();
+    const order = await findPartnerOrderForMember(req, req.params.id).catch((e) => { if (e.status === 404 || e.status === 400) return null; throw e; });
     if (!order) return res.status(404).json({ success: false, message: "Order not found." });
     const receipt = await PartnerReceipt.findOne({ partnerId: req.tenantPartnerId, orderId: order._id }).lean();
     const png = receiptSvc.generateReceiptPngBuffer({ partner: req.partner, order, receipt });

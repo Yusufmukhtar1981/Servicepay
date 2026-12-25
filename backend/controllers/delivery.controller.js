@@ -1568,6 +1568,8 @@ const authorizeCustomerDeliveryDoc = async (req) => {
   return delivery;
 };
 
+exports.authorizeCustomerDeliveryDoc = authorizeCustomerDeliveryDoc;
+
 exports.getCustomerDeliveryDocumentPdf = (docType) => async (req, res) => {
   try {
     const delivery = await authorizeCustomerDeliveryDoc(req);

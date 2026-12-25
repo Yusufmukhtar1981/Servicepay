@@ -329,6 +329,7 @@ app.use(
   deliveryRoutes
 );
 app.use("/api/delivery-center", deliveryCenterRoutes);
+app.use("/api/printing", require("./routes/printing.routes"));
 app.use("/api/sdde", require("./routes/sdde.routes"));
 app.use("/api/v1/sdde", require("./routes/sddeReseller.routes"));
 app.use("/api/logistics-partners", require("./routes/logisticsPartner.routes"));

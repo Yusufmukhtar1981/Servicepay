@@ -298,15 +298,15 @@ function encodeQrMatrix(text) {
     upward = !upward;
   }
 
-  // Write Format Info (EC Level M, Mask 0)
+  // Write Format Info (EC Level M, Mask 0). Arguments are (row, column).
   const fmt = QR_FORMAT_M[0];
-  for (let i = 0; i <= 5; i++) setMod(8, i, (fmt >> i) & 1, true);
-  setMod(8, 7, (fmt >> 6) & 1, true);
+  for (let i = 0; i <= 5; i++) setMod(i, 8, (fmt >> i) & 1, true);
+  setMod(7, 8, (fmt >> 6) & 1, true);
   setMod(8, 8, (fmt >> 7) & 1, true);
-  setMod(7, 8, (fmt >> 8) & 1, true);
-  for (let i = 9; i < 15; i++) setMod(14 - i, 8, (fmt >> i) & 1, true);
-  for (let i = 0; i < 8; i++) setMod(size - 1 - i, 8, (fmt >> i) & 1, true);
-  for (let i = 8; i < 15; i++) setMod(8, size - 15 + i, (fmt >> i) & 1, true);
+  setMod(8, 7, (fmt >> 8) & 1, true);
+  for (let i = 9; i < 15; i++) setMod(8, 14 - i, (fmt >> i) & 1, true);
+  for (let i = 0; i < 8; i++) setMod(8, size - 1 - i, (fmt >> i) & 1, true);
+  for (let i = 8; i < 15; i++) setMod(size - 15 + i, 8, (fmt >> i) & 1, true);
 
   return mat;
 }
