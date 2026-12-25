@@ -62,6 +62,11 @@ void main() {
     ));
     await tester.pumpAndSettle();
     await _fillCounterForm(tester);
+    await tester.ensureVisible(
+        find.byKey(const Key('counter-prohibited-items-ack')));
+    await tester.tap(find.byKey(const Key('counter-prohibited-items-ack')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('counter-get-quote')));
     await tester.tap(find.byKey(const Key('counter-get-quote')));
     await tester.pumpAndSettle();
     expect(find.text('₦2,500'), findsOneWidget);
@@ -149,8 +154,8 @@ void main() {
     }
     await tester.tap(find.byKey(const Key('counter-get-quote')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Acknowledge the prohibited-items'),
-        findsOneWidget);
+    expect(find.textContaining('accept the prohibited-items declaration'),
+        findsWidgets);
     expect(api.quoteCalls, 0);
 
     final Finder acknowledgement =
@@ -172,6 +177,10 @@ void main() {
 
   testWidgets('legacy wallet retry without linked customer is not submitted',
       (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1200, 3200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final Map<String, dynamic> draft = <String, dynamic>{
       'kind': 'DELIVERY',
       'sender': <String, dynamic>{

@@ -240,6 +240,10 @@ void main() {
 
   testWidgets('profile verification uses SessionStore token and existing phone',
       (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     var verificationCalls = 0;
     final client = MockClient((request) async {
       if (request.url.path == '/api/auth/profile') {
@@ -277,8 +281,15 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Verify existing phone'), 300);
-    await tester.tap(find.text('Verify existing phone'));
+    Future<void> reveal(Finder target) async {
+      for (var step = 0; step < 12 && target.hitTestable().evaluate().isEmpty; step++) {
+        await tester.drag(find.byType(Scrollable).first, const Offset(0, -250));
+        await tester.pumpAndSettle();
+      }
+      expect(target.hitTestable(), findsOneWidget);
+    }
+    await reveal(find.text('Verify existing phone'));
+    await tester.tap(find.text('Verify existing phone').hitTestable());
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'Password123!');
     await tester.tap(find.text('Continue'));
@@ -287,8 +298,8 @@ void main() {
     expect(launched?.origin, 'https://api.servicepay.ng');
     expect(launched?.path, '/account-recovery/page');
     expect(find.text('Open secure page'), findsOneWidget);
-    await tester.ensureVisible(find.text('Open secure page'));
-    await tester.tap(find.text('Open secure page'));
+    await reveal(find.text('Open secure page'));
+    await tester.tap(find.text('Open secure page').hitTestable());
     await tester.pumpAndSettle();
     expect(launchCalls, 2);
     expect(verificationCalls, 1);

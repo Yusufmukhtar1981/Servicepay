@@ -1,3 +1,4 @@
+import 'printing/record_print.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
@@ -1554,6 +1555,11 @@ class _MyInterstateShipmentsScreenState
                                   style: const TextStyle(fontSize: 11),
                                 ),
                                 IconButton(
+                                  icon: const Icon(Icons.print_outlined),
+                                  tooltip: 'Print receipt, waybill or label',
+                                  onPressed: () => showRecordPrint(context, scope: 'interstate', id: '${shipment['_id'] ?? shipment['id'] ?? ''}', tracking: '${shipment['trackingNumber'] ?? ''}'),
+                                ),
+                                IconButton(
                                   icon: const Icon(Icons.location_searching),
                                   tooltip: 'Track shipment',
                                   onPressed: () => Navigator.of(context).push(
@@ -1712,6 +1718,10 @@ class _InterstateShipmentDetailScreenState
       appBar: AppBar(title: const Text('Shipment details')),
       body: ListView(padding: const EdgeInsets.all(20), children: <Widget>[
         _TrackingResult(shipment: _shipment!),
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: RecordPrintButton(scope: 'interstate', id: widget.shipmentId, tracking: '${_shipment!['trackingNumber'] ?? ''}'),
+        ),
         if (adjustment.isNotEmpty)
           Card(
             margin: const EdgeInsets.only(top: 16),

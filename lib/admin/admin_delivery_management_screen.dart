@@ -1,3 +1,4 @@
+import '../printing/record_print.dart';
 import 'package:flutter/material.dart';
 
 import 'admin_delivery_api.dart';
@@ -185,6 +186,12 @@ class _AdminDeliveryManagementScreenState
                   label: Text(status.replaceAll('_', ' ')),
                   visualDensity: VisualDensity.compact,
                 ),
+                if (deliveryId.isNotEmpty)
+                  IconButton(
+                    tooltip: 'Print receipt, waybill or label',
+                    icon: const Icon(Icons.print_outlined),
+                    onPressed: () => showRecordPrint(context, scope: 'branch', id: deliveryId, tracking: _text(delivery['trackingNumber'], fallback: deliveryId)),
+                  ),
               ],
             ),
             const SizedBox(height: 12),
@@ -246,6 +253,7 @@ class _AdminDeliveryManagementScreenState
             onPressed: _loading ? null : _loadDeliveries,
             icon: const Icon(Icons.refresh),
           ),
+          const PrinterSettingsAction(),
         ],
       ),
       body: Column(

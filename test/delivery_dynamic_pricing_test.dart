@@ -94,6 +94,11 @@ void main() {
     for (final entry in values.entries) {
       await tester.enterText(find.widgetWithText(TextFormField, entry.key), entry.value);
     }
+    final Finder declaration =
+        find.byKey(const Key('prohibited-items-declaration-checkbox'));
+    await tester.ensureVisible(declaration);
+    await tester.tap(declaration);
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Request Delivery'));
     await tester.tap(find.text('Request Delivery'));
     await tester.runAsync(() async {

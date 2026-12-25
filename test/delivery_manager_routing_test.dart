@@ -48,10 +48,13 @@ class _FakeDeliveryManagerApi extends DeliveryManagerApi {
     String status = 'ALL',
     String source = 'ALL',
     String scope = 'ALL',
+    String paymentStatus = 'ALL',
     String search = '',
     String period = 'monthly',
     String? startDate,
     String? endDate,
+    int page = 1,
+    int limit = 15,
   }) async =>
       <String, dynamic>{
         'items': <Map<String, dynamic>>[
@@ -87,7 +90,12 @@ class _FakeDeliveryManagerApi extends DeliveryManagerApi {
       '<html><body>RECEIPT</body></html>';
 
   @override
-  Future<List<Map<String, dynamic>>> getRiders({String period = 'monthly', String search = ''}) async => <Map<String, dynamic>>[];
+  Future<List<Map<String, dynamic>>> getRiders({
+    String period = 'monthly',
+    String search = '',
+    String? startDate,
+    String? endDate,
+  }) async => <Map<String, dynamic>>[];
 
   @override
   Future<List<Map<String, dynamic>>> getExpenses({String period = 'monthly'}) async => <Map<String, dynamic>>[];
@@ -112,6 +120,10 @@ class _FakeDeliveryManagerApi extends DeliveryManagerApi {
 
 void main() {
   testWidgets('DELIVERY_MANAGER routes directly to DeliveryManagerDashboardScreen (not RoleDashboardScreen)', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final Widget routed = authenticatedHomeForRole('DELIVERY_MANAGER');
     expect(routed, isNotNull);
 
@@ -134,24 +146,27 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
 
-    expect(find.text('ServicePay Delivery Management Center'), findsOneWidget);
-    expect(find.text('Amina Yusuf'), findsOneWidget);
-    expect(find.textContaining('SPDM-2026-KANO'), findsOneWidget);
-    expect(find.textContaining('Kano Central Delivery Office (SPOFF-KAN-001)'), findsOneWidget);
-    expect(find.textContaining('08030009999'), findsOneWidget);
-    expect(find.text('Create Offline Delivery'), findsOneWidget);
+    expect(find.text('Kano Central Delivery Office'), findsOneWidget);
+    expect(find.textContaining('Amina Yusuf'), findsOneWidget);
+    expect(find.textContaining('No Delivery Office assigned'), findsNothing);
+    expect(find.text('Create New Delivery'), findsOneWidget);
 
-    await tester.tap(find.text('Orders & Offline'));
-    await tester.pumpAndSettle();
-    expect(find.text('SPD-20261221-DM01 • OFFLINE_WALK_IN • INTRASTATE'), findsOneWidget);
-    expect(find.text('Assign Rider'), findsOneWidget);
-    expect(find.text('Receipt (PDF/Print/Share)'), findsOneWidget);
+    Future<void> openModule(String name) async {
+      final item = find.text(name).first;
+      await tester.ensureVisible(item);
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
 
-    await tester.tap(find.text('Riders'));
-    await tester.pumpAndSettle();
-    expect(find.text('+ Create New Rider'), findsOneWidget);
-    expect(find.text('Link Existing Account'), findsOneWidget);
+    await openModule('All Deliveries');
+    expect(find.textContaining('SPD-20261221-DM01'), findsWidgets);
+    expect(find.text('Assign'), findsOneWidget);
+    expect(find.text('Print Receipt'), findsWidgets);
+
+    await openModule('My Riders');
+    expect(find.text('Register Rider'), findsWidgets);
   });
 
   testWidgets('Unassigned DELIVERY_MANAGER sees clear Office Assignment notice instead of generic user dashboard', (WidgetTester tester) async {

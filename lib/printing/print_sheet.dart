@@ -12,7 +12,7 @@ const Map<String, String> _types = <String, String>{
   'receipt': 'Receipt',
   'waybill': 'Waybill',
   'label': 'Parcel Label',
-  'barcode': 'Tracking Barcode',
+  'barcode': 'Barcode & QR Code',
 };
 
 /// Print, reprint, preview, download and share for one delivery.

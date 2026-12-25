@@ -4,12 +4,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:local_auth_platform_interface/types/auth_messages.dart';
 import 'package:biometric_storage/biometric_storage.dart';
 import 'package:servicepay_app/biometric_settings_screen.dart';
 import 'package:servicepay_app/login_screen.dart';
 import 'package:servicepay_app/services/biometric_auth_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class FakeAuth extends LocalAuthentication {
   FakeAuth({
@@ -93,19 +95,16 @@ BiometricAuthService service({
 }) {
   return BiometricAuthService(
     localAuthentication: auth ?? FakeAuth(),
-    keyValueStore:
-        keys ??
+    keyValueStore: keys ??
         (FakeKeys()..values['servicepay_biometric_device_id'] = 'device'),
     credentialStore: credentials ?? FakeCredentials('old-credential'),
-    client:
-        client ??
+    client: client ??
         ReplyClient(
           200,
           '{"token":"token","credential":"next","data":{"user":{"id":"u"}}}',
         ),
-    sessionTokenWriter: tokens == null
-        ? null
-        : (value) async => tokens.add(value),
+    sessionTokenWriter:
+        tokens == null ? null : (value) async => tokens.add(value),
   );
 }
 
@@ -113,12 +112,12 @@ void main() {
   test('PATCH settings persists a rotated credential before success', () async {
     final credentials = FakeCredentials('old-credential');
     final client = ReplyClient(200, '{"credential":"rotated-credential"}');
-    final result = await service(credentials: credentials, client: client)
-        .updateSettings(
-          'session-token',
-          loginEnabled: true,
-          transactionEnabled: false,
-        );
+    final result =
+        await service(credentials: credentials, client: client).updateSettings(
+      'session-token',
+      loginEnabled: true,
+      transactionEnabled: false,
+    );
     expect(result, isTrue);
     expect(credentials.value, 'rotated-credential');
   });
@@ -176,7 +175,7 @@ void main() {
   });
 
   test(
-    'credential cancellation/invalidation clears local enrollment',
+    'cancellation preserves enrollment and a second attempt can succeed',
     () async {
       final keys = FakeKeys()
         ..values['servicepay_biometric_device_id'] = 'device';
@@ -185,10 +184,24 @@ void main() {
       )..readError = AuthException(AuthExceptionCode.userCanceled, 'cancelled');
       final instance = service(keys: keys, credentials: credentials);
       expect(await instance.credentialAfterAuthentication(), isNull);
-      expect(await instance.isEnrolled(), isFalse);
-      expect(credentials.value, isNull);
+      expect(await instance.isEnrolled(), isTrue);
+      credentials.readError = null;
+      expect(await instance.credentialAfterAuthentication(), 'stale');
     },
   );
+
+  test('an absent Keystore value clears stale local enrollment', () async {
+    final instance = service(credentials: FakeCredentials(null));
+    expect(await instance.credentialAfterAuthentication(), isNull);
+    expect(await instance.isEnrolled(), isFalse);
+  });
+
+  test('a rejected remote opt-out does not claim to remove the device',
+      () async {
+    final instance = service(client: ReplyClient(503, '{}'));
+    expect(await instance.revoke('token'), isFalse);
+    expect(await instance.isEnrolled(), isTrue);
+  });
 
   test(
     'revoked server credential and reinstall loss clear enrollment',
@@ -304,5 +317,22 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('Unable to load biometric settings.'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
+  });
+
+  test('only fresh password authorization can enroll a credential', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = FakeCredentials(null);
+    final client = MockClient((request) async {
+      expect(request.url.path, endsWith('/biometric/enroll'));
+      return request.headers['Authorization'] == 'Bearer fresh-disposable-session'
+          ? http.Response('{"credential":"protected","deviceId":"enrolled-device"}', 201)
+          : http.Response('{"code":"PASSWORD_REAUTH_REQUIRED"}', 403);
+    });
+    final auth = service(client: client, credentials: store, keys: FakeKeys());
+    await expectLater(auth.enroll('stale-disposable-session'),
+        throwsA(isA<BiometricPasswordRequired>()));
+    expect(store.value, isNull);
+    expect(await auth.enroll('fresh-disposable-session'), isTrue);
+    expect(store.value, 'protected');
   });
 }

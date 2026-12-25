@@ -116,8 +116,10 @@ class _BranchCounterCreateScreenState extends State<BranchCounterCreateScreen> {
         'BUSINESS_GOODS',
         'OTHER'
       ].contains(_category)) _category = 'OTHER';
+      // Local-delivery drafts only carry the "...Accepted" field.
       _prohibitedItemsAcknowledged =
-          draft['prohibitedItemsAcknowledged'] == true;
+          draft['prohibitedItemsAcknowledged'] == true ||
+              draft['prohibitedItemsDeclarationAccepted'] == true;
       _unusableWalletRetry =
           '${draft['paymentMethod'] ?? ''}'.toUpperCase() == 'WALLET' &&
               '${draft['customerId'] ?? ''}'.trim().isEmpty;
@@ -322,6 +324,10 @@ class _BranchCounterCreateScreenState extends State<BranchCounterCreateScreen> {
           _created = order;
           _recovering = false;
         });
+        await autoPrintRecord(context,
+            scope: '${order['kind'] ?? _kind}' == 'INTERSTATE' ? 'interstate' : 'branch',
+            id: '${order['_id'] ?? order['id'] ?? ''}',
+            tracking: '${order['trackingNumber'] ?? ''}');
       }
     } catch (error) {
       // Keep the account-bound quote and idempotency key across ambiguous errors.
@@ -740,6 +746,14 @@ class _BranchCounterCreateScreenState extends State<BranchCounterCreateScreen> {
                       text:
                           'Payment is not marked paid by order registration. A manager must approve counter payment evidence.'),
                   const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: RecordPrintButton(
+                        scope: '${order['kind'] ?? _kind}' == 'INTERSTATE' ? 'interstate' : 'branch',
+                        id: '${order['_id'] ?? order['id'] ?? ''}',
+                        tracking: '${order['trackingNumber'] ?? ''}'),
+                  ),
+                  const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(

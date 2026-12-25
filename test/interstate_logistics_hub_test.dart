@@ -306,8 +306,11 @@ void main() {
       await tester.enterText(
           find.widgetWithText(TextFormField, field.key), field.value);
     }
-    await tester.tap(find.text(
-        'I confirm this parcel contains no prohibited, illegal or dangerous goods.'));
+    final Finder declaration =
+        find.byKey(const Key('prohibited-items-declaration-checkbox'));
+    await tester.ensureVisible(declaration);
+    await tester.tap(declaration);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
 

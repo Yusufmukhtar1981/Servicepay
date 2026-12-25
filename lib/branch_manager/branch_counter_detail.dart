@@ -180,6 +180,8 @@ class _BranchCounterOrderScreenState extends State<BranchCounterOrderScreen> {
             _receiptButton('A4'),
             _receiptButton('THERMAL'),
           ]),
+          const SizedBox(height: 8),
+          RecordPrintButton(scope: _kind == 'INTERSTATE' ? 'interstate' : 'branch', id: _id, tracking: '${_order['trackingNumber'] ?? ''}'),
           if (_unpaid && !_wallet) ...<Widget>[
             const SizedBox(height: 14),
             OutlinedButton.icon(

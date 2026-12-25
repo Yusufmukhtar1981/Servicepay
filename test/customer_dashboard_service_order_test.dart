@@ -34,7 +34,7 @@ void main() {
     });
   });
 
-  testWidgets('shows nine services in three rows and opens the existing routes',
+  testWidgets('shows eleven services in order and opens the existing routes',
       (WidgetTester tester) async {
     final _DashboardRouteObserver observer = _DashboardRouteObserver();
     int electricityBuilderCalls = 0;
@@ -76,6 +76,8 @@ void main() {
       'EduPay',
       'Keke Napep',
       'Flight Booking',
+      'Properties',
+      'Cash Gift',
     ];
 
     final mark = find.byKey(const Key('customer-dashboard-logo'));
@@ -101,10 +103,11 @@ void main() {
     expect(
       tester.widget<GridView>(find.byKey(const Key('customer-services-grid')))
           .semanticChildCount,
-      9,
+      11,
     );
-    for (int row = 0; row < 3; row++) {
-      final List<Offset> rowPositions = positions.sublist(row * 3, row * 3 + 3);
+    for (int row = 0; row < 4; row++) {
+      final List<Offset> rowPositions =
+          positions.sublist(row * 3, (row * 3 + 3).clamp(0, positions.length));
       expect(
         rowPositions.every(
           (Offset position) => (position.dy - rowPositions.first.dy).abs() < 20,
@@ -113,12 +116,12 @@ void main() {
         reason: 'Main service row ${row + 1} is not horizontal',
       );
       expect(
-        rowPositions[0].dx < rowPositions[1].dx &&
-            rowPositions[1].dx < rowPositions[2].dx,
+        <int>[for (int i = 1; i < rowPositions.length; i++) i]
+            .every((int i) => rowPositions[i - 1].dx < rowPositions[i].dx),
         isTrue,
         reason: 'Main service order changed in row ${row + 1}',
       );
-      if (row < 2) {
+      if (row < 3) {
         expect(
           rowPositions[0].dy < positions[(row + 1) * 3].dy,
           isTrue,
@@ -185,7 +188,7 @@ void main() {
 
   for (final double width in <double>[320, 360, 390, 430, 600]) {
     for (final double textScale in <double>[1, 2]) {
-      testWidgets('nine labels fit at width $width and scale $textScale',
+      testWidgets('eleven labels fit at width $width and scale $textScale',
           (WidgetTester tester) async {
         tester.view.physicalSize = Size(width, 1500);
         tester.view.devicePixelRatio = 1;
@@ -207,10 +210,11 @@ void main() {
         final SliverGridDelegateWithFixedCrossAxisCount delegate =
             widget.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
         expect(delegate.crossAxisCount, 3);
-        expect(widget.semanticChildCount, 9);
+        expect(widget.semanticChildCount, 11);
         for (final String title in <String>[
           'Data', 'Airtime', 'Delivery', 'EduPay', 'Marketplace', 'Electricity',
-          'NIN Verification', 'Keke Napep', 'Flight Booking',
+          'NIN Verification', 'Keke Napep', 'Flight Booking', 'Properties',
+          'Cash Gift',
         ]) {
           final Finder label = find.descendant(of: grid, matching: find.text(title));
           expect(label, findsOneWidget);

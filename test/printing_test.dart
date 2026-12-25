@@ -78,7 +78,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: Scaffold(body: PrintPanel(client: c, deliveryId: 'd1', tracking: 'SPD-1'))));
     await tester.pumpAndSettle();
     expect(find.text('Reprint Receipt'), findsOneWidget);
-    for (final String label in <String>['Waybill', 'Parcel Label', 'Tracking Barcode', 'Download PDF', 'Share Receipt', 'Preview']) {
+    for (final String label in <String>['Waybill', 'Parcel Label', 'Barcode & QR Code', 'Download PDF', 'Share Receipt', 'Preview']) {
       expect(find.text(label), findsOneWidget, reason: label);
     }
     await tester.tap(find.text('Parcel Label'));

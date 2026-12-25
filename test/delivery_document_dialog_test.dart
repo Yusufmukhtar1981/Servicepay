@@ -71,7 +71,7 @@ void main() {
 
     await tester.tap(find.text('80mm Thermal'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Share PDF'));
+    await tester.tap(find.text('Share Receipt'));
     await tester.pumpAndSettle();
     expect(find.text('PDF shared successfully.'), findsOneWidget);
 
@@ -79,7 +79,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('58mm Thermal'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Print'));
+    await tester.tap(find.text('Print Receipt'));
     await tester.pumpAndSettle();
     expect(find.text('Print preview opened.'), findsOneWidget);
 

@@ -217,6 +217,9 @@ void main() {
       final double scale = layout.value;
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
+      // Fresh state per layout: the carousel animates height changes, so a
+      // reused state would be measured mid-animation from the previous size.
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(
         MaterialApp(
           home: MediaQuery(

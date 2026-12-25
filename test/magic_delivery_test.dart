@@ -120,6 +120,13 @@ void main() {
   }
 
   Future<void> submit(WidgetTester tester) async {
+    final Finder declaration =
+        find.byKey(const Key('prohibited-items-declaration-checkbox'));
+    if (tester.widget<Checkbox>(declaration).value != true) {
+      await tester.ensureVisible(declaration);
+      await tester.tap(declaration);
+      await tester.pumpAndSettle();
+    }
     final btn = find.text('Request Delivery');
     await tester.ensureVisible(btn);
     await settle(tester);
@@ -174,6 +181,12 @@ void main() {
       'receiverPhone': '08031234567',
       'packageDescription': 'Documents',
       'deliveryPriceVersion': 7,
+      'prohibitedItemsDeclarationAccepted': true,
+      'prohibitedItemsDeclaration': <String, dynamic>{
+        'accepted': true,
+        'version': '2026-12-prohibited-items-v1',
+        'channel': 'CUSTOMER_ANDROID',
+      },
       'confirmed': true,
       'transactionPin': '4321',
       'confirmedDeliveryFee': 1500,

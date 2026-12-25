@@ -26,6 +26,8 @@ void main() {
     'EduPay',
     'Keke Napep',
     'Flight Booking',
+    'Properties',
+    'Cash Gift',
   ];
   const destinations = <String, String>{
     'Data': 'DataScreen',
@@ -37,6 +39,8 @@ void main() {
     'NIN Verification': 'IdVerificationScreen',
     'Keke Napep': 'KekeOrderScreen',
     'Flight Booking': 'FlightBookingUnavailableScreen',
+    'Properties': 'ServicePayPropertiesScreen',
+    'Cash Gift': 'ServicePayCashGiftScreen',
     'ServicePay Amana': 'AmanaScreen',
     'ServicePay Solar': 'SolarScreen',
     'Phone Financing': 'PhoneFinancingScreen',
@@ -151,7 +155,7 @@ void main() {
           matching: find.byWidgetPredicate((widget) =>
               widget is InkWell &&
               widget.key.toString().contains('customer-quick-service-')));
-      expect(shortcuts, findsNWidgets(9));
+      expect(shortcuts, findsNWidgets(11));
       final labels = shortcuts
           .evaluate()
           .map((element) => (element.widget.key as ValueKey<String>)

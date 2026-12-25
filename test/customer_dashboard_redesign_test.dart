@@ -232,7 +232,7 @@ void main() {
     double top(Key key) =>
         tester.getTopLeft(find.byKey(key, skipOffstage: false)).dy;
     final wallet = top(const Key('servicepay-wallet-card'));
-    final funding = top(const Key('customer-funding-account'));
+    final funding = top(const Key('dashboard-dual-virtual-accounts'));
     final insights = top(const Key('customer-transaction-insights'));
     final services = top(const Key('customer-quick-services'));
     final activity = top(const Key('customer-recent-activity'));
@@ -750,16 +750,16 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
 
-    expect(find.byKey(const Key('customer-funding-account')), findsOneWidget);
+    expect(find.byKey(const Key('dashboard-dual-virtual-accounts')), findsOneWidget);
     expect(find.text('0123456789'), findsOneWidget);
     expect(find.text('Ada Okafor'), findsOneWidget);
     await tester.runAsync(() async {
-      await tester.tap(find.byKey(const Key('customer-copy-account')));
+      await tester.tap(find.byKey(const Key('copy-securewave-account')));
       await Future<void>.delayed(const Duration(milliseconds: 20));
     });
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('Account number copied'), findsOneWidget);
+    expect(find.text('Account Number Copied'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -815,15 +815,15 @@ void main() {
       for (var i = 0; i < 12; i++) {
         await tester.pump(const Duration(milliseconds: 40));
       }
-      final card = find.byKey(const Key('customer-funding-account'));
-      // The unchanged approved card wraps its caption in the widget-test font.
+      final card = find.byKey(const Key('dashboard-dual-virtual-accounts'));
+      // Both provider columns stay compact inside the wallet card.
       expect(tester.getSize(card).height, lessThanOrEqualTo(144));
       expect(find.text('0123456789'), findsOneWidget);
       expect(find.text('ServicePay Bank'), findsOneWidget);
       expect(find.text('Ada Okafor A Very Long Account Holder Name'),
           findsOneWidget);
-      await tester.ensureVisible(find.byKey(const Key('customer-copy-account')));
-      await tester.tap(find.byKey(const Key('customer-copy-account')));
+      await tester.ensureVisible(find.byKey(const Key('copy-securewave-account')));
+      await tester.tap(find.byKey(const Key('copy-securewave-account')));
       await tester.pump();
       expect(copied, '0123456789');
       await tester.ensureVisible(find.text('Recent Activity'));

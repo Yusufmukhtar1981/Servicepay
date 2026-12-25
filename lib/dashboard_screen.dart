@@ -2670,7 +2670,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             begin: Alignment.topRight,
             end: Alignment.bottomLeft,
             colors: <Color>[
-              Color(0x33061F1A),
+              Color(0x3C061F1A),
               CustomerDashboardPalette.walletScrim,
             ],
           ),

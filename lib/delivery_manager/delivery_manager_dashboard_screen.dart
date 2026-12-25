@@ -573,7 +573,10 @@ class _DeliveryManagerDashboardScreenState
         Map<String, dynamic>.from((_dashboard['territory'] as Map?) ?? const {});
     final List<dynamic> alerts = (_dashboard['alerts'] as List?) ?? const <dynamic>[];
 
-    final String officeName = (off['name'] ?? 'Assigned Delivery Office').toString();
+    final bool hasOffice = off.isNotEmpty;
+    final String officeName = hasOffice
+        ? (off['name'] ?? 'Assigned Delivery Office').toString()
+        : 'No Delivery Office assigned yet. Contact Head Office.';
     final String officeCode = (off['officeCode'] ?? off['code'] ?? 'OFFICE').toString();
     final String managerName = (mgr['fullName'] ?? mgr['name'] ?? 'Delivery Manager').toString();
     final String officeAddr = <String>[
@@ -617,8 +620,8 @@ class _DeliveryManagerDashboardScreenState
                         color: _brandDark,
                       ),
                     ),
-                    _badge(officeCode, bg: const Color(0xFFE5ECE8), fg: const Color(0xFF334E42)),
-                    _badge(
+                    if (hasOffice) _badge(officeCode, bg: const Color(0xFFE5ECE8), fg: const Color(0xFF334E42)),
+                    if (hasOffice) _badge(
                       statusText,
                       bg: statusText == 'ACTIVE' ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
                       fg: statusText == 'ACTIVE' ? const Color(0xFF166534) : const Color(0xFF92400E),
@@ -1090,6 +1093,7 @@ class _DeliveryManagerDashboardScreenState
                 // ignore: deprecated_member_use
                 value: _orderStatus,
                 isDense: true,
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'Status',
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
@@ -1113,6 +1117,7 @@ class _DeliveryManagerDashboardScreenState
                 // ignore: deprecated_member_use
                 value: _orderPayment,
                 isDense: true,
+                isExpanded: true,
                 decoration: InputDecoration(
                   labelText: 'Payment',
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(9)),
