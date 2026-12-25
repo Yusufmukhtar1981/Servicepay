@@ -11,6 +11,8 @@ const User = require("../models/user.model");
 const Delivery = require("../models/delivery.model");
 const { DeliveryAuditLog } = require("../models/deliveryCenter.models");
 const lpnModels = require("../models/logisticsPartner.models");
+const Branch = require("../models/branch.model");
+const Shipment = require("../models/interstateShipment.model");
 const { signPartnerJwt } = require("../services/logisticsPartner/lpnAuth.service");
 const printDoc = require("../services/printDocument.service");
 
@@ -67,6 +69,7 @@ before(async () => {
   const app = express();
   app.use(express.json());
   app.use("/printing", require("../routes/printing.routes"));
+  app.use("/pages", require("../routes/logisticsPartnerPages.routes"));
   app.use("/partners", require("../routes/logisticsPartner.routes"));
   await new Promise((resolve) => { server = app.listen(0, "127.0.0.1", resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
@@ -144,4 +147,56 @@ test("barcode carries a valid Code 128 checksum and stop pattern", () => {
   const widths = printDoc.code128Widths("SPD-2026-000123");
   assert.equal(widths.length, (15 + 2) * 6 + 7);
   assert.deepEqual(widths.slice(-7), [2, 3, 3, 1, 1, 1, 2]);
+});
+
+test("interstate, branch and Head Office partner documents stay inside their office", async () => {
+  const make = (phone, extra) => insert(User, { fullName: `Staff ${phone}`, phone, status: "ACTIVE", role: "CUSTOMER", ...extra });
+  const office = (code) => insert(Branch, { code, name: `${code} Office`, status: "ACTIVE", assignedModules: ["DELIVERY"], state: "Kano", address: "1 Office Road" });
+  const [origin, destination, elsewhere] = [await office("OFF-A"), await office("OFF-B"), await office("OFF-C")];
+  const manager = (phone, branch) => make(phone, { role: "BRANCH_MANAGER", isStaff: true, branchId: branch._id, branchManagerPermissions: ["branch.delivery.view", "branch.delivery.manage"] });
+  const [atOrigin, atDestination, atElsewhere] = [await manager("08031000010", origin), await manager("08031000011", destination), await manager("08031000012", elsewhere)];
+  const shipment = await insert(Shipment, {
+    trackingNumber: "SP-INT-20261225-ABCDEF", customerId: owner._id, assignedRiderId: rider._id, originBranchId: origin._id, destinationBranchId: destination._id,
+    sender: { name: "Amina", phone: "08031000001", address: "1 A Street", lga: "Nassarawa", state: "Kano" },
+    receiver: { name: "Chinedu", phone: "08039999999", address: "2 B Street", lga: "Ikeja", state: "Lagos" },
+    parcel: { description: "Box", quantity: 2, weightKg: 3 }, quote: { total: 9000, breakdown: {} }, status: "IN_TRANSIT", paymentStatus: "PAID",
+  });
+  const doc = (scope, id) => `/printing/${scope}/${id}/document.pdf?type=receipt&size=58mm`;
+  for (const user of [owner, rider, head, atOrigin, atDestination]) {
+    const r = await call(doc("interstate", shipment._id), token(user)); assert.equal(r.status, 200, `${user.phone} ${JSON.stringify(r.body).slice(0, 200)}`);
+  }
+  for (const user of [stranger, otherRider]) assert.equal((await call(doc("interstate", shipment._id), token(user))).status, 403, user.phone);
+  assert.equal((await call(doc("interstate", shipment._id), token(atElsewhere))).status, 404);
+  assert.equal((await call(doc("interstate", shipment._id))).status, 401);
+  for (const type of printDoc.DOC_TYPES) {
+    assert.equal((await call(`/printing/interstate/${shipment._id}/document.pdf?type=${type}&size=80mm`, token(atOrigin))).status, 200, type);
+  }
+  const event = { action: "print", docType: "waybill", size: "80mm", method: "browser", result: "dialog_opened" };
+  assert.equal((await call(`/printing/interstate/${shipment._id}/events`, token(atOrigin), event)).body.data.action, "DOCUMENT_PRINT");
+  assert.equal((await call(`/printing/interstate/${shipment._id}/events`, token(atDestination), event)).body.data.action, "DOCUMENT_REPRINT");
+  assert.equal((await call(`/printing/interstate/${shipment._id}/events`, token(atElsewhere), event)).status, 404);
+
+  const counterOrder = await insert(Delivery, { trackingNumber: "SPD-2026-000999", branchId: origin._id, counter: { branch: { _id: origin._id, name: origin.name, address: origin.address } },
+    senderName: "S", senderPhone: "1", receiverName: "R", receiverPhone: "2", deliveryFee: 1500, paymentStatus: "UNPAID", status: "PENDING" });
+  assert.equal((await printDoc.recordFromDelivery(counterOrder)).officeName, origin.name);
+  assert.equal((await call(doc("branch", counterOrder._id), token(atOrigin))).status, 200);
+  assert.equal((await call(doc("branch", counterOrder._id), token(head))).status, 200);
+  for (const user of [atDestination, atElsewhere]) assert.equal((await call(doc("branch", counterOrder._id), token(user))).status, 404);
+  for (const user of [owner, stranger, rider]) assert.equal((await call(doc("branch", counterOrder._id), token(user))).status, 403);
+
+  assert.equal((await call(doc("partner-admin", partnerOrder._id), token(head))).status, 200);
+  for (const user of [owner, atOrigin, rider]) assert.equal((await call(doc("partner-admin", partnerOrder._id), token(user))).status, 403);
+});
+
+test("public application and booking pages run only their own nonced script", async () => {
+  for (const path of ["/pages/become-a-logistics-partner", "/pages/logistics/lp-one"]) {
+    const res = await fetch(base + path);
+    const csp = res.headers.get("content-security-policy");
+    const html = await res.text();
+    const nonce = csp.match(/script-src 'nonce-([^']+)'/)[1];
+    assert(csp.includes("script-src-attr 'none'") && !/script-src [^;]*unsafe-inline/.test(csp), csp);
+    assert(html.includes(`<script nonce="${nonce}">`));
+    assert(!/\son\w+=/.test(html.split("<script")[0]), "no inline handlers in the markup");
+    new Function(html.split(`<script nonce="${nonce}">`)[1].split("</script>")[0]);
+  }
 });

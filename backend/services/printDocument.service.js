@@ -4,13 +4,15 @@
 const fs = require("fs");
 const path = require("path");
 const PDFDocument = require("pdfkit");
-const { encodeQrMatrix, buildTrackingUrl, resolveDocumentContext } = require("./deliveryDocument.service");
+const { encodeQrMatrix, resolveDocumentContext } = require("./deliveryDocument.service");
 
 const ASSETS_DIR = path.join(__dirname, "..", "assets");
 const LOGO_PATH = path.join(ASSETS_DIR, "print-logo.png");
 const FONT_PATH = path.join(ASSETS_DIR, "DejaVuSans.ttf");
 const SUPPORT_PHONE = "09136151515";
 const WEBSITE = "www.servicepay.ng";
+// Public status page that resolves local, office, interstate and partner tracking numbers.
+const trackingUrl = (trackingNumber) => `https://api.servicepay.ng/track?code=${encodeURIComponent(String(trackingNumber || ""))}`;
 const MM = 72 / 25.4;
 
 const DOC_TYPES = ["receipt", "waybill", "label", "barcode"];
@@ -64,12 +66,14 @@ const join = (...parts) => parts.filter(Boolean).join(", ");
 async function recordFromDelivery(order) {
   const ctx = await resolveDocumentContext(order);
   const o = ctx.order;
+  // Branch counter bookings print the booking branch, not a guessed delivery office.
+  const branch = o.counter?.branch;
   return {
     trackingNumber: o.trackingNumber || String(o._id),
-    trackingUrl: buildTrackingUrl(o.trackingNumber),
-    officeName: ctx.office.name,
-    officeAddress: join(ctx.office.address, ctx.office.lga, ctx.office.state),
-    officePhone: /\d{7}/.test(ctx.office.contactPhone || "") ? ctx.office.contactPhone : "",
+    trackingUrl: trackingUrl(o.trackingNumber),
+    officeName: branch?.name || ctx.office.name,
+    officeAddress: branch ? String(branch.address || "") : join(ctx.office.address, ctx.office.lga, ctx.office.state),
+    officePhone: !branch && /\d{7}/.test(ctx.office.contactPhone || "") ? ctx.office.contactPhone : "",
     sender: { name: o.senderName, phone: o.senderPhone, address: join(o.pickupAddress, o.pickupLga, o.pickupState), area: join(o.pickupLga, o.pickupState) },
     receiver: { name: o.receiverName, phone: o.receiverPhone, address: join(o.deliveryAddress, o.deliveryLga, o.deliveryState), area: join(o.deliveryLga, o.deliveryState) },
     parcel: { description: join(o.packageName, o.packageDescription) || "Parcel", quantity: Number(o.packageQuantity || 1), weightKg: Number(o.packageWeight || 0) },
@@ -81,10 +85,30 @@ async function recordFromDelivery(order) {
   };
 }
 
+/** Interstate shipments, including office and branch counter registrations. */
+function recordFromInterstate(s, originBranch) {
+  const party = (p = {}) => ({ name: p.name, phone: p.phone, address: join(p.address, p.lga, p.state), area: join(p.lga, p.state) });
+  return {
+    trackingNumber: s.trackingNumber || String(s._id),
+    trackingUrl: trackingUrl(s.trackingNumber),
+    officeName: s.counter?.branch?.name || s.officeName || originBranch?.name || "ServicePay Interstate Logistics",
+    officeAddress: s.counter?.branch?.address || join(originBranch?.address, originBranch?.lga, originBranch?.state),
+    officePhone: "",
+    sender: party(s.sender),
+    receiver: party(s.receiver),
+    parcel: { description: s.parcel?.description || "Parcel", quantity: Number(s.parcel?.quantity || 1), weightKg: Number(s.verifiedWeightKg || s.parcel?.weightKg || 0) },
+    fee: Number(s.quote?.total || 0),
+    paymentStatus: s.paymentStatus || "UNPAID",
+    paymentMethod: s.counter?.payment?.method || "",
+    status: String(s.status || "PENDING").replace(/_/g, " "),
+    createdAt: s.createdAt,
+  };
+}
+
 function recordFromPartnerOrder(o, partner) {
   return {
     trackingNumber: o.trackingNumber || String(o._id),
-    trackingUrl: `https://api.servicepay.ng/track?code=${encodeURIComponent(o.trackingNumber || "")}`,
+    trackingUrl: trackingUrl(o.trackingNumber),
     officeName: partner.companyName,
     officeAddress: join(o.branchSnapshot?.branchName, o.branchSnapshot?.branchAddress || partner.officeAddress),
     officePhone: partner.supportPhone || partner.ownerPhone || "",
@@ -173,8 +197,22 @@ function layout(doc, rec, type, size, pageW, pageH, margin) {
   };
 
   if (type === "barcode") {
+    if (size === "80x50") {
+      // Too short to stack: QR on the left, linear barcode and number beside it.
+      center("ServicePay", base + 1);
+      const side = pageH - y - margin - 2;
+      drawQr(doc, rec.trackingUrl, margin, y, side);
+      const x = margin + side + 4;
+      const w = pageW - margin - x;
+      drawBarcode(doc, rec.trackingNumber, x, y + 6, w, side - 30);
+      doc.fillColor("#000000").fontSize(base - 1).text(rec.trackingNumber, x, y + side - 20, { width: w, align: "center", height: 18 });
+      return y + side;
+    }
     center("ServicePay", base + 2);
-    barcode(size === "80x50" || size === "58mm" ? 48 : 70);
+    barcode(size === "58mm" ? 48 : 70);
+    const side = size === "a4" ? 130 : size === "58mm" ? 84 : 100;
+    drawQr(doc, rec.trackingUrl, margin + (width - side) / 2, y + 4, side);
+    y += side + 8;
     return y;
   }
 
@@ -286,4 +324,4 @@ async function renderPrintDocument(rec, { type, size, copies } = {}) {
   return (await render(rec, t, s, pageW, Math.ceil(measured.endY + margin + 4), margin, n)).buffer;
 }
 
-module.exports = { DOC_TYPES, SIZES, LABEL_SIZES, TEST_RECORD, code128Widths, normalizeType, normalizeSize, recordFromDelivery, recordFromPartnerOrder, renderPrintDocument };
+module.exports = { DOC_TYPES, SIZES, LABEL_SIZES, TEST_RECORD, code128Widths, normalizeType, normalizeSize, recordFromDelivery, recordFromPartnerOrder, renderPrintDocument, recordFromInterstate, trackingUrl };

@@ -2,7 +2,7 @@
 (function () {
   "use strict";
   var KEY = "sp_print_settings";
-  var TYPES = [["receipt", "Receipt"], ["waybill", "Waybill"], ["label", "Parcel label"], ["barcode", "Tracking barcode"]];
+  var TYPES = [["receipt", "Receipt"], ["waybill", "Waybill"], ["label", "Parcel label"], ["barcode", "Barcode & QR code"]];
   var ROLL = [["80mm", "80mm thermal"], ["58mm", "58mm thermal"], ["a4", "A4"]];
   var LABELS = [["100x150", "Label 100 x 150mm"], ["100x100", "Label 100 x 100mm"], ["80x50", "Label 80 x 50mm"]];
 

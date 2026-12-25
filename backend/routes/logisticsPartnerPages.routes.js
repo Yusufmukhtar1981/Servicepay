@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const express = require("express");
 const router = express.Router();
 
@@ -38,6 +39,14 @@ th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--sp-bord
 const PAGE_CSP = "default-src 'self';base-uri 'self';form-action 'self';frame-ancestors 'self';object-src 'none';img-src 'self' data:;style-src 'self' 'unsafe-inline';script-src 'self' 'unsafe-inline';script-src-attr 'unsafe-inline';frame-src 'self' blob:";
 const SAFE_JSON_JS = "function spSafe(v){if(typeof v==='string')return v.replace(/</g,'\\u2039').replace(/>/g,'\\u203a').replace(/\"/g,'\\u201d').replace(/'/g,'\\u2019');if(Array.isArray(v))return v.map(spSafe);if(v&&typeof v==='object')Object.keys(v).forEach(function(k){v[k]=spSafe(v[k]);});return v;}";
 
+// Public application and booking pages allow only their own script block, by nonce.
+// Inline event handlers and injected scripts stay blocked.
+const nonceCsp = (res) => {
+  const nonce = crypto.randomBytes(16).toString("base64");
+  res.set("Content-Security-Policy", `default-src 'self';base-uri 'self';form-action 'self';frame-ancestors 'self';object-src 'none';img-src 'self' data:;style-src 'self' 'unsafe-inline';script-src 'nonce-${nonce}';script-src-attr 'none'`);
+  return nonce;
+};
+
 // 1. PUBLIC TRACKING PAGE (/track)
 router.get("/track", (req, res) => {
   res.set("Content-Type", "text/html; charset=utf-8");
@@ -62,6 +71,21 @@ router.get("/track", (req, res) => {
 ${SAFE_JSON_JS}
 const params = new URLSearchParams(location.search);
 if (params.get('code')) { document.getElementById('code').value = params.get('code'); setTimeout(lookup, 100); }
+// ServicePay local, office and Interstate numbers: show status only, never addresses.
+async function lookupServicePay(code, out) {
+  for (const [url, key] of [['/api/delivery/track/', 'delivery'], ['/api/logistics/interstate/track/', 'shipment']]) {
+    const r = await fetch(url + encodeURIComponent(code));
+    if (!r.ok) continue;
+    const d = spSafe(await r.json())[key];
+    if (!d) continue;
+    out.innerHTML = '<div class="card"><h2 style="margin:0;color:#073B2A;">ServicePay Delivery</h2><div class="tag" style="color:#4A6357;">Tracking: <strong>' + d.trackingNumber + '</strong></div>' +
+      '<p><span class="badge">' + String(d.status || '').replace(/_/g, ' ') + '</span></p>' +
+      (d.origin ? '<p style="font-size:13px;">Route: <strong>' + d.origin + ' &rarr; ' + d.destination + '</strong></p>' : '') +
+      '<p style="font-size:12px;color:#4A6357;">Last updated ' + new Date(d.latestUpdate || d.updatedAt || d.createdAt).toLocaleString() + ' • Support 09136151515</p></div>';
+    return true;
+  }
+  return false;
+}
 async function lookup() {
   const code = document.getElementById('code').value.trim();
   const out = document.getElementById('out');
@@ -70,6 +94,7 @@ async function lookup() {
   try {
     const r = await fetch('/api/logistics-partners/public/track/' + encodeURIComponent(code));
     const j = spSafe(await r.json());
+    if (r.status === 404 && await lookupServicePay(code, out)) return;
     if (!r.ok || !j.success) { out.innerHTML = '<div class="err">' + (j.message || 'Tracking number not found.') + '</div>'; return; }
     const d = j.data;
     out.innerHTML = '<div class="card">' +
@@ -89,6 +114,7 @@ async function lookup() {
 // 2. PUBLIC REGISTRATION PAGE (/become-a-logistics-partner)
 router.get("/become-a-logistics-partner", (req, res) => {
   res.set("Content-Type", "text/html; charset=utf-8");
+  const nonce = nonceCsp(res);
   res.send(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Become a Logistics Partner — ServicePay</title><style>${BASE_CSS}</style></head>
@@ -121,10 +147,12 @@ router.get("/become-a-logistics-partner", (req, res) => {
     <div class="card" style="background:#F8FBF9;font-size:12px;" id="agreementBox">Loading partnership agreement template...</div>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:12px;"><input id="agree" type="checkbox" style="width:auto;margin:0;"/> I accept the ServicePay Logistics Partner Agreement and Privacy Notice, and confirm our company maintains applicable business and logistics authorizations.</label>
     <div id="msg"></div>
-    <button class="btn" id="submitBtn" onclick="submitApp()">Submit Partner Application</button>
+    <button class="btn" id="submitBtn">Submit Partner Application</button>
   </div>
 </div>
-<script>
+<script nonce="${nonce}">
+${SAFE_JSON_JS}
+document.getElementById('submitBtn').addEventListener('click', function () { submitApp(); });
 fetch('/api/logistics-partners/public/config').then(r=>r.json()).then(j=>{
   const c = j.data || {};
   document.getElementById('agreementBox').innerText = (c.partnershipAgreementTemplate || '') + '\\n\\n' + (c.privacyNoticeTemplate || '');
@@ -156,7 +184,7 @@ async function submitApp() {
     privacyConsentAccepted: document.getElementById('agree').checked,
   };
   const r = await fetch('/api/logistics-partners/public/register', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
-  const j = await r.json();
+  const j = spSafe(await r.json());
   if (!r.ok || !j.success) { msg.innerHTML = '<div class="err">' + (j.message || 'Submission failed') + '</div>'; return; }
   msg.innerHTML = '<div class="ok">Application submitted! Partner ID: <strong>' + j.data.partner.partnerId + '</strong> (Status: PENDING_REVIEW). Head Office will review and activate your account.</div>';
 }
@@ -167,6 +195,7 @@ async function submitApp() {
 router.get("/logistics/:slug", (req, res) => {
   const slug = String(req.params.slug || "").replace(/[^a-z0-9-]/gi, "");
   res.set("Content-Type", "text/html; charset=utf-8");
+  const nonce = nonceCsp(res);
   res.send(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>Book Delivery — ServicePay Logistics Partner Network</title><style>${BASE_CSS}</style></head>
@@ -200,12 +229,14 @@ router.get("/logistics/:slug", (req, res) => {
       </label>
     </div>
     <div id="bookMsg"></div>
-    <button class="btn" onclick="bookOrder()">Submit Delivery Request</button>
+    <button class="btn" id="bookBtn">Submit Delivery Request</button>
   </div>
 </div>
-<script>
+<script nonce="${nonce}">
+${SAFE_JSON_JS}
+document.getElementById('bookBtn').addEventListener('click', function () { bookOrder(); });
 const SLUG = ${JSON.stringify(slug)};
-fetch('/api/logistics-partners/public/booking/' + encodeURIComponent(SLUG)).then(r=>r.json()).then(j=>{
+fetch('/api/logistics-partners/public/booking/' + encodeURIComponent(SLUG)).then(r=>r.json()).then(spSafe).then(j=>{
   if (!j.success) { document.getElementById('partnerCard').innerHTML = '<div class="err">' + (j.message || 'Partner not found') + '</div>'; return; }
   const p = j.data;
   document.getElementById('pName').innerText = p.companyName;
@@ -226,7 +257,7 @@ async function bookOrder() {
     idempotencyKey: 'pub-' + Date.now()
   };
   const r = await fetch('/api/logistics-partners/public/booking/' + encodeURIComponent(SLUG) + '/orders', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) });
-  const j = await r.json();
+  const j = spSafe(await r.json());
   if (!r.ok || !j.success) { msg.innerHTML = '<div class="err">' + (j.message || 'Booking failed') + '</div>'; return; }
   msg.innerHTML = '<div class="ok">Booking received! Tracking Number: <strong>' + j.data.order.trackingNumber + '</strong> • <a href="/track?code=' + encodeURIComponent(j.data.order.trackingNumber) + '">Track Delivery</a></div>';
 }

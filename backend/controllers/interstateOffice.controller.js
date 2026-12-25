@@ -198,6 +198,7 @@ exports.detail = withErrors(async (req, res) => {
     deliveryConfirmationRequired: ["READY_FOR_COLLECTION", "OUT_FOR_DELIVERY", "DELIVERY_ATTEMPTED"].includes(s.status),
   });
 });
+exports.scopedShipment = scopedShipment;
 exports.receipt = withErrors(async (req, res) => {
   const s = await scopedShipment(req);
   res.set("Cache-Control", "private, no-store").set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'");

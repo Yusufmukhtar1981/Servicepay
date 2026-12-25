@@ -29,7 +29,7 @@ const call = async (who, path, method = "GET", body) => {
 const draft = (extra = {}) => ({ kind: "DELIVERY", sender: { name: "<script>Sender</script>", phone: "08012345678",
   address: "Origin desk", state: "KANO", lga: "Kano Municipal" },
   receiver: { name: "Receiver", phone: "08022345678", address: "Destination", state: "KANO", lga: "Fagge" },
-  parcel: { description: "Books", quantity: 2, category: "DOCUMENTS" }, paymentMethod: "CASH", ...extra });
+  parcel: { description: "Books", quantity: 2, category: "DOCUMENTS" }, paymentMethod: "CASH", prohibitedItemsDeclarationAccepted: true, ...extra });
 const create = async (who, body, key = "fixture-order-key-001") => {
   const q = await call(who, "/quote", "POST", body);
   assert.equal(q.status, 200, JSON.stringify(q.body));
