@@ -7,7 +7,7 @@ const PDFDocument = require("pdfkit");
 const { encodeQrMatrix, buildTrackingUrl, resolveDocumentContext } = require("./deliveryDocument.service");
 
 const ASSETS_DIR = path.join(__dirname, "..", "assets");
-const LOGO_PATH = path.join(ASSETS_DIR, "branch-counter-logo.png");
+const LOGO_PATH = path.join(ASSETS_DIR, "print-logo.png");
 const FONT_PATH = path.join(ASSETS_DIR, "DejaVuSans.ttf");
 const SUPPORT_PHONE = "09136151515";
 const WEBSITE = "www.servicepay.ng";
