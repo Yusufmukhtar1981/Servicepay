@@ -65,6 +65,8 @@ class DeliveryManagerApi {
     );
   }
 
+  Future<String> authToken() => _loadToken();
+
   Future<Map<String, String>> _headers() async {
     final String token = await _loadToken();
     return <String, String>{

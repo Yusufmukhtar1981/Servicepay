@@ -11,6 +11,8 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'services/saved_numbers_cache.dart';
 import 'services/session_store.dart';
+import 'printing/print_client.dart';
+import 'printing/print_sheet.dart';
 import 'servicepay_theme.dart';
 import 'feature_transaction_pin_dialog.dart';
 
@@ -852,6 +854,15 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
             );
           },
         );
+
+        if (mounted) {
+          await autoPrintIfEnabled(
+            context,
+            client: PrintClient(scope: 'delivery', tokenLoader: SessionStore.readToken),
+            deliveryId: delivery['_id']?.toString() ?? '',
+            tracking: trackingNumber,
+          );
+        }
 
         if (mounted) {
           Navigator.pop(

@@ -12,6 +12,8 @@ import 'rider_withdrawal_screen.dart';
 import 'rider_transaction_pin_screen.dart';
 import 'rider_delivery_alert_service.dart';
 import 'rider_auth_session.dart';
+import '../printing/print_client.dart';
+import '../printing/print_sheet.dart';
 import 'rider_dashboard_home_screen.dart';
 import 'rider_earnings_performance_screen.dart';
 import '../logistics/logistics_operations_screens.dart';
@@ -1122,15 +1124,26 @@ class _RiderDeliveriesScreenState extends State<RiderDeliveriesScreen>
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
-                      Text(
-                        RiderApi.text(
-                          delivery['trackingNumber'],
-                          fallback: 'Delivery Job',
-                        ),
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              RiderApi.text(delivery['trackingNumber'], fallback: 'Delivery Job'),
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                          if (delivery['_id'] != null)
+                            IconButton(
+                              tooltip: 'Print receipt, waybill or label',
+                              icon: const Icon(Icons.print_outlined),
+                              onPressed: () => showPrintSheet(
+                                context,
+                                client: PrintClient(scope: 'rider', tokenLoader: RiderAuthSession.token),
+                                deliveryId: '${delivery['_id']}',
+                                tracking: '${delivery['trackingNumber'] ?? delivery['_id']}',
+                              ),
+                            ),
+                        ],
                       ),
                       const SizedBox(
                         height: 3,

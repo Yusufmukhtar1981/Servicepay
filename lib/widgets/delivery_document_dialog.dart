@@ -10,6 +10,8 @@ import 'package:http/http.dart' as http;
 import '../servicepay_theme.dart';
 import 'prohibited_items_compliance.dart';
 import '../services/delivery_document_actions.dart';
+import '../printing/print_client.dart';
+import '../printing/print_sheet.dart';
 import '../services/session_store.dart';
 
 typedef DeliveryDocFetcher = Future<Uint8List> Function(
@@ -390,6 +392,22 @@ class _DeliveryDocumentDialogState extends State<DeliveryDocumentDialog> {
         TextButton(
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
           child: const Text('Close'),
+        ),
+        OutlinedButton.icon(
+          onPressed: _busy
+              ? null
+              : () => showPrintSheet(
+                    context,
+                    client: PrintClient(
+                      scope: widget.apiPathPrefix.startsWith('/rider') ? 'rider' : 'delivery',
+                      tokenLoader: _resolveToken,
+                      baseUrl: widget.apiBaseUrl,
+                    ),
+                    deliveryId: widget.delivery['_id']?.toString() ?? '',
+                    tracking: tracking,
+                  ),
+          icon: const Icon(Icons.tune_rounded, size: 17),
+          label: const Text('Labels & Printers'),
         ),
         if (_lastFailedMode != null)
           OutlinedButton.icon(

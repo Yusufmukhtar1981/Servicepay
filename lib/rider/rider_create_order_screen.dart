@@ -6,6 +6,8 @@ import '../servicepay_theme.dart';
 import '../widgets/delivery_document_dialog.dart';
 import '../widgets/prohibited_items_compliance.dart';
 import 'rider_auth_session.dart';
+import '../printing/print_client.dart';
+import '../printing/print_sheet.dart';
 import 'rider_operations_api.dart';
 
 class RiderCreateOrderScreen extends StatefulWidget {
@@ -171,6 +173,13 @@ class _RiderCreateOrderScreenState extends State<RiderCreateOrderScreen> {
       final trk = result['trackingNumber']?.toString() ?? order['trackingNumber']?.toString() ?? '';
       _snack('Order created! Tracking #: $trk');
       final token = await RiderAuthSession.token();
+      if (!mounted) return;
+      await autoPrintIfEnabled(
+        context,
+        client: PrintClient(scope: 'rider', tokenLoader: RiderAuthSession.token),
+        deliveryId: order['_id']?.toString() ?? '',
+        tracking: trk,
+      );
       if (!mounted) return;
       await showDialog<void>(
         context: context,

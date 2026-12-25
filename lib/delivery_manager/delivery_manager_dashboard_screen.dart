@@ -8,6 +8,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../login_screen.dart';
 import '../services/delivery_document_actions.dart';
 import '../services/session_store.dart';
+import '../printing/print_client.dart';
+import '../printing/print_settings.dart';
+import '../printing/print_sheet.dart';
+import '../printing/printer_settings_screen.dart';
 import 'delivery_manager_api.dart';
 import 'delivery_manager_charts.dart';
 import '../widgets/prohibited_items_compliance.dart';
@@ -111,10 +115,7 @@ class _DeliveryManagerDashboardScreenState
   String _riderSearch = '';
   String _customerSearch = '';
 
-  String _printerType = 'THERMAL_BLUETOOTH';
   String _paperSize = '80mm';
-  int _printCopies = 1;
-  String _printerName = '';
 
   Timer? _clockTimer;
   DateTime _now = DateTime.now();
@@ -157,24 +158,10 @@ class _DeliveryManagerDashboardScreenState
 
   Future<void> _loadPrinterPrefs() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
+      final PrintSettings settings = await PrintSettings.load();
       if (!mounted) return;
-      setState(() {
-        _printerType = prefs.getString('sp_dm_printer_type') ?? 'THERMAL_BLUETOOTH';
-        _paperSize = prefs.getString('sp_dm_paper_size') ?? '80mm';
-        _printCopies = prefs.getInt('sp_dm_print_copies') ?? 1;
-        _printerName = prefs.getString('sp_dm_printer_name') ?? '';
-      });
+      setState(() => _paperSize = settings.receiptSize);
     } catch (_) {}
-  }
-
-  Future<void> _savePrinterPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('sp_dm_printer_type', _printerType);
-    await prefs.setString('sp_dm_paper_size', _paperSize);
-    await prefs.setInt('sp_dm_print_copies', _printCopies);
-    await prefs.setString('sp_dm_printer_name', _printerName);
-    _snack('Printer settings saved (${_paperSize.toUpperCase()}, $_printCopies copy/copies)');
   }
 
   String _naira(dynamic v) {
@@ -1300,7 +1287,7 @@ class _DeliveryManagerDashboardScreenState
       ],
       TextButton(onPressed: () => _receiptAction(id, trk, mode: 'share'), child: const Text('Share Receipt')),
       TextButton(onPressed: () => _receiptAction(id, trk, mode: 'pdf'), child: const Text('Download PDF')),
-      TextButton(onPressed: () => _receiptAction(id, trk, mode: 'print'), child: const Text('Print Receipt')),
+      TextButton(onPressed: () => showPrintSheet(context, client: _printClient, deliveryId: id, tracking: trk), child: const Text('Print Receipt')),
       TextButton(
         onPressed: () {
           final link = 'https://servicepay.ng/#/track/${Uri.encodeComponent(trk)}';
@@ -1328,11 +1315,6 @@ class _DeliveryManagerDashboardScreenState
       } else if (mode == 'pdf') {
         final Uint8List bytes = await _api.getDocumentPdfBytes(orderId, waybill: false, format: _paperSize);
         final msg = await downloadCustomerDeliveryPdf(bytes, fileName);
-        _snack(msg);
-      } else {
-        final String html = await _api.getDocumentHtml(orderId, waybill: false, format: _paperSize);
-        final Uint8List bytes = await _api.getDocumentPdfBytes(orderId, waybill: false, format: _paperSize);
-        final msg = await printCustomerDeliveryDocument(pdfBytes: bytes, htmlContent: html, jobName: 'ServicePay-Receipt-$safeTrk');
         _snack(msg);
       }
     } catch (e) {
@@ -1664,6 +1646,9 @@ class _DeliveryManagerDashboardScreenState
                   });
                   _snack('Order created: ${res['trackingNumber'] ?? 'OK'}');
                   _selectModule('All Deliveries');
+                  if (!mounted) return;
+                  final Object? created = res['_id'] ?? (res['order'] is Map ? (res['order'] as Map)['_id'] : null);
+                  await autoPrintIfEnabled(context, client: _printClient, deliveryId: '${created ?? ''}', tracking: '${res['trackingNumber'] ?? ''}');
                 } catch (e) {
                   _snack(e.toString(), error: true);
                 }
@@ -2148,59 +2133,19 @@ class _DeliveryManagerDashboardScreenState
     );
   }
 
+  PrintClient get _printClient => PrintClient(scope: 'center', tokenLoader: _api.authToken);
+
   Widget _buildPrinterSettingsView() {
-    final nameCtrl = TextEditingController(text: _printerName);
     return _sectionCard(
       title: 'Receipt Printer Settings',
-      subtitle: 'Configure 58mm / 80mm thermal printers or A4 office printing',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            children: <Widget>[
-              SizedBox(
-                width: 240,
-                child: DropdownButtonFormField<String>(
-                  // ignore: deprecated_member_use
-                  value: _printerType,
-                  decoration: const InputDecoration(labelText: 'Printer Type', border: OutlineInputBorder()),
-                  items: const <String>['THERMAL_BLUETOOTH', 'THERMAL_USB', 'WIFI_PRINTER', 'A4_OFFICE']
-                      .map((s) => DropdownMenuItem<String>(value: s, child: Text(s.replaceAll('_', ' '))))
-                      .toList(),
-                  onChanged: (v) => setState(() => _printerType = v ?? _printerType),
-                ),
-              ),
-              SizedBox(
-                width: 220,
-                child: DropdownButtonFormField<String>(
-                  // ignore: deprecated_member_use
-                  value: _paperSize,
-                  decoration: const InputDecoration(labelText: 'Paper Format', border: OutlineInputBorder()),
-                  items: const <String>['58mm', '80mm', 'a4']
-                      .map((s) => DropdownMenuItem<String>(value: s, child: Text(s.toUpperCase())))
-                      .toList(),
-                  onChanged: (v) => setState(() => _paperSize = v ?? _paperSize),
-                ),
-              ),
-              SizedBox(
-                width: 240,
-                child: TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Default Printer Name', border: OutlineInputBorder()),
-                  onChanged: (v) => _printerName = v,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: _brandGreen),
-            onPressed: _savePrinterPrefs,
-            child: const Text('Save Printer Settings'),
-          ),
-        ],
+      subtitle: 'USB, Bluetooth, Wi-Fi/LAN and system printing for receipts, waybills and labels',
+      child: FilledButton(
+        style: FilledButton.styleFrom(backgroundColor: _brandGreen),
+        onPressed: () async {
+          await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PrinterSettingsScreen(client: _printClient)));
+          await _loadPrinterPrefs();
+        },
+        child: const Text('Open Printer Settings'),
       ),
     );
   }
@@ -2278,7 +2223,7 @@ class _DeliveryManagerDashboardScreenState
       case 'Receipts':
         return _sectionCard(
           title: 'Printable Delivery Receipts ($_orderTotal)',
-          subtitle: 'Default format: ${_paperSize.toUpperCase()} • Print HTML, download PDF, or share tracking link',
+          subtitle: 'Default format: ${_paperSize.toUpperCase()} • Print, download PDF, or share tracking link',
           trailing: OutlinedButton(
             onPressed: () => _selectModule('Printer Settings'),
             child: const Text('Printer Settings'),
