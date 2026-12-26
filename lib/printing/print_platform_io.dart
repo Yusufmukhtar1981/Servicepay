@@ -86,6 +86,7 @@ Future<void> sendOverNetwork(String address, Uint8List bytes) async {
 }
 
 Future<void> sendToPrinter(String connection, String address, Uint8List bytes) async {
+  assertPrinterSafe(bytes);
   if (connection == 'network') return sendOverNetwork(address, bytes);
   if (address.isEmpty) throw StateError('Select a printer in Printer Settings.');
   await _call<bool>('send', <String, Object?>{'connection': connection, 'address': address, 'bytes': bytes});

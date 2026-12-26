@@ -13,6 +13,7 @@ import '../services/delivery_document_actions.dart';
 import '../printing/print_client.dart';
 import '../printing/print_sheet.dart';
 import '../services/session_store.dart';
+import '../printing/print_dispatcher.dart';
 
 typedef DeliveryDocFetcher = Future<Uint8List> Function(
   String orderId, {
@@ -38,7 +39,7 @@ class DeliveryDocumentDialog extends StatefulWidget {
     this.htmlFetcher,
     this.downloadAction = downloadCustomerDeliveryPdf,
     this.shareAction = shareCustomerDeliveryPdf,
-    this.printAction = printCustomerDeliveryDocument,
+    this.printAction = printDeliveryDocument,
   });
 
   final Map<String, dynamic> delivery;
@@ -168,7 +169,7 @@ class _DeliveryDocumentDialogState extends State<DeliveryDocumentDialog> {
   }
 
   Future<void> _shareTrackingLink(String tracking) async {
-    final String link = 'https://servicepay.ng/#/track/${Uri.encodeComponent(tracking)}';
+    final String link = 'https://api.servicepay.ng/track?code=${Uri.encodeComponent(tracking)}';
     await Clipboard.setData(ClipboardData(text: link));
     if (!mounted) return;
     setState(() {

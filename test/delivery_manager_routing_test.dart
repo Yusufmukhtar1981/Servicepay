@@ -162,8 +162,16 @@ void main() {
 
     await openModule('All Deliveries');
     expect(find.textContaining('SPD-20261221-DM01'), findsWidgets);
-    expect(find.text('Assign'), findsOneWidget);
-    expect(find.text('Print Receipt'), findsWidgets);
+    expect(find.byType(DataTable), findsNothing);
+    final Finder actions = find.text('Actions');
+    await tester.ensureVisible(actions.first);
+    await tester.tap(actions.first);
+    await tester.pumpAndSettle();
+    for (final String label in <String>['View Details', 'Assign Rider', 'Update Status', 'Print Receipt', 'Print Waybill', 'Print Parcel Label', 'Download PDF', 'Share Receipt', 'Share Tracking Link']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
 
     await openModule('My Riders');
     expect(find.text('Register Rider'), findsWidgets);

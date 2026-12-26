@@ -1,3 +1,4 @@
+import '../widgets/delivery_actions.dart';
 import '../widgets/secret_visibility.dart';
 import 'dart:async';
 
@@ -118,6 +119,7 @@ class _DeliveryManagerDashboardScreenState
   String _paperSize = '80mm';
 
   Timer? _clockTimer;
+  Timer? _liveTimer;
   DateTime _now = DateTime.now();
 
   bool _loading = true;
@@ -144,6 +146,7 @@ class _DeliveryManagerDashboardScreenState
     _api = widget.api ?? DeliveryManagerApi();
     _loadPrinterPrefs();
     _loadAll();
+    _liveTimer = Timer.periodic(const Duration(seconds: 20), (_) => _refreshLive());
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
@@ -152,6 +155,7 @@ class _DeliveryManagerDashboardScreenState
   @override
   void dispose() {
     _clockTimer?.cancel();
+    _liveTimer?.cancel();
     _trackCtrl.dispose();
     super.dispose();
   }
@@ -287,7 +291,7 @@ class _DeliveryManagerDashboardScreenState
     }
   }
 
-  Future<void> _reloadOrdersOnly() async {
+  Future<void> _reloadOrdersOnly({bool quiet = false}) async {
     try {
       final Map<String, dynamic> ordPayload = await _api.getOrders(
         status: _effectiveOrderStatus(),
@@ -313,7 +317,7 @@ class _DeliveryManagerDashboardScreenState
         _orderTotalPages = (total / (limit > 0 ? limit : 15)).ceil().clamp(1, 9999);
       });
     } catch (e) {
-      _snack(e.toString(), error: true);
+      if (!quiet) _snack(e.toString(), error: true);
     }
   }
 
@@ -1154,54 +1158,8 @@ class _DeliveryManagerDashboardScreenState
               child: Text('No deliveries match your current office scope and filters.', style: TextStyle(color: _muted)),
             ),
           )
-        else if (isMobile)
-          Column(
-            children: _orders.map((o) => _mobileOrderCard(o, receiptMode)).toList(),
-          )
         else
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: DataTable(
-              headingRowColor: WidgetStateProperty.all(const Color(0xFFF6FAF8)),
-              columnSpacing: 14,
-              columns: const <DataColumn>[
-                DataColumn(label: Text('Tracking ID')),
-                DataColumn(label: Text('Customer')),
-                DataColumn(label: Text('Pickup')),
-                DataColumn(label: Text('Destination')),
-                DataColumn(label: Text('Rider')),
-                DataColumn(label: Text('Fee')),
-                DataColumn(label: Text('Payment')),
-                DataColumn(label: Text('Status')),
-                DataColumn(label: Text('Date')),
-                DataColumn(label: Text('Actions')),
-              ],
-              rows: _orders.map((o) {
-                final String id = (o['_id'] ?? '').toString();
-                final String trk = (o['trackingNumber'] ?? '—').toString();
-                final String status = (o['status'] ?? 'PENDING').toString();
-                final String paySt = (o['paymentStatus'] ?? 'UNPAID').toString();
-                final String riderName = (o['riderName'] ?? (o['assignedRiderId'] is Map ? (o['assignedRiderId']['fullName'] ?? o['assignedRiderId']['name']) : null) ?? 'Unassigned').toString();
-                return DataRow(
-                  cells: <DataCell>[
-                    DataCell(Text(trk, style: const TextStyle(fontWeight: FontWeight.w700))),
-                    DataCell(Text('${o['senderName'] ?? '—'} → ${o['receiverName'] ?? '—'}')),
-                    DataCell(Text((o['pickupAddress'] ?? o['pickupState'] ?? '—').toString(), overflow: TextOverflow.ellipsis)),
-                    DataCell(Text((o['deliveryAddress'] ?? o['deliveryState'] ?? '—').toString(), overflow: TextOverflow.ellipsis)),
-                    DataCell(Text(riderName)),
-                    DataCell(Text(_naira(o['deliveryFee']), style: const TextStyle(fontWeight: FontWeight.w700))),
-                    DataCell(_statusBadge(paySt)),
-                    DataCell(_statusBadge(status)),
-                    DataCell(Text(_fmtDateTime(o['createdAt']), style: const TextStyle(fontSize: 11.5, color: _muted))),
-                    DataCell(Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: _orderActionButtons(id, trk, status, paySt, ((o['deliveryFee'] as num?) ?? 0).toDouble(), receiptMode),
-                    )),
-                  ],
-                );
-              }).toList(),
-            ),
-          ),
+          DeliveryCardGrid(children: _orders.map((o) => _mobileOrderCard(o, receiptMode)).toList()),
         const SizedBox(height: 10),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1237,13 +1195,11 @@ class _DeliveryManagerDashboardScreenState
   }
 
   Widget _mobileOrderCard(Map<String, dynamic> o, bool receiptMode) {
-    final String id = (o['_id'] ?? '').toString();
     final String trk = (o['trackingNumber'] ?? '—').toString();
     final String status = (o['status'] ?? 'PENDING').toString();
     final String paySt = (o['paymentStatus'] ?? 'UNPAID').toString();
     final String riderName = (o['riderName'] ?? 'Unassigned').toString();
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -1256,7 +1212,7 @@ class _DeliveryManagerDashboardScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: <Widget>[
-              Text(trk, style: const TextStyle(fontWeight: FontWeight.w800, color: _brandDark)),
+              Expanded(child: Text(trk, style: const TextStyle(fontWeight: FontWeight.w800, color: _brandDark))),
               _statusBadge(status),
             ],
           ),
@@ -1271,36 +1227,43 @@ class _DeliveryManagerDashboardScreenState
               _statusBadge(paySt),
             ],
           ),
+          const SizedBox(height: 4),
+          Text(_fmtDateTime(o['createdAt']), style: const TextStyle(fontSize: 11.5, color: _muted)),
           const Divider(height: 16),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: _orderActionButtons(id, trk, status, paySt, ((o['deliveryFee'] as num?) ?? 0).toDouble(), receiptMode),
+          Align(
+            alignment: Alignment.centerRight,
+            child: DeliveryActionsMenu(actions: _orderActions(o, receiptMode)),
           ),
         ],
       ),
     );
   }
 
-  List<Widget> _orderActionButtons(String id, String trk, String status, String paySt, double fee, bool receiptMode) {
-    return <Widget>[
-      if (!receiptMode) ...<Widget>[
-        TextButton(onPressed: () => _openAssignRiderDialog(id, trk), child: const Text('Assign')),
-        TextButton(onPressed: () => _openUpdateStatusDialog(id, trk, status), child: const Text('Status')),
-        if (paySt != 'PAID')
-          TextButton(onPressed: () => _openConfirmPaymentDialog(id, trk, fee), child: const Text('Confirm Pay')),
+  List<DeliveryAction> _orderActions(Map<String, dynamic> o, bool receiptMode) {
+    final String id = (o['_id'] ?? '').toString();
+    final String trk = (o['trackingNumber'] ?? '—').toString();
+    final String status = (o['status'] ?? 'PENDING').toString();
+    final String paySt = (o['paymentStatus'] ?? 'UNPAID').toString();
+    final double fee = ((o['deliveryFee'] as num?) ?? 0).toDouble();
+    void printDocument(String type) => showPrintSheet(context, client: _printClient, deliveryId: id, tracking: trk, type: type);
+    return <DeliveryAction>[
+      DeliveryAction('View Details', Icons.visibility_outlined, () => showDeliveryDetails(context, o)),
+      if (!receiptMode) ...<DeliveryAction>[
+        DeliveryAction('Assign Rider', Icons.two_wheeler, () => _openAssignRiderDialog(id, trk)),
+        DeliveryAction('Update Status', Icons.sync_alt, () => _openUpdateStatusDialog(id, trk, status)),
       ],
-      TextButton(onPressed: () => _receiptAction(id, trk, mode: 'share'), child: const Text('Share Receipt')),
-      TextButton(onPressed: () => _receiptAction(id, trk, mode: 'pdf'), child: const Text('Download PDF')),
-      TextButton(onPressed: () => showPrintSheet(context, client: _printClient, deliveryId: id, tracking: trk), child: const Text('Print Receipt')),
-      TextButton(
-        onPressed: () {
-          final link = 'https://servicepay.ng/#/track/${Uri.encodeComponent(trk)}';
-          Clipboard.setData(ClipboardData(text: link));
-          _snack('Tracking link copied: $link');
-        },
-        child: const Text('Share Tracking Link'),
-      ),
+      if (!receiptMode && paySt != 'PAID')
+        DeliveryAction('Confirm Payment', Icons.payments_outlined, () => _openConfirmPaymentDialog(id, trk, fee)),
+      DeliveryAction('Print Receipt', Icons.print_outlined, () => printDocument('receipt')),
+      DeliveryAction('Print Waybill', Icons.description_outlined, () => printDocument('waybill')),
+      DeliveryAction('Print Parcel Label', Icons.label_outline, () => printDocument('label')),
+      DeliveryAction('Download PDF', Icons.picture_as_pdf_outlined, () => _receiptAction(id, trk, mode: 'pdf')),
+      DeliveryAction('Share Receipt', Icons.share_outlined, () => _receiptAction(id, trk, mode: 'share')),
+      DeliveryAction('Share Tracking Link', Icons.link, () {
+        final String link = 'https://api.servicepay.ng/track?code=${Uri.encodeComponent(trk)}';
+        Clipboard.setData(ClipboardData(text: link));
+        _snack('Tracking link copied: $link');
+      }),
     ];
   }
 
@@ -1331,12 +1294,32 @@ class _DeliveryManagerDashboardScreenState
     }
   }
 
+  bool _riderTakesWork(Map<String, dynamic> r) =>
+      '${r['availabilityStatus'] ?? (r['isAvailable'] == true ? 'ONLINE' : 'OFFLINE')}'.toUpperCase() != 'OFFLINE';
+
+  /// Keeps rider availability and delivery status current without a spinner.
+  Future<void> _refreshLive() async {
+    if (!mounted || _loading || ModalRoute.of(context)?.isCurrent != true) return;
+    final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
+    if (state != null && state != AppLifecycleState.resumed) return;
+    try {
+      final List<Map<String, dynamic>> riders = List<Map<String, dynamic>>.from(await _api.getRiders(period: _period, search: _riderSearch));
+      if (mounted) setState(() => _riders = riders);
+      await _reloadOrdersOnly(quiet: true);
+    } catch (_) {
+      // The next tick retries; the manual refresh still reports errors.
+    }
+  }
+
   Future<void> _openAssignRiderDialog(String orderId, String trk) async {
-    if (_riders.isEmpty) {
-      _snack('No riders assigned to your office yet. Register a rider first.', error: true);
+    await _reloadRidersOnly();
+    if (!mounted) return;
+    final List<Map<String, dynamic>> available = _riders.where(_riderTakesWork).toList();
+    if (available.isEmpty) {
+      _snack(_riders.isEmpty ? 'No riders assigned to your office yet. Register a rider first.' : 'All riders are offline. Ask a rider to go online, then try again.', error: true);
       return;
     }
-    String selectedRider = (_riders.first['_id'] ?? '').toString();
+    String selectedRider = (available.first['_id'] ?? '').toString();
     final noteCtrl = TextEditingController();
     final bool? ok = await showDialog<bool>(
       context: context,
@@ -1349,8 +1332,9 @@ class _DeliveryManagerDashboardScreenState
               DropdownButtonFormField<String>(
                 // ignore: deprecated_member_use
                 value: selectedRider,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Select Authorized Office Rider'),
-                items: _riders.map((r) => DropdownMenuItem<String>(
+                items: available.map((r) => DropdownMenuItem<String>(
                   value: (r['_id'] ?? '').toString(),
                   child: Text('${r['fullName'] ?? r['name']} (${r['availabilityStatus'] ?? (r['isAvailable'] == true ? 'ONLINE' : 'OFFLINE')})'),
                 )).toList(),

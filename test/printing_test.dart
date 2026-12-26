@@ -37,15 +37,15 @@ void main() {
 
   test('ESC/POS job initialises, sends banded raster and cuts each page', () {
     final Uint8List job = escPosJob(<RasterPage>[page(576, 130), page(576, 4)], '80mm');
-    expect(job.sublist(0, 10), <int>[0x1b, 0x40, 0x1d, 0x76, 0x30, 0, 72, 0, 128, 0]);
-    expect(job[10], 0x80);
+    expect(job.sublist(0, 12), <int>[0x1b, 0x40, 0x1c, 0x2e, 0x1d, 0x76, 0x30, 0, 72, 0, 128, 0]);
+    expect(job[12], 0x80);
     const List<int> cut = <int>[0x1d, 0x56, 0x42, 0x00];
     int cuts = 0;
     for (int i = 0; i + 4 <= job.length; i++) {
       if (job[i] == cut[0] && job[i + 1] == cut[1] && job[i + 2] == cut[2] && job[i + 3] == cut[3]) cuts++;
     }
     expect(cuts, 2);
-    expect(job.length, 2 + (8 + 72 * 128) + (8 + 72 * 2) + 7 + (8 + 72 * 4) + 7);
+    expect(job.length, 4 + (8 + 72 * 128) + (8 + 72 * 2) + 7 + (8 + 72 * 4) + 7);
   });
 
   test('TSPL label job is sized in millimetres and inverts the image', () {

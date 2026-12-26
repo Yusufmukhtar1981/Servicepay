@@ -12,6 +12,7 @@ class PrintSettings {
     this.copies = 1,
     this.previewFirst = false,
     this.autoPrint = false,
+    this.model = 'other',
   });
 
   /// system, usb, bluetooth or network.
@@ -26,6 +27,38 @@ class PrintSettings {
   int copies;
   bool previewFirst;
   bool autoPrint;
+
+  /// Which printer the user said they have; fills in paper and language.
+  String model;
+
+  static const Map<String, String> models = <String, String>{
+    'other': 'Other / not listed',
+    'xp80t': 'Xprinter XP-80T (80mm receipt)',
+    'escpos80': 'Other 80mm ESC/POS receipt printer',
+    'escpos58': '58mm ESC/POS receipt printer',
+    'tspl': 'TSPL label printer',
+    'a4': 'A4 office printer',
+  };
+
+  void applyModel(String value) {
+    model = value;
+    if (value == 'xp80t' || value == 'escpos80') {
+      language = 'escpos';
+      receiptSize = '80mm';
+      labelSize = '80mm';
+    } else if (value == 'escpos58') {
+      language = 'escpos';
+      receiptSize = '58mm';
+      labelSize = '58mm';
+    } else if (value == 'tspl') {
+      language = 'tspl';
+      labelSize = '100x150';
+    } else if (value == 'a4') {
+      connection = 'system';
+      receiptSize = 'a4';
+      labelSize = 'a4';
+    }
+  }
 
   static const List<String> receiptSizes = <String>['80mm', '58mm', 'a4'];
   static const List<String> labelSizes = <String>['100x150', '100x100', '80x50', '80mm', '58mm', 'a4'];
@@ -57,6 +90,7 @@ class PrintSettings {
       copies: (p.getInt('print.copies') ?? 1).clamp(1, 10),
       previewFirst: p.getBool('print.preview') ?? false,
       autoPrint: p.getBool('print.auto') ?? false,
+      model: models.containsKey(p.getString('print.model')) ? p.getString('print.model')! : 'other',
     );
   }
 
@@ -71,5 +105,6 @@ class PrintSettings {
     await p.setInt('print.copies', copies);
     await p.setBool('print.preview', previewFirst);
     await p.setBool('print.auto', autoPrint);
+    await p.setString('print.model', model);
   }
 }

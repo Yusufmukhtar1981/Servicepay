@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -25,6 +27,7 @@ class RiderDashboardHomeScreen extends StatefulWidget {
 }
 
 class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
+  Timer? _liveTimer;
   bool _loading = true;
   bool _togglingOnline = false;
   bool _syncingDrafts = false;
@@ -36,13 +39,28 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
   void initState() {
     super.initState();
     _loadAll();
+    // Assignments and availability changes made elsewhere show up on their own.
+    _liveTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      final AppLifecycleState? state = WidgetsBinding.instance.lifecycleState;
+      if (!mounted || _loading || _togglingOnline || ModalRoute.of(context)?.isCurrent != true) return;
+      if (state != null && state != AppLifecycleState.resumed) return;
+      _loadAll(quiet: true);
+    });
   }
 
-  Future<void> _loadAll() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    _liveTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadAll({bool quiet = false}) async {
+    if (!quiet) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final results = await Future.wait<dynamic>(<Future<dynamic>>[
         RiderOperationsApi.getDashboardSummary(),
@@ -54,7 +72,7 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
         _draftCount = (results[1] as List).length;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || quiet) return;
       setState(() => _error = RiderOperationsApi.friendlyError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -106,7 +124,7 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
   Future<void> _openCreateOrder() async {
     final created = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
-        builder: (_) => RiderCreateOrderScreen(onOrderCreated: _loadAll),
+        builder: (_) => RiderCreateOrderScreen(onOrderCreated: () => _loadAll()),
       ),
     );
     if (created == true) _loadAll();
@@ -283,7 +301,9 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
     final manager = _data['deliveryManager'] is Map ? Map<String, dynamic>.from(_data['deliveryManager'] as Map) : null;
     final summary = _data['summary'] is Map ? Map<String, dynamic>.from(_data['summary'] as Map) : <String, dynamic>{};
 
-    final bool isOnline = (rider['availabilityStatus']?.toString().toUpperCase() ?? 'OFFLINE') == 'ONLINE';
+    final String availability = rider['availabilityStatus']?.toString().toUpperCase() ?? 'OFFLINE';
+    // BUSY is an online rider on a job; they can still switch off new work.
+    final bool isOnline = availability == 'ONLINE' || availability == 'BUSY';
     final bool hasProfileData = rider.isNotEmpty;
     final String riderName = hasProfileData && (rider['fullName']?.toString().trim().isNotEmpty ?? false)
         ? rider['fullName'].toString().trim()
@@ -305,7 +325,7 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF3FAF6),
       body: RefreshIndicator(
-        onRefresh: _loadAll,
+        onRefresh: () => _loadAll(),
         child: ListView(
           padding: EdgeInsets.zero,
           children: <Widget>[
@@ -388,7 +408,7 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: <Widget>[
-                            Text(isOnline ? 'ONLINE' : 'OFFLINE',
+                            Text(_togglingOnline ? 'SAVING…' : availability == 'BUSY' ? 'ON A JOB' : isOnline ? 'ONLINE' : 'OFFLINE',
                                 style: TextStyle(
                                   color: isOnline ? const Color(0xFF86EFAC) : Colors.white70,
                                   fontSize: 11,
@@ -451,7 +471,7 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
                       color: Colors.red.shade50,
                       child: ListTile(
                         title: Text(_error!, style: TextStyle(color: Colors.red.shade900, fontSize: 13)),
-                        trailing: TextButton(onPressed: _loadAll, child: const Text('Retry')),
+                        trailing: TextButton(onPressed: () => _loadAll(), child: const Text('Retry')),
                       ),
                     ),
                   ],
@@ -477,7 +497,7 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
                             const SizedBox(height: 8),
                             FilledButton.icon(
                               style: FilledButton.styleFrom(backgroundColor: ServicePayColors.brand),
-                              onPressed: _loadAll,
+                              onPressed: () => _loadAll(),
                               icon: const Icon(Icons.refresh_rounded, size: 18),
                               label: const Text('Reload Dashboard'),
                             ),

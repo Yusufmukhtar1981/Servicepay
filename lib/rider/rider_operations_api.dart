@@ -108,12 +108,14 @@ class RiderOperationsApi {
   }
 
   static Future<void> setAvailability(bool online) async {
+    final String value = online ? 'ONLINE' : 'OFFLINE';
     final res = await http
         .post(
           Uri.parse('$baseUrl/riders/availability'),
           headers: await _headers(),
           body: jsonEncode(<String, dynamic>{
-            'availabilityStatus': online ? 'ONLINE' : 'OFFLINE',
+            'status': value,
+            'availabilityStatus': value,
           }),
         )
         .timeout(_timeout);

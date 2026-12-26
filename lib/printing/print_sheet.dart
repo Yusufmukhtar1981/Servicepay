@@ -16,14 +16,14 @@ const Map<String, String> _types = <String, String>{
 };
 
 /// Print, reprint, preview, download and share for one delivery.
-Future<void> showPrintSheet(BuildContext context, {required PrintClient client, required String deliveryId, required String tracking, bool autoStart = false}) =>
+Future<void> showPrintSheet(BuildContext context, {required PrintClient client, required String deliveryId, required String tracking, bool autoStart = false, String type = 'receipt'}) =>
     showDialog<void>(
       context: context,
       builder: (_) => Dialog(
         insetPadding: const EdgeInsets.all(16),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
-          child: PrintPanel(client: client, deliveryId: deliveryId, tracking: tracking, autoStart: autoStart),
+          child: PrintPanel(client: client, deliveryId: deliveryId, tracking: tracking, autoStart: autoStart, type: type),
         ),
       ),
     );
@@ -37,11 +37,12 @@ Future<void> autoPrintIfEnabled(BuildContext context, {required PrintClient clie
 }
 
 class PrintPanel extends StatefulWidget {
-  const PrintPanel({super.key, required this.client, required this.deliveryId, required this.tracking, this.autoStart = false});
+  const PrintPanel({super.key, required this.client, required this.deliveryId, required this.tracking, this.autoStart = false, this.type = 'receipt'});
   final PrintClient client;
   final String deliveryId;
   final String tracking;
   final bool autoStart;
+  final String type;
 
   @override
   State<PrintPanel> createState() => _PrintPanelState();
@@ -49,7 +50,7 @@ class PrintPanel extends StatefulWidget {
 
 class _PrintPanelState extends State<PrintPanel> {
   PrintSettings? _settings;
-  String _type = 'receipt';
+  late String _type = widget.type;
   String _size = '80mm';
   int _copies = 1;
   bool _busy = false;
@@ -212,6 +213,11 @@ class _PrintPanelState extends State<PrintPanel> {
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(s.connection == 'system' || !platform.directPrintingSupported ? 'Printer: system print window' : 'Printer: ${s.printerName.isEmpty ? 'not selected' : s.printerName} (${s.connection})'),
               ),
+              if ((_size == '80mm' || _size == '58mm') && (s.connection == 'system' || !platform.directPrintingSupported))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(platform.directPrintingSupported ? usbThermalHint : driverThermalHint, style: Theme.of(context).textTheme.bodySmall),
+                ),
               FilledButton.icon(onPressed: _busy ? null : _print, icon: const Icon(Icons.print), label: Text('${reprint ? 'Reprint' : 'Print'} $name')),
               Wrap(alignment: WrapAlignment.center, spacing: 8, children: <Widget>[
                 TextButton(onPressed: _busy ? null : () => _print(preview: true), child: const Text('Preview')),

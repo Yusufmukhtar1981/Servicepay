@@ -6,6 +6,9 @@ import 'print_platform.dart' as platform;
 import 'print_settings.dart';
 import 'printer_device.dart';
 
+const String usbThermalHint = 'Xprinter XP-80T on USB: set Connection type to USB. System printing hands a PDF to another print service, and a raw service prints it as random characters.';
+const String driverThermalHint = 'Thermal printer on a computer: install its own driver (XP-80, not "Generic / Text Only" or RAW), choose 80mm paper and 100% scale.';
+
 class PrinterSettingsScreen extends StatefulWidget {
   const PrinterSettingsScreen({super.key, required this.client});
   final PrintClient client;
@@ -95,6 +98,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 560),
           child: ListView(padding: const EdgeInsets.all(16), children: <Widget>[
+            _dropdown('Printer model', s.model, PrintSettings.models, (String v) => s.applyModel(v)),
             _dropdown('Connection type', direct ? s.connection : 'system', <String, String>{
               'system': 'System printing (any installed printer)',
               if (direct) 'usb': 'USB (Xprinter XP-80T and compatible)',
@@ -108,6 +112,17 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
               _printers = <PrinterDevice>[];
               _status = '';
             }),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                !direct || s.connection == 'system'
+                    ? 'Status: uses the print window. ServicePay cannot see whether that printer is connected.'
+                    : s.printerName.isEmpty && s.connection != 'network'
+                        ? 'Status: no printer selected.'
+                        : 'Status: printer selected. Run Test Print to check the connection.',
+                key: const Key('connection-status'),
+              ),
+            ),
             if (!direct)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
@@ -140,6 +155,10 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
             _dropdown('Number of copies', '${s.copies}', <String, String>{for (int i = 1; i <= 10; i++) '$i': '$i'}, (String v) => s.copies = int.parse(v)),
             SwitchListTile(title: const Text('Show preview before printing'), value: s.previewFirst, onChanged: (bool v) => setState(() => s.previewFirst = v)),
             SwitchListTile(title: const Text('Print automatically after registering a delivery'), value: s.autoPrint, onChanged: (bool v) => setState(() => s.autoPrint = v)),
+            if (direct && s.connection == 'system')
+              const Padding(padding: EdgeInsets.only(bottom: 8), child: Text(usbThermalHint, key: Key('thermal-hint'))),
+            if (!direct)
+              const Padding(padding: EdgeInsets.only(bottom: 8), child: Text(driverThermalHint, key: Key('thermal-hint'))),
             const SizedBox(height: 8),
             FilledButton(
               onPressed: _busy
@@ -151,6 +170,19 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
               child: const Text('Save preferences'),
             ),
             const SizedBox(height: 8),
+            if (direct && s.connection != 'system') ...<Widget>[
+              OutlinedButton.icon(
+                onPressed: _busy || s.language == 'tspl'
+                    ? null
+                    : () => _run(() async {
+                          await _save();
+                          return (await dispatchTextTest(s)).message;
+                        }),
+                icon: const Icon(Icons.text_fields),
+                label: const Text('1. Short Text Test'),
+              ),
+              const SizedBox(height: 8),
+            ],
             OutlinedButton.icon(
               onPressed: _busy
                   ? null
@@ -164,6 +196,19 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
             ),
             if (_busy) const Padding(padding: EdgeInsets.all(12), child: LinearProgressIndicator()),
             if (_status.isNotEmpty) Padding(padding: const EdgeInsets.all(12), child: Text(_status, key: const Key('printer-status'))),
+            const ExpansionTile(
+              title: Text('Troubleshooting'),
+              childrenPadding: EdgeInsets.fromLTRB(16, 0, 16, 12),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text('• Random characters or endless paper: switch the printer off, delete waiting jobs, then use the printer maker’s driver (computer) or the USB connection type (Android). Do not use a Generic or RAW driver.'),
+                Text('• Nothing prints: check power, paper, cable and that the printer is selected. On Android, allow the USB or Bluetooth permission.'),
+                Text('• Page cut off or tiny: choose the paper size that matches the roll, 100% scale and no margins.'),
+                Text('• Wi-Fi or LAN: printer and phone must be on the same network; port 9100 is usual.'),
+                Text('• A submitted job does not prove paper came out. Check the printer before printing again.'),
+                Text('• Printing problems? Use Preview, Download PDF or Share from the print window.'),
+              ],
+            ),
           ]),
         ),
       ),
