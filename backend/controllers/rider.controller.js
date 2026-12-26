@@ -475,7 +475,8 @@ exports.updateAvailability = async (
   try {
     const requestedStatus =
       normalizeAvailabilityStatus(
-        req.body?.status
+        // Released apps send availabilityStatus; older clients send status.
+        req.body?.status || req.body?.availabilityStatus
       );
 
     if (

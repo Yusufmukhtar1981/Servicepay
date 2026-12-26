@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { releaseBusyRider } = require("../services/riderAvailability.service");
 const mongoose = require("mongoose");
 
 const User = require(
@@ -1897,10 +1898,11 @@ exports.completeRide = async (
                 } : {}),
                 totalCompletedDeliveries: 1,
               },
-              $set: { riderCurrentJobId: null, availabilityStatus: "ONLINE" },
+              $set: { riderCurrentJobId: null },
             },
             { new: true, session: settlementSession }
           );
+          await releaseBusyRider(currentRide.driverId, { session: settlementSession });
           if (kekeCommissionEnabled) await RiderWalletLedger.create([{
             riderId: currentRide.driverId, type: "DELIVERY_EARNING", direction: "CREDIT",
             amount: driverEarning, oldBalance, newBalance: Number(updatedDriver.pendingRiderSettlement || 0),
@@ -1949,7 +1951,7 @@ exports.completeRide = async (
     if (!walletCompletedAtomically) {
       ride.markRideCompleted();
       driver.riderCurrentJobId = null;
-      driver.availabilityStatus = "ONLINE";
+      if (driver.availabilityStatus === "BUSY") driver.availabilityStatus = "ONLINE";
       driver.totalCompletedDeliveries = Number(driver.totalCompletedDeliveries || 0) + 1;
       await driver.save();
       await ride.save();
@@ -2110,7 +2112,7 @@ exports.cancelRide = async (
             .riderVerificationStatus ===
             "VERIFIED"
         ) {
-          driver.availabilityStatus =
+          if (driver.availabilityStatus === "BUSY") driver.availabilityStatus =
             "ONLINE";
         } else {
           driver.availabilityStatus =

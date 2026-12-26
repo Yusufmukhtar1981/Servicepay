@@ -108,12 +108,16 @@ const call = async (
     params = {},
     query = {},
     deliveryCoverage = null,
+    declare = true,
   } = {}
 ) => {
   const result = {};
   const req = {
     user,
-    body,
+    // Order creation requires the customer's prohibited-items acceptance.
+    body: handler === deliveryController.createDelivery && declare
+      ? { prohibitedItemsDeclarationAccepted: true, ...body }
+      : body,
     params,
     query,
     deliveryCoverage,
@@ -149,6 +153,10 @@ test.before(async () => {
   await Promise.all(
     models.map((model) => model.init())
   );
+  // Create every collection up front: creating one inside the first order's
+  // transaction raises a transient conflict that production never sees.
+  require("../models/appSettings.model"); // loaded lazily by the controller
+  await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
 });
 
 test.after(async () => {
@@ -190,7 +198,7 @@ test(
       }
     );
 
-    assert.equal(result.status, 201);
+    assert.equal(result.status, 201, JSON.stringify(result.body));
 
     const savedDelivery =
       await Delivery.findOne({
@@ -1104,3 +1112,21 @@ test(
     );
   }
 );
+test("an order without the prohibited-items acceptance is refused and nothing is charged", async () => {
+  const customer = await createCustomer();
+  const before = (await User.findById(customer._id).lean()).walletBalance;
+  const result = await call(deliveryController.createDelivery, {
+    user: customer,
+    declare: false,
+    body: {
+      idempotencyKey: "delivery-without-declaration",
+      pickupAddress: "12 Pickup Road, Kano", deliveryAddress: "7 Receiver Close, Kano",
+      senderName: "Pickup Customer", senderPhone: "08030000001",
+      receiverName: "Receiver Customer", receiverPhone: "08030000002",
+    },
+  });
+  assert.equal(result.status, 400);
+  assert.equal(result.body.success, false);
+  assert.equal(await Delivery.countDocuments(), 0);
+  assert.equal((await User.findById(customer._id).lean()).walletBalance, before);
+});

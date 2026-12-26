@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const mongoose = require("mongoose");
 const axios = require("axios");
+const { providerHttpClient } = require("../services/httpClient.service");
 const { MongoMemoryReplSet } = require("mongodb-memory-server");
 
 process.env.CLUBKONNECT_USER_ID = "mock-user";
@@ -34,6 +35,7 @@ const TELECOM_API_KEY = "mock-telecom-abode-key";
 
 let replicaSet;
 let axiosGet;
+let providerGet;
 let providerDataResponse;
 let dataRequestCount;
 let airtimeRequestCount;
@@ -260,6 +262,7 @@ test.before(async () => {
     AppSettings,
   ].map((model) => model.init()));
   axiosGet = axios.get;
+  providerGet = providerHttpClient.get;
   originalTelecomGetDataPlans = telecomAbode.getDataPlans;
   originalTelecomPurchaseData = telecomAbode.purchaseData;
   originalTelecomGetTransactionByRequestId = telecomAbode.getTransactionByRequestId;
@@ -268,6 +271,7 @@ test.before(async () => {
 
 test.after(async () => {
   axios.get = axiosGet;
+  providerHttpClient.get = providerGet;
   telecomAbode.getDataPlans = originalTelecomGetDataPlans;
   telecomAbode.purchaseData = originalTelecomPurchaseData;
   telecomAbode.getTransactionByRequestId = originalTelecomGetTransactionByRequestId;
@@ -338,6 +342,8 @@ test.beforeEach(async () => {
     }
     throw new Error(`Unexpected provider URL in test: ${url}`);
   };
+  // Airtime uses the shared keep-alive provider client, not the default axios.
+  providerHttpClient.get = (url, config) => axios.get(url, config);
   await configureTelecomAbode({ price: 100, sellingPrice: 100 });
 });
 

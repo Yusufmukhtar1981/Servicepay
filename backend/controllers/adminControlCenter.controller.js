@@ -256,7 +256,7 @@ const transactionStatusAccumulators = (field = "$status") => {
 // not inherit a generic "success" list: a state appears in exactly one class.
 const OPERATIONAL_TAXONOMIES = Object.freeze({
   MarketplaceOrder: { statusField: "orderStatus", success: ["DELIVERED"], pending: ["PENDING", "PAID", "ACCEPTED", "PENDING_PAYMENT", "PLACED", "CONFIRMED", "PROCESSING", "READY", "SHIPPED", "READY_FOR_DELIVERY", "OUT_FOR_DELIVERY"], failed: ["CANCELLED", "REFUNDED"] },
-  Delivery: { statusField: "status", success: ["DELIVERED"], pending: ["PENDING", "ASSIGNED", "ACCEPTED", "PICKED_UP", "IN_TRANSIT"], failed: ["CANCELLED", "FAILED"] },
+  Delivery: { statusField: "status", success: ["DELIVERED"], pending: ["PENDING", "ASSIGNED", "ACCEPTED", "PICKED_UP", "IN_TRANSIT"], failed: ["CANCELLED", "FAILED", "RETURNED"] },
   SolarApplication: { statusField: "status", success: ["COMPLETED", "RECOVERED"], pending: ["SUBMITTED", "UNDER_REVIEW", "MORE_INFORMATION_REQUIRED", "APPROVED", "AWAITING_DEPOSIT", "DEPOSIT_PAID", "READY_FOR_INSTALLATION", "INSTALLED", "FINANCE_ACTIVE", "ACTIVE", "DEFAULT_REVIEW", "RECOVERY_REQUIRED", "RECOVERY"], failed: ["REJECTED", "OVERDUE", "CANCELLED"] },
   PhoneApplication: { statusField: "status", success: ["COMPLETED"], pending: ["SUBMITTED", "UNDER_REVIEW", "MORE_INFORMATION_REQUIRED", "AWAITING_DEPOSIT", "DEPOSIT_PAID", "DEVICE_ASSIGNED", "ACTIVE"], failed: ["REJECTED", "OVERDUE", "CANCELLED", "REFUNDED"] },
   PhoneFinance: { statusField: "status", success: ["COMPLETED"], pending: ["ACTIVE"], failed: ["OVERDUE"] },

@@ -141,6 +141,19 @@ p.get("/riders", wrap((req) => {
   if (branchScope) q.branchId = branchScope;
   return PartnerRider.find(q).sort({ createdAt: -1 }).lean();
 }));
+// A partner rider switches only their own availability.
+p.post("/riders/me/availability", wrap(async (req) => {
+  const status = String(req.body?.status || "").trim().toUpperCase();
+  if (req.partnerMember.role !== "LOGISTICS_PARTNER_RIDER") { const e = new Error("Only riders can change their own availability."); e.status = 403; throw e; }
+  if (!["AVAILABLE", "OFFLINE"].includes(status)) { const e = new Error("Status must be AVAILABLE or OFFLINE."); e.status = 400; throw e; }
+  const rider = await PartnerRider.findOneAndUpdate(
+    { partnerId: req.tenantPartnerId, membershipId: req.partnerMember._id, status: { $in: ["AVAILABLE", "BUSY", "OFFLINE"] } },
+    { $set: { status } },
+    { returnDocument: "after" }
+  ).lean();
+  if (!rider) { const e = new Error("Your rider profile is not active."); e.status = 403; throw e; }
+  return rider;
+}));
 p.post("/riders", requirePartnerPermission("CREATE_RIDERS"), wrap((req) => lpn.createRider(req)));
 p.patch("/riders/:id", requirePartnerPermission("CREATE_RIDERS"), wrap(async (req) => {
   const q = { _id: req.params.id, partnerId: req.tenantPartnerId };

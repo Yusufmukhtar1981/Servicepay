@@ -1,5 +1,6 @@
 const crypto = require("crypto");
 const express = require("express");
+const { ALLOWED_TRANSITIONS } = require("../services/logisticsPartner/lpnEngine.service");
 const router = express.Router();
 
 const BASE_CSS = `
@@ -32,6 +33,14 @@ th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--sp-bord
 .nav button.active { background:var(--sp-green); color:#fff; border-color:var(--sp-green); }
 .timeline { border-left:3px solid var(--sp-green); padding-left:14px; margin:12px 0; }
 .timeline .step { margin-bottom:12px; }
+.orders { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr)); gap:12px; }
+.order { margin:0; min-width:0; overflow-wrap:anywhere; }
+.order-head { display:flex; justify-content:space-between; gap:8px; align-items:flex-start; flex-wrap:wrap; }
+.muted { color:var(--sp-muted); font-size:12px; }
+.actions summary { list-style:none; }
+.actions > div { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+.shade { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:900; }
+.shade > .card { width:92%; max-width:460px; max-height:90vh; overflow:auto; margin:0; overflow-wrap:anywhere; }
 `;
 
 // These two dashboards use inline scripts, which the site-wide security policy
@@ -400,17 +409,12 @@ async function openModule(mod) {
       '</div>' +
       '<button class="btn" onclick="createOrder(false)">Create Confirmed Order</button> <button class="btn btn-out" onclick="createOrder(true)">Save Offline Draft</button></div>';
     } else if (mod === 'All Orders' || mod === 'Receipts') {
-      const orders = await api('/orders');
-      content.innerHTML = '<div class="card"><button class="btn btn-out" style="float:right" onclick="SPPrint.settings()">Printer settings</button><h3>' + mod + ' (' + orders.length + ')</h3><table><tr><th>Tracking</th><th>Route</th><th>Receiver</th><th>Total / Payment</th><th>Status</th><th>Receipt</th></tr>' +
-        orders.map(o => '<tr><td><strong>' + o.trackingNumber + '</strong></td><td>' + o.pickupState + ' &rarr; ' + o.destinationState + '</td><td>' + o.receiverName + '</td><td>₦' + o.totalAmount + ' (' + o.paymentStatus + ')</td><td><span class="badge">' + o.status + '</span></td><td>' +
-          '<button class="btn btn-out" onclick="SPPrint.open(\\'' + o._id + '\\',\\'' + o.trackingNumber + '\\')">Print / Share</button></td></tr>').join('') +
-      '</table></div>';
+      await renderOrders(mod);
     } else if (mod === 'Branches') {
       const rows = await api('/branches');
       content.innerHTML = '<div class="card"><h3>Branches (' + rows.length + ')</h3>' + rows.map(b => '<p><strong>' + b.branchName + '</strong> (' + b.branchCode + ') — ' + b.address + ', ' + b.lga + ', ' + b.state + ' • Manager: ' + b.managerName + '</p>').join('') + '</div>';
     } else if (mod === 'Riders') {
-      const rows = await api('/riders');
-      content.innerHTML = '<div class="card"><h3>Riders (' + rows.length + ')</h3>' + rows.map(r => '<p><strong>' + r.fullName + '</strong> (' + r.riderCode + ') — ' + r.phone + ' • ' + r.vehicleType + ' • <span class="badge">' + r.status + '</span></p>').join('') + '</div>';
+      await renderRiders();
     } else if (mod === 'Employees') {
       const rows = await api('/staff');
       content.innerHTML = '<div class="card"><h3>Employees (' + rows.length + ')</h3>' + rows.map(s => '<p><strong>' + s.fullName + '</strong> (' + s.email + ') — <span class="badge">' + s.role + '</span></p>').join('') + '</div>';
@@ -441,6 +445,111 @@ async function openModule(mod) {
     }
   } catch (e) { content.innerHTML = '<div class="err">' + e.message + '</div>'; }
 }
+
+let ORDERS = [];
+const NEXT_STATUS = ${JSON.stringify(ALLOWED_TRANSITIONS)};
+const words = v => String(v || '').replace(/_/g, ' ');
+
+async function renderOrders(mod) {
+  ORDERS = await api('/orders');
+  if (ACTIVE !== mod) return;
+  content.innerHTML = '<div class="card"><button class="btn btn-out" style="float:right" onclick="SPPrint.settings()">Printer settings</button><h3>' + mod + ' (' + ORDERS.length + ')</h3></div>' +
+    '<div class="orders">' + ORDERS.map((o, i) =>
+      '<div class="card order"><div class="order-head"><strong>' + o.trackingNumber + '</strong><span class="badge">' + words(o.status) + '</span></div>' +
+      '<p>' + o.senderName + ' &rarr; ' + o.receiverName + '<br/><span class="muted">' + o.pickupState + ' &rarr; ' + o.destinationState + ' • Rider: ' + (o.assignedRiderName || 'Unassigned') + '</span><br/>₦' + o.totalAmount + ' (' + words(o.paymentStatus) + ')</p>' +
+      '<details class="actions"><summary class="btn">Actions</summary><div>' +
+        [['view', 'View Details'], ['assign', 'Assign Rider'], ['status', 'Update Status'], ['receipt', 'Print Receipt'], ['waybill', 'Print Waybill'], ['label', 'Print Parcel Label'], ['pdf', 'Download PDF'], ['share', 'Share Receipt'], ['link', 'Share Tracking Link']]
+          .map(a => '<button class="btn btn-out" onclick="orderAction(' + i + ',\\'' + a[0] + '\\')">' + a[1] + '</button>').join('') +
+      '</div></details></div>').join('') + '</div>';
+}
+
+function sheet(title, body) {
+  const shade = document.createElement('div');
+  shade.className = 'shade';
+  shade.innerHTML = '<div class="card"><h3>' + title + '</h3>' + body + '<div class="msg"></div><button class="btn btn-out" data-close>Close</button></div>';
+  shade.querySelector('[data-close]').addEventListener('click', () => shade.remove());
+  document.body.appendChild(shade);
+  return shade;
+}
+
+async function submitSheet(shade, button, request) {
+  const msg = shade.querySelector('.msg');
+  button.disabled = true;
+  msg.innerHTML = '<p>Saving...</p>';
+  try {
+    await request();
+    shade.remove();
+    await openModule(ACTIVE);
+  } catch (e) {
+    msg.innerHTML = '<div class="err">' + e.message + '</div>';
+    button.disabled = false;
+  }
+}
+
+async function orderAction(index, action) {
+  const o = ORDERS[index];
+  document.querySelectorAll('details.actions[open]').forEach(d => { d.open = false; });
+  if (action === 'receipt' || action === 'waybill' || action === 'label') return SPPrint.open(o._id, o.trackingNumber, action);
+  if (action === 'pdf' || action === 'share') return SPPrint.open(o._id, o.trackingNumber, 'receipt');
+  if (action === 'link') {
+    const link = location.origin + '/track?code=' + encodeURIComponent(o.trackingNumber);
+    if (navigator.share) return navigator.share({ title: 'Track ' + o.trackingNumber, url: link }).catch(() => {});
+    return navigator.clipboard.writeText(link).then(() => alert('Tracking link copied: ' + link), () => prompt('Copy this tracking link', link));
+  }
+  if (action === 'view') {
+    return sheet(o.trackingNumber, [['Status', words(o.status)], ['Payment', words(o.paymentStatus) + ' • ' + words(o.paymentMethod)], ['Sender', o.senderName + ' • ' + o.senderPhone], ['Pickup', o.senderAddress + ', ' + o.pickupState], ['Receiver', o.receiverName + ' • ' + o.receiverPhone], ['Destination', o.receiverAddress + ', ' + o.destinationState], ['Package', o.packageDescription], ['Rider', o.assignedRiderName || 'Unassigned'], ['Total', '₦' + o.totalAmount]]
+      .map(r => '<p><span class="muted">' + r[0] + '</span><br/>' + r[1] + '</p>').join(''));
+  }
+  const next = NEXT_STATUS[o.status] || [];
+  if (action === 'assign') {
+    if (!next.includes('RIDER_ASSIGNED')) return sheet('Assign Rider', '<p>A rider cannot be assigned while this order is ' + words(o.status) + '.</p>');
+    let riders;
+    try { riders = (await api('/riders')).filter(r => r.status === 'AVAILABLE' || r.status === 'BUSY'); }
+    catch (e) { return alert(e.message); }
+    if (!riders.length) return sheet('Assign Rider', '<p>No rider is online. Bring a rider online, then try again.</p>');
+    const shade = sheet('Assign Rider — ' + o.trackingNumber, '<label>Rider</label><select id="sRider">' + riders.map(r => '<option value="' + r._id + '">' + r.fullName + ' (' + words(r.status) + ')</option>').join('') + '</select><button class="btn" data-save>Assign Rider</button> ');
+    const save = shade.querySelector('[data-save]');
+    save.addEventListener('click', () => submitSheet(shade, save, () => api('/orders/' + o._id + '/status', { method:'POST', body:JSON.stringify({ status:'RIDER_ASSIGNED', riderId: shade.querySelector('#sRider').value }) })));
+    return;
+  }
+  const choices = next.filter(s => s !== 'RIDER_ASSIGNED');
+  if (!choices.length) return sheet('Update Status', '<p>No further status change is allowed for a ' + words(o.status) + ' order.</p>');
+  const shade = sheet('Update Status — ' + o.trackingNumber, '<label>New status</label><select id="sStatus">' + choices.map(s => '<option value="' + s + '">' + words(s) + '</option>').join('') + '</select>' +
+    '<label>Reason (required for failed, returned or cancelled)</label><input id="sReason"/><label>Receiver name (required for delivered)</label><input id="sName"/><label>Delivery OTP (if issued)</label><input id="sOtp" inputmode="numeric"/><button class="btn" data-save>Save Status</button> ');
+  const save = shade.querySelector('[data-save]');
+  save.addEventListener('click', () => submitSheet(shade, save, () => api('/orders/' + o._id + '/status', { method:'POST', body:JSON.stringify({ status: shade.querySelector('#sStatus').value, reason: shade.querySelector('#sReason').value, proofOfDelivery: { receiverName: shade.querySelector('#sName').value, otp: shade.querySelector('#sOtp').value } }) })));
+}
+
+async function renderRiders() {
+  const rows = await api('/riders');
+  if (ACTIVE !== 'Riders') return;
+  const own = SESSION.member.role === 'LOGISTICS_PARTNER_RIDER';
+  content.innerHTML = '<div class="card"><h3>Riders (' + rows.length + ')</h3><p class="muted">Updates every 20 seconds.</p>' +
+    (own ? '<button class="btn" onclick="setOwnAvailability(\\'AVAILABLE\\',this)">Go Online</button> <button class="btn btn-out" onclick="setOwnAvailability(\\'OFFLINE\\',this)">Go Offline</button>' : '') +
+    '<div id="riderMsg"></div>' +
+    rows.map(r => '<p><strong>' + r.fullName + '</strong> (' + r.riderCode + ') — ' + r.phone + ' • ' + r.vehicleType + ' • <span class="badge">' + (r.status === 'AVAILABLE' ? 'ONLINE' : r.status === 'BUSY' ? 'ON A JOB' : r.status) + '</span>' +
+      (!own && (r.status === 'AVAILABLE' || r.status === 'OFFLINE' || r.status === 'BUSY') ? ' <button class="btn btn-out" onclick="setRiderStatus(\\'' + r._id + '\\',\\'' + (r.status === 'OFFLINE' ? 'AVAILABLE' : 'OFFLINE') + '\\',this)">' + (r.status === 'OFFLINE' ? 'Set Online' : 'Set Offline') + '</button>' : '') + '</p>').join('') + '</div>';
+}
+
+async function changeAvailability(button, request, done) {
+  button.disabled = true;
+  riderMsg.innerHTML = '<p>Saving...</p>';
+  try {
+    await request();
+    await renderRiders();
+    riderMsg.innerHTML = '<div class="ok">' + done + '</div>';
+  } catch (e) {
+    riderMsg.innerHTML = '<div class="err">' + e.message + '</div>';
+    button.disabled = false;
+  }
+}
+function setRiderStatus(id, status, button) {
+  return changeAvailability(button, () => api('/riders/' + id, { method:'PATCH', body:JSON.stringify({ status }) }), 'Rider status saved.');
+}
+function setOwnAvailability(status, button) {
+  return changeAvailability(button, () => api('/riders/me/availability', { method:'POST', body:JSON.stringify({ status }) }), status === 'AVAILABLE' ? 'You are now online.' : 'You are now offline.');
+}
+setInterval(() => { if (TOKEN && SESSION && ACTIVE === 'Riders' && !document.hidden) renderRiders().catch(() => {}); }, 20000);
 
 function kpi(l, v) { return '<div class="kpi"><div class="val">' + v + '</div><div class="lbl">' + l + '</div></div>'; }
 

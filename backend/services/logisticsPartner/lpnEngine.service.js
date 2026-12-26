@@ -1004,6 +1004,12 @@ async function createStaffMember({ tenantPartnerId, partnerMember, body = {} }) 
   return { member: out, temporaryPassword: body.password ? undefined : password };
 }
 
+function assertPartnerRiderAcceptsWork(rider) {
+  if (["OFFLINE", "SUSPENDED", "INACTIVE"].includes(rider.status)) {
+    throw httpErr(409, "This rider is offline. Bring the rider online, or choose another rider.", "RIDER_OFFLINE");
+  }
+}
+
 async function createRider({ tenantPartnerId, partnerMember, body = {} }) {
   const fullName = String(body.fullName || "").trim();
   const phone = String(body.phone || "").trim();
@@ -1158,6 +1164,7 @@ async function createPartnerOrder({ tenantPartnerId, partner, partnerMember, bod
   if (body.assignedRiderId) {
     assignedRider = await PartnerRider.findOne({ _id: body.assignedRiderId, partnerId: tenantPartnerId }).lean();
     if (!assignedRider) throw httpErr(404, "Assigned rider not found in your organization.");
+    assertPartnerRiderAcceptsWork(assignedRider);
   }
 
   const initialStatus = assignedRider ? "RIDER_ASSIGNED" : "ORDER_CREATED";
@@ -1365,6 +1372,7 @@ async function transitionOrderStatus({ tenantPartnerId, partner, partnerMember, 
   if (nextStatus === "RIDER_ASSIGNED" && body.riderId) {
     const rider = await PartnerRider.findOne({ _id: body.riderId, partnerId: tenantPartnerId }).lean();
     if (!rider) throw httpErr(404, "Rider not found in your organization.");
+    if (String(order.assignedRiderId || "") !== String(rider._id)) assertPartnerRiderAcceptsWork(rider);
     order.assignedRiderId = rider._id;
     order.assignedRiderName = rider.fullName;
     await notifyPartner({

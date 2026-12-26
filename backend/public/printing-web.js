@@ -75,11 +75,12 @@
     document.body.appendChild(a); a.click(); a.remove();
   }
 
-  function open(id, tracking) {
+  function open(id, tracking, docType) {
     var settings = load();
     var m = modal("Print " + tracking);
-    var type = select(TYPES, "receipt");
-    var size = select(ROLL, settings.paper);
+    var type = select(TYPES, docType || "receipt");
+    var labelled = type.value === "label" || type.value === "barcode";
+    var size = select(labelled ? LABELS.concat(ROLL) : ROLL, labelled ? settings.label : settings.paper);
     var copies = el("input", { type: "number", min: "1", max: "10", value: String(settings.copies) });
     var status = el("p", { textContent: "" });
     var history = el("p", { textContent: "" });

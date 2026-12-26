@@ -727,7 +727,7 @@ async function renderDeliveryDocumentHtml(order, { docType = "RECEIPT", format =
       ${logoDataUrl ? `<img class="logo" src="${logoDataUrl}" alt="ServicePay Logo"/>` : ""}
       <div>
         <div class="brand">${escapeHtml(title)}</div>
-        <div style="font-size:11.5px;color:#4D6B60;">Receipt #: <strong>${escapeHtml(buildReceiptNumber(o))}</strong> | Tracking #: <strong>${escapeHtml(o.trackingNumber)}</strong></div>
+        <div style="font-size:11.5px;color:#4D6B60;">Receipt #: <strong>${escapeHtml(buildReceiptNumber(o))}</strong> | Tracking #: <strong>${escapeHtml(o.trackingNumber)}</strong> | Order Ref: <strong>${escapeHtml(ctx.orderReference)}</strong></div>
         <div style="font-size:11px;color:#0B6E4F;font-weight:700;">${escapeHtml(ctx.classification)} • ${escapeHtml(o.deliveryScope || "INTRASTATE")} • Status: ${escapeHtml(o.status || "PENDING")}</div>
       </div>
     </div>

@@ -213,7 +213,7 @@ exports.riders = withErrors(async (req, res) => {
   const leg = String(req.query.leg || "DESTINATION").toUpperCase();
   if (!["ORIGIN", "DESTINATION"].includes(leg)) throw fail("Select an origin-hub or destination assignment.");
   if (!permits(req, legBranch(s, leg))) throw fail("Only the responsible office can assign this leg.", 403);
-  const riders = await User.find(eligibleRiderFilter({ branchId: isHead(req) ? undefined : legBranch(s, leg), manual: true })).select("_id fullName riderId phone vehicleType availabilityStatus riderVerificationStatus").sort({ availabilityStatus: -1, _id: 1 }).limit(100).lean();
+  const riders = await User.find(eligibleRiderFilter({ branchId: isHead(req) ? undefined : legBranch(s, leg) })).select("_id fullName riderId phone vehicleType availabilityStatus riderVerificationStatus").sort({ availabilityStatus: -1, _id: 1 }).limit(100).lean();
   res.json({ success: true, riders: riders.map(riderSummary), count: riders.length });
 });
 const terminal = ["DELIVERED", "CANCELLED", "RETURNED"];
@@ -231,7 +231,7 @@ exports.assign = withErrors(async (req, res) => {
     await session.withTransaction(async () => {
       const current = await Shipment.findById(initial._id).session(session);
       if (!allowed.includes(current.status)) throw fail("Shipment is not ready for the selected rider leg.", 409);
-      const rider = await User.findOne(eligibleRiderFilter({ riderId: req.body.riderId, branchId: isHead(req) ? undefined : legBranch(current, leg), manual: true })).session(session);
+      const rider = await User.findOne(eligibleRiderFilter({ riderId: req.body.riderId, branchId: isHead(req) ? undefined : legBranch(current, leg) })).session(session);
       if (!rider) throw fail("Select a verified, active eligible rider belonging to this office.", 409);
       if (String(current.assignedRiderId) === String(rider._id) && (current.assignmentLeg || "DESTINATION") === leg) { s = current; return; }
       const status = leg === "DESTINATION" ? "OUT_FOR_DELIVERY" : ["AWAITING_PICKUP", "RECEIVED_AT_ORIGIN_HUB"].includes(current.status) ? "PICKUP_ASSIGNED" : current.status;

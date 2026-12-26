@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { isOffline, OFFLINE_ASSIGNMENT_MESSAGE } = require("./riderAvailability.service");
 const mongoose = require("mongoose");
 const Delivery = require("../models/delivery.model");
 const Branch = require("../models/branch.model");
@@ -241,7 +242,7 @@ async function getDashboardSummary(req) {
   const onlineRiders = riders.filter((r) => {
     const st = String(r.status || "ACTIVE").toUpperCase();
     const av = String(r.availabilityStatus || "").toUpperCase();
-    return st === "ACTIVE" && (av === "ONLINE" || av === "BUSY" || r.isOnline || r.isAvailable);
+    return st === "ACTIVE" && (av === "ONLINE" || av === "BUSY" || (!av && Boolean(r.isOnline || r.isAvailable)));
   }).length;
   const availableRiders = riders.filter((r) => {
     const st = String(r.status || "ACTIVE").toUpperCase();
@@ -503,8 +504,9 @@ async function createOfflineOrder(req) {
 
   let riderDoc = null;
   if (mongoose.isValidObjectId(b.assignedRiderId)) {
-    riderDoc = await User.findOne({ _id: b.assignedRiderId, role: "DELIVERY_RIDER" }).select("_id fullName name phone").lean();
+    riderDoc = await User.findOne({ _id: b.assignedRiderId, role: "DELIVERY_RIDER" }).select("_id fullName name phone availabilityStatus").lean();
     if (!riderDoc) throw fail("Selected rider not found.", 404);
+    if (isOffline(riderDoc)) throw fail(OFFLINE_ASSIGNMENT_MESSAGE, 409);
   }
 
   const trackingNumber = generateTrackingNumber(deliveryScope);
@@ -690,6 +692,9 @@ async function assignOrReassignRider(req) {
   riderService.assertRiderInOfficeScope(req, rider);
   if (String(rider.status || "ACTIVE").toUpperCase() !== "ACTIVE") {
     throw fail("Cannot assign an inactive or suspended rider.", 409);
+  }
+  if (String(order.assignedRiderId || "") !== String(rider._id) && isOffline(rider)) {
+    throw fail(OFFLINE_ASSIGNMENT_MESSAGE, 409);
   }
   if (["DELIVERED", "CANCELLED", "RETURNED"].includes(order.status)) {
     throw fail(`Cannot assign a rider to a ${order.status} delivery.`, 409);

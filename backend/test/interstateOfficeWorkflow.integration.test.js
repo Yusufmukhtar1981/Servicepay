@@ -48,7 +48,7 @@ const fixture = async () => {
   const route = await Route.create({ name: "Approved route", originState: "LAGOS", destinationState: "ABUJA", originBranchId: a._id, destinationBranchId: b._id, status: "ACTIVE", baseFare: 2000, minimumWeightKg: 1, maximumWeightKg: 30, pricePerAdditionalKg: 100, standardDeliveryTime: "2 days", createdBy: admin._id });
   const customer = await user("CUSTOMER");
   const riderA = await user("DELIVERY_RIDER", { branchId: a._id, riderVerificationStatus: "VERIFIED", availabilityStatus: "ONLINE" });
-  const riderB = await user("DELIVERY_RIDER", { branchId: a._id, riderVerificationStatus: "VERIFIED", availabilityStatus: "OFFLINE" });
+  const riderB = await user("DELIVERY_RIDER", { branchId: a._id, riderVerificationStatus: "VERIFIED", availabilityStatus: "ONLINE" });
   const body = { routeId: String(route._id), customerId: String(customer._id), sender: { name: customer.fullName, phone: customer.phone, email: customer.email, state: "LAGOS", lga: "Lagos Island", address: "Origin Office" }, receiver: { name: "Test Receiver", phone: "08030000001", state: "ABUJA", lga: "Municipal", address: "Receiver Address" }, parcel: { category: "DOCUMENTS", description: "Signed documents", quantity: 1, weightKg: 1, declaredValue: 100 }, deliveryMethod: "DOOR_DELIVERY", serviceType: "STANDARD", prohibitedItemsAcknowledged: true, idempotencyKey: `office-test-${n}` };
   return { admin, a, b, route, customer, riderA, riderB, body };
 };
@@ -195,7 +195,7 @@ test("complete office workflow: no rider -> tracking receipt email customer hist
   const ops = await api(f.admin, `${adminPath}/shipments`);
   assert.ok(ops.body.shipments.some(row => row._id === s._id));
   const choices = await api(f.admin, `${adminPath}/shipments/${s._id}/riders?leg=ORIGIN`);
-  assert.deepEqual(choices.body.riders.filter(row => [String(f.riderA._id), String(f.riderB._id)].includes(row._id)).map(row => row.availabilityStatus), ["ONLINE", "OFFLINE"]);
+  assert.deepEqual(choices.body.riders.filter(row => [String(f.riderA._id), String(f.riderB._id)].includes(row._id)).map(row => row.availabilityStatus), ["ONLINE", "ONLINE"]);
   const assigned = await api(f.admin, `${adminPath}/shipments/${s._id}/assign-rider`, "POST", { riderId: String(f.riderA._id), leg: "ORIGIN" });
   assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
   const riderList = await api(f.riderA, "/api/rider/logistics/interstate/shipments");
@@ -204,6 +204,10 @@ test("complete office workflow: no rider -> tracking receipt email customer hist
   assert.equal(detail.body.shipment.receiver.phone, f.body.receiver.phone);
   assert.equal(detail.body.shipment.sender.state, "LAGOS");
   assert.equal(detail.body.shipment.parcel.description, "Signed documents");
+  await User.updateOne({ _id: f.riderB._id }, { $set: { availabilityStatus: "OFFLINE" } });
+  const refused = await api(f.admin, `${adminPath}/shipments/${s._id}/assign-rider`, "POST", { riderId: String(f.riderB._id), leg: "ORIGIN" });
+  assert.notEqual(refused.status, 200, JSON.stringify(refused.body));
+  await User.updateOne({ _id: f.riderB._id }, { $set: { availabilityStatus: "ONLINE" } });
   const reassigned = await api(f.admin, `${adminPath}/shipments/${s._id}/assign-rider`, "POST", { riderId: String(f.riderB._id), leg: "ORIGIN" });
   assert.equal(reassigned.status, 200, JSON.stringify(reassigned.body));
   assert.equal(reassigned.body.shipment.trackingNumber, s.trackingNumber);
@@ -315,12 +319,16 @@ test("email failure remains retryable without recreating the shipment and uses e
   assert.equal((await Shipment.findById(id)).trackingEmail.status, "RETRY");
   assert.equal(await Shipment.countDocuments(), count);
 });
-test("local delivery reassignment exposes offline fallback, persists assignment history and preserves tracking", async () => {
+test("local delivery reassignment refuses offline riders, persists assignment history and preserves tracking", async () => {
   const f = await fixture();
   const d = await Delivery.create({ customerId: f.customer._id, branchId: f.a._id, trackingNumber: `LOCAL-${n}`, pickupAddress: "Origin", deliveryAddress: "Destination", senderName: f.customer.fullName, senderPhone: f.customer.phone, receiverName: "Receiver", receiverPhone: "08030000001", packageName: "Documents", status: "ASSIGNED", assignedRiderId: f.riderA._id });
   const choices = await api(f.admin, `/api/admin/deliveries/${d._id}/available-riders`);
   assert.equal(choices.status, 200);
   assert.ok(choices.body.riders.some(row => row._id === String(f.riderB._id)));
+  await User.updateOne({ _id: f.riderB._id }, { $set: { availabilityStatus: "OFFLINE" } });
+  const refused = await api(f.admin, `/api/admin/deliveries/${d._id}/reassign-rider`, "PATCH", { riderId: String(f.riderB._id) });
+  assert.equal(refused.status, 409, JSON.stringify(refused.body));
+  await User.updateOne({ _id: f.riderB._id }, { $set: { availabilityStatus: "ONLINE" } });
   const reassign = await api(f.admin, `/api/admin/deliveries/${d._id}/reassign-rider`, "PATCH", { riderId: String(f.riderB._id) });
   assert.equal(reassign.status, 200, JSON.stringify(reassign.body));
   const saved = await Delivery.findById(d._id);

@@ -32,6 +32,8 @@ test("disabled mutation middleware preserves history reads and rejects all write
 });
 test("positive commission entry points short-circuit before database or session work", async () => {
   process.env.COMMISSION_ENABLED = "false";
+  // Rider earnings have their own switch; this asserts the behaviour when Head Office pauses it too.
+  control.setRoleControlsCache({ DELIVERY_RIDER: false });
   const mongoose = require("mongoose");
   const oldQuery = mongoose.Query.prototype.exec, oldSession = mongoose.startSession;
   let databaseCalls = 0;
@@ -93,26 +95,40 @@ test("manual earnings and payout handlers reject before database work while paus
   process.env.COMMISSION_ENABLED = "false";
   const rider = require("../controllers/riderWithdrawal.controller");
   const solar = require("../controllers/solarOfficer.controller");
-  const handlers = [rider.createWithdrawalRequest, rider.approveWithdrawal,
-    rider.markWithdrawalProcessing, rider.markWithdrawalPaid, solar.officerCreateWithdrawal,
+  // Rider withdrawals are not part of the commission pause (they have their own
+  // Head Office switch), but still refuse anonymous callers before any database work.
+  let refused;
+  await rider.createWithdrawalRequest({ body: {}, params: {}, headers: {} },
+    { status(n) { refused = n; return this; }, json() { return this; } });
+  assert.equal(refused, 401);
+  const handlers = [solar.officerCreateWithdrawal,
     solar.adminApproveWithdrawal, solar.adminPayWithdrawal,
     require("../controllers/adminRiderWallet.controller").adjustRiderWallet,
     require("../controllers/businessNetwork.controller").settle];
-  for (const handler of handlers) {
+  for (const [index, handler] of handlers.entries()) {
     let status, body;
     const res = { status(n) { status = n; return this; }, json(data) { body = data; return this; } };
-    await handler({ user: { role: "HEAD_OFFICE" }, body: {}, params: {} }, res,
+    await handler({ user: { _id: "000000000000000000000001", role: "HEAD_OFFICE" }, body: {}, params: {},
+      headers: { "idempotency-key": "commission-pause-check" } }, res,
       error => { status = error.statusCode || error.status; body = { code: error.code }; });
-    assert.equal(status, 503);
+    assert.equal(status, 503, `handler ${index} ${JSON.stringify(body)}`);
     assert.equal(body.code, control.CODE);
   }
 });
 test("paused delivery calculations leave historical snapshots untouched", () => {
   process.env.COMMISSION_ENABLED = "false";
+  // Rider earnings have their own switch; this asserts the behaviour when Head Office pauses it too.
+  control.setRoleControlsCache({ DELIVERY_RIDER: false });
   const Delivery = require("../models/delivery.model");
   const row = new Delivery({ deliveryFee: 500, riderCommissionAmount: 200,
     servicepayProfit: 300, commissionCalculatedAt: new Date("2026-01-01") });
   const before = JSON.stringify(row.toObject());
   assert.equal(row.calculateCommission().disabled, true);
   assert.equal(JSON.stringify(row.toObject()), before);
+});
+test("Rider roles stay on while management commission roles stay paused by default", () => {
+  assert.deepEqual(control.coerceRoleControls({}), {
+    AGGREGATOR: false, STATE_MANAGER: false, ZONAL_MANAGER: false,
+    DELIVERY_RIDER: true, KEKE_RIDER: true,
+  });
 });

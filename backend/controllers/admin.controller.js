@@ -5,6 +5,7 @@ const User = require("../models/user.model");
 const Transaction = require("../models/transaction.model");
 const Delivery = require("../models/delivery.model");
 const { eligibleRiderFilter, riderSummary } = require("../services/riderEligibility.service");
+const { isOffline, OFFLINE_ASSIGNMENT_MESSAGE } = require("../services/riderAvailability.service");
 const {
   sendAssignmentAlertIfOnline,
   sendAssignmentCancellation,
@@ -160,7 +161,7 @@ exports.getAvailableRiders = async (req, res) => {
        (delivery.status === "ASSIGNED" && delivery.assignedRiderId && !delivery.riderAcceptedAt));
     const riders = assignable
       ? await User.find({
-          ...eligibleRiderFilter({ branchId: deliveryBranchFilter(req).branchId, manual: true }),
+          ...eligibleRiderFilter({ branchId: deliveryBranchFilter(req).branchId }),
           ...(delivery.assignedRiderId ? { _id: { $ne: delivery.assignedRiderId } } : {}),
         })
           .select("_id riderId fullName vehicleType plateNumber availabilityStatus riderVerificationStatus riderRating totalAssignedDeliveries totalCompletedDeliveries")
@@ -205,7 +206,7 @@ exports.assignRiderToDelivery = async (req, res) => {
   try {
     await session.withTransaction(async () => {
       rider = await User.findOne(eligibleRiderFilter({
-        riderId, branchId: deliveryBranchFilter(req).branchId, manual: true,
+        riderId, branchId: deliveryBranchFilter(req).branchId,
       })).session(session);
       if (!rider) {
         const error = new Error("The selected rider is not available.");
@@ -1002,7 +1003,7 @@ exports.reassignRiderToDelivery = async (req, res) => {
         throw Object.assign(new Error("Select a different replacement rider."), { statusCode: 400 });
       }
       rider = await User.findOne(eligibleRiderFilter({
-        riderId, branchId: deliveryBranchFilter(req).branchId, manual: true,
+        riderId, branchId: deliveryBranchFilter(req).branchId,
       })).session(session);
       if (!rider) throw Object.assign(new Error("The selected rider is not eligible for this branch delivery."), { statusCode: 409 });
       delivery = await Delivery.findOneAndUpdate({
@@ -1443,7 +1444,7 @@ exports.updateDeliveryStatus = async (
         const rider = await User.findById(
           riderId
         ).select(
-          "_id fullName name phone role status"
+          "_id fullName name phone role status availabilityStatus"
         );
 
         if (!rider) {
@@ -1451,6 +1452,16 @@ exports.updateDeliveryStatus = async (
             success: false,
             message:
               "Assigned rider was not found.",
+          });
+        }
+
+        if (
+          String(delivery.assignedRiderId || "") !== String(rider._id) &&
+          isOffline(rider)
+        ) {
+          return res.status(409).json({
+            success: false,
+            message: OFFLINE_ASSIGNMENT_MESSAGE,
           });
         }
 

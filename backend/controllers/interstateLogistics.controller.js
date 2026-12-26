@@ -1,4 +1,5 @@
 const crypto = require("crypto");
+const { isOffline, OFFLINE_ASSIGNMENT_MESSAGE } = require("../services/riderAvailability.service");
 const mongoose = require("mongoose");
 const {
   validateProhibitedItemsDeclaration,
@@ -378,6 +379,7 @@ exports.confirmDeliveryFallback = async (req, res) => {
 exports.assignRider = async (req, res) => {
   const shipment = await Shipment.findById(req.params.id); const rider = await User.findOne({ _id: req.body.riderId, role: "DELIVERY_RIDER", status: "ACTIVE" });
   if (!shipment || !rider || !branchAllowed(req.user, shipment.destinationBranchId) || String(rider.branchId) !== String(shipment.destinationBranchId)) return res.status(400).json({ success: false, message: "Valid destination-branch shipment and rider are required." });
+  if (isOffline(rider)) return res.status(409).json({ success: false, message: OFFLINE_ASSIGNMENT_MESSAGE });
   if (shipment.status !== "DESTINATION_HUB_VERIFIED") return res.status(409).json({ success: false, message: "Shipment must be destination-hub verified before rider assignment." });
   shipment.assignedRiderId = rider._id; await recordStatus(shipment, "OUT_FOR_DELIVERY", req, { note: "Last-mile rider assigned", publicVisible: true });
   res.json({ success: true, shipment });

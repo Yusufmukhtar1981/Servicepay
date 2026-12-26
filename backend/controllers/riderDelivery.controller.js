@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { releaseBusyRider, occupyRider } = require("../services/riderAvailability.service");
 const { randomUUID } = require("crypto");
 
 const User = require("../models/user.model");
@@ -527,10 +528,7 @@ exports.acceptRiderDelivery =
                 role: "DELIVERY_RIDER",
                 status: "ACTIVE",
               },
-              {
-                $set: { availabilityStatus: "BUSY" },
-                $inc: { totalAcceptedDeliveries: 1 },
-              },
+              { $inc: { totalAcceptedDeliveries: 1 } },
               { new: true, session }
             );
             if (!updatedRider) {
@@ -539,6 +537,7 @@ exports.acceptRiderDelivery =
                 { statusCode: 409 }
               );
             }
+            await occupyRider(rider._id, { session });
             delivery = assignedDelivery;
             return;
           }
@@ -802,10 +801,9 @@ exports.rejectRiderDelivery =
             0
         ) + 1;
 
-      rider.availabilityStatus =
-        "ONLINE";
 
       await rider.save();
+      await releaseBusyRider(rider._id);
 
       const updatedDelivery =
         await populateDelivery(
@@ -1060,14 +1058,13 @@ exports.updateRiderDeliveryStatus =
         requestedStatus ===
         "DELIVERED"
       ) {
-        rider.availabilityStatus =
-          "ONLINE";
 
         if (!isCompletionRetry) {
           rider.totalCompletedDeliveries =
             Number(rider.totalCompletedDeliveries || 0) + 1;
         }
         await rider.save();
+        await releaseBusyRider(rider._id);
 
         commissionResult =
           await creditRiderCommissionIfEligible(

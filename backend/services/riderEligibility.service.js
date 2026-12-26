@@ -1,13 +1,13 @@
 // One canonical eligibility definition shared by local and interstate operations.
-// Administrative assignment may include OFFLINE riders, never suspended, unverified,
-// inactive or BUSY riders. Automatic local delivery admission remains ONLINE only.
-const eligibleRiderFilter = ({ branchId, manual = false, riderId } = {}) => ({
+// New work only ever goes to ONLINE riders: never offline, suspended, unverified,
+// inactive or BUSY ones. Jobs already assigned are unaffected.
+const eligibleRiderFilter = ({ branchId, riderId } = {}) => ({
   ...(riderId ? { _id: riderId } : {}),
   ...(branchId ? { branchId } : {}),
   role: "DELIVERY_RIDER",
   status: "ACTIVE",
   riderVerificationStatus: "VERIFIED",
-  availabilityStatus: manual ? { $in: ["ONLINE", "OFFLINE"] } : "ONLINE",
+  availabilityStatus: "ONLINE",
 });
 const riderSummary = (rider) => ({
   ...rider,

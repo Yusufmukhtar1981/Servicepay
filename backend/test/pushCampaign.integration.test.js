@@ -73,7 +73,9 @@ test("authentication and global staff authorization protect every surface", asyn
   assert.equal((await request("/campaigns",viewer)).status,200);
   assert.equal((await request("/customers",viewer)).status,403);
   assert.equal((await request("/campaigns",viewer,content())).status,403);
-  assert.equal((await request("/capabilities",staff)).body.canSend,true);
+  // Only Head Office may send, even for staff granted the send permission.
+  assert.equal((await request("/capabilities",staff)).body.canSend,false);
+  assert.equal((await request("/capabilities",owner)).body.canSend,true);
 });
 test("live delivery defaults off and rejects queuing without writes", async () => {
   const capabilities=await request("/capabilities",owner);

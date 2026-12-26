@@ -494,6 +494,11 @@ async function createRiderDeliveryOrder(req) {
 
   // Self-assignment policy check
   const wantsSelfAssign = body.assignToSelf === true;
+  if (wantsSelfAssign && String(rider.availabilityStatus || "OFFLINE").toUpperCase() === "OFFLINE") {
+    const error = new Error("Go online before assigning a new delivery to yourself.");
+    error.status = 409;
+    throw error;
+  }
   if (wantsSelfAssign && office.allowRiderSelfAssign !== true) {
     throw fail(
       "Your office policy requires the Delivery Manager to assign deliveries. Uncheck self-assignment to submit this order for office dispatch.",

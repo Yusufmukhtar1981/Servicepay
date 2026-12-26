@@ -100,7 +100,7 @@ test("canonical KPIs deduplicate mirrored credits and derivatives, preserve all 
   assert.equal(value.kpis.successful, 3);
   assert.equal(value.kpis.failed, 1); assert.equal(value.kpis.pending, 1);
   assert.equal(value.kpis.refunded, 1); assert.equal(value.kpis.other, 1);
-  assert.equal(value.kpis.successRate, 75);
+  assert.equal(value.kpis.successRate, (3 / 7) * 100);
   assert.equal(value.kpis.successfulVolume, 600);
   assert.equal(value.kpis.activeCustomers30d, 1);
   assert.equal(value.revenue.knownAmount, 20);

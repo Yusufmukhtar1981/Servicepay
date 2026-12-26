@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const mongoose = require("mongoose");
-const axios = require("axios");
+const { providerHttpClient } = require("../services/httpClient.service");
 const { MongoMemoryReplSet } = require("mongodb-memory-server");
 
 process.env.CLUBKONNECT_USER_ID = "mock-user";
@@ -52,8 +52,8 @@ test.before(async () => {
   receiptServer = app.listen(0, "127.0.0.1");
   await new Promise(resolve => receiptServer.once("listening", resolve));
   receiptBase = "http://127.0.0.1:" + receiptServer.address().port;
-  oldGet = axios.get;
-  axios.get = async url => {
+  oldGet = providerHttpClient.get;
+  providerHttpClient.get = async url => {
     if (url.includes("APIAirtimeV1.asp")) { purchases++; return purchaseResult; }
     if (url.includes("APIQueryV1.asp")) { queries++; return queryResult; }
     throw new Error("Unexpected fixture request");
@@ -61,7 +61,7 @@ test.before(async () => {
 });
 test.after(async () => {
   if (receiptServer) await new Promise(resolve => receiptServer.close(resolve));
-  axios.get = oldGet;
+  providerHttpClient.get = oldGet;
   await mongoose.disconnect();
   await replica?.stop();
 });
