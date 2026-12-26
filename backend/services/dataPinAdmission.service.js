@@ -15,7 +15,7 @@ function createDataPinAdmission({ verify = verifyTransactionPin,
   const busy = () => Object.assign(new Error(
     "PIN verification is busy. Please try again using the same purchase request."
   ), { code: "TRANSACTION_PIN_UNAVAILABLE", statusCode: 503 });
-  return function admit(userId, pin) {
+  return function admit(userId, pin, options = {}) {
     const key = String(userId);
     const state = accounts.get(key) || { tail: Promise.resolve(), count: 0 };
     if (total >= maxTotal || state.count >= maxPerAccount) return Promise.reject(busy());
@@ -23,7 +23,7 @@ function createDataPinAdmission({ verify = verifyTransactionPin,
     const queuedAt = performance.now();
     const result = measureDataStage("security.pin_queue", () => state.tail).then(() => {
       if (performance.now() - queuedAt >= queueTimeoutMs) throw busy();
-      return verify(userId, pin, { comparePin: compare });
+      return verify(userId, pin, { ...options, comparePin: compare });
     });
     const done = result.finally(() => {
       total--; state.count--;

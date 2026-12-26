@@ -13,7 +13,8 @@ const RecoverySms = require("./accountRecoverySms.service");
 
 const privateFields = "+password +authTokenVersion +accountRecoveryState +accountRecoveryRate " +
   "+recoveryAuditHead +recoveryAuditSequence +profileRecoveryBlocked +passwordResetToken " +
-  "+passwordResetExpires +customerRefreshSessions +transactionPin";
+  "+passwordResetExpires +customerRefreshSessions +transactionPin " +
+  "+transactionPinFailedAttempts +transactionPinLockedUntil +transactionPinAttemptVersion";
 const hooks = { sendEmail, createInAppNotification, sendRecoverySms: RecoverySms.send };
 const securityFields = [
   "accountRecoveryState", "accountRecoveryRate", "recoveryAuditHead", "recoveryAuditSequence",
@@ -54,6 +55,7 @@ async function transition(id, actor, event, recoveryReason, change) {
     };
     if (Number.isInteger(outcome.providerHttpStatus)) metadata.providerHttpStatus = outcome.providerHttpStatus;
     if (Number.isInteger(outcome.providerErrorCode)) metadata.providerErrorCode = outcome.providerErrorCode;
+    if (PIN_IDENTITY_CHECKS.includes(outcome.identityCheck)) metadata.identityCheck = outcome.identityCheck;
     if (["ACCEPTED", "INCORRECT", "APPROVED", "UNCONFIRMED", "REJECTED", "RATE_LIMITED",
       "EXPIRED_OR_UNAVAILABLE", "UNAVAILABLE"].includes(outcome.providerResult)) metadata.providerResult = outcome.providerResult;
     const payload = {
@@ -89,6 +91,38 @@ async function transition(id, actor, event, recoveryReason, change) {
     result = outcome;
   });
   return result;
+}
+
+const PIN_IDENTITY_CHECKS = ["IN_PERSON_ID", "REGISTERED_PHONE_CALLBACK", "VIDEO_ID"];
+const pinStatus = user => {
+  const until = new Date(user.transactionPinLockedUntil || 0).getTime();
+  const locked = until > Date.now();
+  return { set: !!user.transactionPin, locked,
+    lockedUntil: locked ? new Date(until).toISOString() : null,
+    failedAttempts: !locked && until > 0 ? 0 : Number(user.transactionPinFailedAttempts || 0) };
+};
+
+// Ends a temporary PIN lock only. The PIN, wallet and every account
+// restriction stay exactly as they are.
+async function unlockPin(id, actor, body) {
+  const recoveryReason = R.reason(body.reason);
+  const identityCheck = String(body.identityCheck || "");
+  if (!PIN_IDENTITY_CHECKS.includes(identityCheck) || body.identityConfirmed !== true) {
+    throw R.fail("Confirm how you verified this customer's identity.");
+  }
+  await reauthenticate(actor, body.currentPassword);
+  await transition(id, actor, "TRANSACTION_PIN_UNLOCKED", recoveryReason, async user => {
+    if (!R.eligible(user)) throw R.fail("Only an active customer account can be unlocked here.", 409);
+    const status = pinStatus(user);
+    if (!status.locked && status.failedAttempts === 0) {
+      throw R.fail("This customer's Transaction PIN is not locked.", 409, "PIN_NOT_LOCKED");
+    }
+    user.transactionPinFailedAttempts = 0;
+    user.transactionPinLockedUntil = null;
+    user.transactionPinAttemptVersion = Number(user.transactionPinAttemptVersion || 0) + 1;
+    return { action: "PIN_UNLOCK", status: "COMPLETED", identityCheck };
+  });
+  return { message: "Transaction PIN unlocked. The customer's PIN was not changed." };
 }
 
 async function reauthenticate(actor, currentPassword) {
@@ -154,6 +188,7 @@ async function snapshot(id, permissions) {
     diagnostics: { lastSuccessfulLogin: last?.createdAt || null,
       failedLoginAttempts: failures, failedLoginWindowHours: 24,
       ordinaryLockSupported: false, restrictionsPreserved: true,
+      transactionPin: pinStatus(user),
       loginStatus: R.eligible(user) ? "ELIGIBLE_SUBJECT_TO_SECURITY_HOLDS" : "ACCOUNT_RESTRICTED",
       mustChangePassword: user.mustChangePassword === true },
     channelAvailable: emailAvailable,
@@ -395,4 +430,4 @@ async function notify(id, actor, email, action, phone) {
   return delivered.every(Boolean);
 }
 
-module.exports = { snapshot, start, verify, complete, reauthenticate, transition, hooks };
+module.exports = { unlockPin, snapshot, start, verify, complete, reauthenticate, transition, hooks };

@@ -20,6 +20,7 @@ const sendError = (res, error, fallback) =>
   res.status(error.statusCode || 500).json({
     success: false,
     code: error.code,
+    ...(error.lockedUntil ? { lockedUntil: error.lockedUntil, retryAfterSeconds: error.retryAfterSeconds } : {}),
     message: error.statusCode ? error.message : fallback,
   });
 

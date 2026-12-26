@@ -1,3 +1,4 @@
+const crypto = require("crypto");
 const bcrypt = require("bcryptjs");
 const User = require("../models/user.model");
 const { validateTransactionPin } = require("../utils/passwordPolicy");
@@ -29,20 +30,66 @@ const loadTransactionPinUser = async (userId, session) => {
   return user;
 };
 
+// Message readable by already-released apps, which show it unchanged.
+const lockedError = (lockedUntil) => {
+  const seconds = Math.max(1, Math.ceil((new Date(lockedUntil).getTime() - Date.now()) / 1000));
+  const minutes = Math.ceil(seconds / 60);
+  const error = pinError(
+    `Transaction PIN verification is temporarily locked. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}, ` +
+      "or use Forgot/Reset PIN in your Profile.",
+    "TRANSACTION_PIN_LOCKED",
+    429
+  );
+  error.retryAfterSeconds = seconds;
+  error.lockedUntil = new Date(lockedUntil).toISOString();
+  return error;
+};
+
 const assertPinNotLocked = (user) => {
   if (user.transactionPinLockedUntil &&
       new Date(user.transactionPinLockedUntil).getTime() > Date.now()) {
-    throw pinError(
-      "Transaction PIN verification is temporarily locked. Please try again later.",
-      "TRANSACTION_PIN_LOCKED",
-      429
-    );
+    throw lockedError(user.transactionPinLockedUntil);
   }
+};
+
+// A lock that has run out also ends its failed-attempt count. Without this the
+// old count of five re-locked the account on every later attempt, forever.
+const clearExpiredPinLock = (userId, now) => User.updateOne(
+  { _id: userId, transactionPinLockedUntil: { $lte: now } },
+  {
+    $set: { transactionPinFailedAttempts: 0, transactionPinLockedUntil: null },
+    $inc: { transactionPinAttemptVersion: 1 },
+  }
+);
+
+// Removes one counted attempt that told the caller nothing new.
+const releasePinAttempt = (userId) => User.updateOne(
+  { _id: userId, transactionPinFailedAttempts: { $gt: 0 } },
+  { $inc: { transactionPinFailedAttempts: -1 } }
+);
+
+// The same wrong PIN re-sent for the same payment request (a retry or double
+// tap) is one mistake. Only keyed hashes are held, briefly, in memory.
+const REPEAT_WINDOW_MS = 60 * 1000;
+const repeatSecret = crypto.randomBytes(32);
+const recentFailures = new Map();
+const failureKey = (userId, requestKey, pin) => requestKey
+  ? crypto.createHmac("sha256", repeatSecret)
+    .update(JSON.stringify([String(userId), String(requestKey), pin])).digest("hex")
+  : null;
+const isRepeatFailure = (key) => {
+  if (!key) return false;
+  const now = Date.now();
+  if ((recentFailures.get(key) || 0) > now) return true;
+  if (recentFailures.size >= 5000) recentFailures.delete(recentFailures.keys().next().value);
+  recentFailures.set(key, now + REPEAT_WINDOW_MS);
+  return false;
 };
 
 const reservePinAttempt = async (user) => {
   for (;;) {
     const now = new Date();
+    await clearExpiredPinLock(user._id, now);
     const current = await User.findById(user._id).select(
       "+transactionPinFailedAttempts +transactionPinLockedUntil +transactionPinAttemptVersion"
     );
@@ -66,11 +113,8 @@ const reservePinAttempt = async (user) => {
         { new: true }
       );
       if (!locked) continue;
-      throw pinError(
-        "Transaction PIN verification is temporarily locked. Please try again later.",
-        "TRANSACTION_PIN_LOCKED",
-        429
-      );
+      throw lockedError(locked.transactionPinLockedUntil ||
+        new Date(now.getTime() + LOCK_DURATION_MS));
     }
 
     const reservation = await User.findOneAndUpdate(
@@ -166,12 +210,16 @@ const setTransactionPin = async (
     );
   }
   user.setTransactionPin(pin);
+  // A newly set PIN starts with no failed attempts or lock.
+  user.transactionPinFailedAttempts = 0;
+  user.transactionPinLockedUntil = null;
+  user.transactionPinAttemptVersion = Number(user.transactionPinAttemptVersion || 0) + 1;
   await user.save({ session });
   return { user, transactionPinSet: true };
 };
 
 const verifyTransactionPin = async (userId, enteredPin,
-  { session, comparePin = (pin, hash) => bcrypt.compare(pin, hash) } = {}) => {
+  { session, requestKey, comparePin = (pin, hash) => bcrypt.compare(pin, hash) } = {}) => {
   const pin = String(enteredPin || "").trim();
   if (!/^\d{4}$/.test(pin)) {
     throw pinError(
@@ -192,12 +240,21 @@ const verifyTransactionPin = async (userId, enteredPin,
 
   const reservation = await reservePinAttempt(user);
   const storedPin = user.transactionPin;
-  const correct = bcryptHash(storedPin)
-    ? await require("./dataPerformance.service").measureDataStage("security.pin_hash",
-      () => comparePin(pin, storedPin))
-    : pin === storedPin;
+  let correct;
+  try {
+    correct = bcryptHash(storedPin)
+      ? await require("./dataPerformance.service").measureDataStage("security.pin_hash",
+        () => comparePin(pin, storedPin))
+      : pin === storedPin;
+  } catch (error) {
+    // A server failure is not a wrong PIN.
+    await releasePinAttempt(user._id).catch(() => {});
+    throw error;
+  }
   if (!correct) {
-    if (Number(reservation.transactionPinFailedAttempts || 0) >= MAX_FAILED_ATTEMPTS) {
+    if (isRepeatFailure(failureKey(user._id, requestKey, pin))) {
+      await releasePinAttempt(user._id);
+    } else if (Number(reservation.transactionPinFailedAttempts || 0) >= MAX_FAILED_ATTEMPTS) {
       await User.updateOne(
         { _id: user._id, transactionPinAttemptVersion: reservation.transactionPinAttemptVersion },
         { $set: { transactionPinLockedUntil: new Date(Date.now() + LOCK_DURATION_MS) } }

@@ -26,7 +26,10 @@ const createTransactionPinMiddleware = (verify = verifyTransactionPin) => async 
       });
     }
 
-    await verify(userId, transactionPin);
+    await verify(userId, transactionPin, {
+      requestKey: req.get?.("Idempotency-Key") || req.body?.idempotencyKey ||
+        req.body?.clientReference || req.body?.requestId || req.body?.reference,
+    });
 
     delete req.body.transactionPin;
     delete req.body.pin;
@@ -39,9 +42,11 @@ const createTransactionPinMiddleware = (verify = verifyTransactionPin) => async 
         status: error.statusCode || 500 }
     );
 
+    if (error.retryAfterSeconds) res.set?.("Retry-After", String(error.retryAfterSeconds));
     return res.status(error.statusCode || 500).json({
       success: false,
       code: error.code,
+      ...(error.lockedUntil ? { lockedUntil: error.lockedUntil, retryAfterSeconds: error.retryAfterSeconds } : {}),
       message:
         error.statusCode
           ? error.message

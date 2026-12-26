@@ -59,6 +59,8 @@ adminRouter.post("/:id/verify", safe(async req => {
   }
   return S.verify(req.params.id, req.user, req.body || {});
 }));
+adminRouter.post("/:id/pin-unlock", guard(R.PERMISSIONS.UNLOCK),
+  safe(req => S.unlockPin(req.params.id, req.user, req.body || {})));
 adminRouter.post("/:id/contact-verification", guard(R.PERMISSIONS.PASSWORD),
   safe(req => Phone.requestIdentityReview(req.params.id, req.user, req.body || {})));
 customerRouter.get("/page", (req, res) => {
