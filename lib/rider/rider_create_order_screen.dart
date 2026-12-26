@@ -32,6 +32,12 @@ class _RiderCreateOrderScreenState extends State<RiderCreateOrderScreen> {
   final _packageDesc = TextEditingController();
   final _weight = TextEditingController(text: '1');
   final _instructions = TextEditingController();
+  // Negotiated offline fee; blank means the official tariff.
+  final _agreedFee = TextEditingController();
+  bool _canNegotiate = false;
+  bool _independent = false;
+  double _minFee = 0;
+  double _maxFee = 0;
 
   String _scope = 'INTRASTATE';
   String _category = 'GENERAL';
@@ -77,6 +83,7 @@ class _RiderCreateOrderScreenState extends State<RiderCreateOrderScreen> {
     _packageDesc.dispose();
     _weight.dispose();
     _instructions.dispose();
+    _agreedFee.dispose();
     super.dispose();
   }
 
@@ -92,6 +99,11 @@ class _RiderCreateOrderScreenState extends State<RiderCreateOrderScreen> {
         _localPrice = (data['localStandardPrice'] as num?)?.toDouble() ?? 0;
         _allowSelfAssign = data['allowRiderSelfAssign'] == true;
         _officeName = data['officeName']?.toString() ?? '';
+        _canNegotiate = data['canOverridePrice'] == true;
+        _independent = data['independent'] == true;
+        _minFee = (data['offlineMinFee'] as num?)?.toDouble() ?? 0;
+        _maxFee = (data['offlineMaxFee'] as num?)?.toDouble() ?? 0;
+        if (_independent) _assignToSelf = true;
         final officeState = data['officeState']?.toString() ?? '';
         if (_pickupState.text.isEmpty && officeState.isNotEmpty) {
           _pickupState.text = officeState;
@@ -139,7 +151,9 @@ class _RiderCreateOrderScreenState extends State<RiderCreateOrderScreen> {
         'packageDescription': _packageDesc.text.trim(),
         'packageCategory': _category,
         'packageWeight': double.tryParse(_weight.text.trim()) ?? 1,
-        'deliveryFee': _computedFee > 0 ? _computedFee : null,
+        'deliveryFee': _canNegotiate && _agreedFee.text.trim().isNotEmpty
+            ? double.tryParse(_agreedFee.text.trim())
+            : (_computedFee > 0 ? _computedFee : null),
         'paymentMethod': _paymentMethod,
         'paymentStatus': 'UNPAID',
         'cashCollectedByRider': _paymentMethod == 'CASH' && _cashCollectedByRider,
@@ -310,12 +324,33 @@ class _RiderCreateOrderScreenState extends State<RiderCreateOrderScreen> {
                   _loadingPricing
                       ? 'Loading official tariff...'
                       : fee > 0
-                          ? '₦${fee.toStringAsFixed(2)} — Fixed official tariff'
+                          ? '₦${fee.toStringAsFixed(2)} — ${_canNegotiate ? 'Standard tariff' : 'Fixed official tariff'}'
                           : 'Enter valid origin & destination states for interstate pricing',
                   style: const TextStyle(color: ServicePayColors.brand, fontWeight: FontWeight.w800),
                 ),
               ),
             ),
+            if (_canNegotiate)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: TextFormField(
+                  key: const Key('agreedDeliveryFee'),
+                  controller: _agreedFee,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'Agreed Delivery Fee (₦)',
+                    helperText: 'Leave blank for the standard tariff. Allowed: ₦${_minFee.toStringAsFixed(0)} to ₦${_maxFee.toStringAsFixed(0)}.',
+                    border: const OutlineInputBorder(),
+                  ),
+                  validator: (String? v) {
+                    final String value = (v ?? '').trim();
+                    if (value.isEmpty) return null;
+                    final double? amount = double.tryParse(value);
+                    if (amount == null || amount < _minFee || amount > _maxFee) return 'Enter a fee within the allowed range.';
+                    return null;
+                  },
+                ),
+              ),
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
               value: _paymentMethod,
@@ -339,7 +374,7 @@ class _RiderCreateOrderScreenState extends State<RiderCreateOrderScreen> {
                 value: _assignToSelf,
                 onChanged: (v) => setState(() => _assignToSelf = v),
                 title: const Text('Accept & assign this order to myself'),
-                subtitle: const Text('Enabled by your assigned office policy.'),
+                subtitle: Text(_independent ? 'Independent rider order.' : 'Enabled by your assigned office policy.'),
               ),
             const SizedBox(height: 12),
             ProhibitedItemsDeclarationCheckbox(

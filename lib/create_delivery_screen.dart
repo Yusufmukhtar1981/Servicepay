@@ -131,6 +131,7 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
     receiverPhoneController.dispose();
 
     packageDescriptionController.dispose();
+    _packageWeightController.dispose();
 
     super.dispose();
   }
@@ -641,6 +642,26 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
     return true;
   }
 
+  // Optional details Head Office may price separately.
+  String _packageCategory = 'GENERAL';
+  final TextEditingController _packageWeightController = TextEditingController();
+  // The exact total the customer accepted when it differs from the standard fee.
+  double? _quotedFee;
+
+  Future<bool> _confirmQuotedFee(double total) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (BuildContext context) => AlertDialog(
+          title: const Text('Confirm delivery price'),
+          content: Text('The complete price for this parcel is ₦${total.toStringAsFixed(2)}. It will be debited from your wallet.'),
+          actions: <Widget>[
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Confirm Price')),
+          ],
+        ),
+      ) ??
+      false;
+
   Future<void> createDelivery() async {
     if (!_prohibitedItemsAccepted) {
       showMessage(ProhibitedItemsCompliance.requiredErrorMessage);
@@ -732,6 +753,10 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
               'receiverPhone': receiverPhoneController.text.trim(),
               'packageDescription': packageDescriptionController.text.trim(),
               'deliveryPriceVersion': deliveryPriceVersion,
+              if (_packageCategory != 'GENERAL') 'packageCategory': _packageCategory,
+              if (double.tryParse(_packageWeightController.text.trim()) != null)
+                'packageWeight': double.parse(_packageWeightController.text.trim()),
+              if (_quotedFee != null) 'quotedFee': _quotedFee,
               'prohibitedItemsDeclarationAccepted': _prohibitedItemsAccepted,
               'prohibitedItemsDeclaration': <String, dynamic>{
                 'accepted': _prohibitedItemsAccepted,
@@ -746,6 +771,17 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
               seconds: 40,
             ),
           );
+
+      final Map<String, dynamic> priced = response.statusCode == 409 ? decodeResponse(response) : <String, dynamic>{};
+      final double? total = double.tryParse('${priced['total']}');
+      if (priced['code'] == 'DELIVERY_PRICE_CHANGED' && total != null && total != _quotedFee && !widget.magicMode && mounted) {
+        if (await _confirmQuotedFee(total) && mounted) {
+          _quotedFee = total;
+          await createDelivery();
+          _quotedFee = null;
+        }
+        return;
+      }
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final Map<String, dynamic> root = decodeResponse(response);
@@ -1621,6 +1657,22 @@ class _CreateDeliveryScreenState extends State<CreateDeliveryScreen> {
                   maxLines: 3,
                   validator: (_) => null,
                 ),
+                DropdownButtonFormField<String>(
+                  value: _packageCategory,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Package type', border: OutlineInputBorder()),
+                  items: const <String>['GENERAL', 'DOCUMENTS', 'ELECTRONICS', 'FASHION', 'FOOD', 'PHARMACEUTICALS', 'SPARE_PARTS', 'FRAGILE']
+                      .map((String c) => DropdownMenuItem<String>(value: c, child: Text(c.replaceAll('_', ' '))))
+                      .toList(),
+                  onChanged: (String? v) => setState(() => _packageCategory = v ?? 'GENERAL'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _packageWeightController,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Weight in kg (optional)', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 10),
                 Card(
                   margin: const EdgeInsets.only(top: 4, bottom: 16),
                   elevation: 0,

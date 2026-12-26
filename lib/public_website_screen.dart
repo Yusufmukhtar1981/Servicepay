@@ -1,3 +1,4 @@
+import 'rider/rider_network.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -54,6 +55,10 @@ class _PublicWebsiteScreenState extends State<PublicWebsiteScreen> {
         builder: (_) => const LoginScreen(),
       ),
     );
+  }
+
+  void _openRiderApplication() {
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const RiderApplicationScreen()));
   }
 
   void _openRegister() {
@@ -196,6 +201,9 @@ class _PublicWebsiteScreenState extends State<PublicWebsiteScreen> {
                       case 'register':
                         _openRegister();
                         break;
+                      case 'rider':
+                        _openRiderApplication();
+                        break;
                     }
                   },
                   itemBuilder: (_) => const [
@@ -222,6 +230,10 @@ class _PublicWebsiteScreenState extends State<PublicWebsiteScreen> {
                     PopupMenuItem(
                       value: 'register',
                       child: Text('Create Account'),
+                    ),
+                    PopupMenuItem(
+                      value: 'rider',
+                      child: Text('Become a Delivery Rider'),
                     ),
                   ],
                 ),
@@ -462,6 +474,14 @@ class _PublicWebsiteScreenState extends State<PublicWebsiteScreen> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: _openRiderApplication,
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 25, vertical: 18),
+                        ),
+                        icon: const Icon(Icons.two_wheeler_rounded),
+                        label: const Text('Become a Delivery Rider', style: TextStyle(fontWeight: FontWeight.w700)),
                       ),
                       OutlinedButton.icon(
                         onPressed: _openLogin,

@@ -15,6 +15,7 @@ import '../printing/print_sheet.dart';
 import '../printing/printer_settings_screen.dart';
 import 'delivery_manager_api.dart';
 import 'delivery_manager_charts.dart';
+import '../rider/rider_network.dart';
 import '../widgets/prohibited_items_compliance.dart';
 
 class _DmNavGroup {
@@ -607,6 +608,13 @@ class _DeliveryManagerDashboardScreenState
               icon: const Icon(Icons.menu_rounded, color: _brandDark),
               onPressed: () => _scaffoldKey.currentState?.openDrawer(),
             ),
+          IconButton(
+            tooltip: 'Available Orders',
+            icon: const Icon(Icons.storefront_outlined, color: _brandDark),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => OpenOrdersScreen(api: RiderNetworkApi(tokenLoader: SessionStore.readToken), manager: true),
+            )),
+          ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -1,3 +1,4 @@
+import 'rider/rider_network.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -1181,8 +1182,17 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                         ),
+                        TextButton.icon(
+                          onPressed: isLoading
+                              ? null
+                              : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                                    builder: (_) => const RiderApplicationScreen(),
+                                  )),
+                          icon: const Icon(Icons.two_wheeler_rounded),
+                          label: const Text('Become a Delivery Rider', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
                         const SizedBox(
-                          height: 20,
+                          height: 12,
                         ),
                         Container(
                           padding: const EdgeInsets.all(

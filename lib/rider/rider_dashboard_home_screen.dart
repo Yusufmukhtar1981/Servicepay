@@ -10,6 +10,7 @@ import 'rider_auth_session.dart';
 import 'rider_create_order_screen.dart';
 import 'rider_earnings_performance_screen.dart';
 import 'rider_operations_api.dart';
+import 'rider_network.dart';
 import 'rider_withdrawal_screen.dart';
 
 class RiderDashboardHomeScreen extends StatefulWidget {
@@ -540,6 +541,8 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
                     childAspectRatio: 0.98,
                     children: <Widget>[
                       _quickAction('Create Order', Icons.add_box_outlined, _openCreateOrder),
+                      _quickAction('Open Orders', Icons.storefront_outlined, () => _openNetwork(OpenOrdersScreen(api: _networkApi()))),
+                      _quickAction('Cash Remittance', Icons.payments_outlined, () => _openNetwork(RemittanceScreen(api: _networkApi()))),
                       _quickAction('My Assigned', Icons.assignment_outlined, widget.onOpenAssignedOrders),
                       _quickAction('My Created', Icons.edit_note_rounded, () => _openOrdersPage('My Created Orders', 'created')),
                       _quickAction('Track Delivery', Icons.track_changes_rounded, () => _openTrackDialog(qrMode: false)),
@@ -566,6 +569,11 @@ class _RiderDashboardHomeScreenState extends State<RiderDashboardHomeScreen> {
       ),
     );
   }
+
+  RiderNetworkApi _networkApi() => RiderNetworkApi(tokenLoader: RiderAuthSession.token);
+
+  void _openNetwork(Widget screen) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => screen));
 
   Future<void> _openWithdrawEarnings() async {
     await Navigator.of(context).push(
