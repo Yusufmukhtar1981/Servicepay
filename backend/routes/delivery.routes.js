@@ -57,6 +57,16 @@ router.get("/pricing", protect, async (req, res) => {
   }
 });
 
+router.post("/quote", protect, async (req, res) => {
+  try {
+    const quote = await require("../services/deliveryPricing.service").quote(req.body || {});
+    res.set("Cache-Control", "no-store");
+    res.json({ success: true, total: quote.total, items: quote.items, version: quote.version });
+  } catch (error) {
+    res.status(503).json({ success: false, message: "Delivery pricing is temporarily unavailable. Please retry." });
+  }
+});
+
 /*
  * Zonal managers have a separate, scope-aware oversight surface.  In
  * particular, do not let them fall through to the legacy delivery endpoints:

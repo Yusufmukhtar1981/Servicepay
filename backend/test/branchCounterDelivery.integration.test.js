@@ -95,7 +95,7 @@ for (const method of ["CASH", "POS", "BANK_TRANSFER"]) {
     const approved = await call(manager, path + "/confirm-payment", "POST", { ...evidence, confirmed: true });
     assert.equal(approved.status, 200, JSON.stringify(approved.body));
     assert.equal(approved.body.order.paymentStatus, "PAID");
-    assert.equal(approved.body.order.amountPaid, 2000);
+    assert.equal(approved.body.order.amountPaid, 1500);
     assert.equal(approved.body.order.payment.recordedByName, officer.fullName);
     const twice = await call(manager, path + "/confirm-payment", "POST", { ...evidence, confirmed: true });
     assert.equal(twice.status, 200);
@@ -182,11 +182,11 @@ test("walk-in parcel enters existing assignment and Rider flow through Delivered
   }
   const final = await Delivery.findById(id);
   assert.equal(final.status, "DELIVERED");
-  assert.equal(final.riderCommissionAmount, 600);
-  assert.equal(final.servicepayProfit, 1400);
+  assert.equal(final.riderCommissionAmount, 450);
+  assert.equal(final.servicepayProfit, 1050);
   assert.equal(final.riderCommissionCredited, true);
   const replay = await request(rider, `/api/riders/deliveries/${id}/status`, { status: "DELIVERED" });
   assert.equal(replay.status, 200, JSON.stringify(replay.body));
-  assert.equal((await User.findById(rider._id)).pendingRiderSettlement, 600);
+  assert.equal((await User.findById(rider._id)).pendingRiderSettlement, 450);
   assert.equal((await User.findById(rider._id)).walletBalance, 0, "cash earnings are not a customer wallet credit");
 });

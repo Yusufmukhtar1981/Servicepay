@@ -458,6 +458,7 @@ app.use("/api/admin/management-performance", require("./routes/adminManagementPe
 /* ServicePay Rider API */
 app.use('/api/rider', riderRoutes);
 app.use('/api/riders', riderRoutes);
+app.use('/api/rider-network', require('./routes/riderNetwork.routes'));
 
 
 app.use("/api/partner", partnerRoutes);

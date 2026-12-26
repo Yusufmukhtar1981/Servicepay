@@ -519,6 +519,18 @@ const userSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Unset on legacy riders. Never set to INDEPENDENT_RIDER without an
+    // application: an unassigned rider is not automatically independent.
+    riderType: {
+      type: String,
+      enum: ["OFFICE_RIDER", "INDEPENDENT_RIDER"],
+      default: undefined,
+      index: true,
+    },
+    riderApplication: { type: mongoose.Schema.Types.Mixed, default: undefined },
+    // Private storage keys for identity and vehicle documents.
+    riderDocumentAssets: { type: [mongoose.Schema.Types.Mixed], default: undefined, select: false },
+
     /*
      * ONLINE  = available for new job
      * OFFLINE = not accepting jobs

@@ -155,7 +155,16 @@ const creditRiderCommissionIfEligible =
               "metadata.method": delivery.counter.payment.method,
             }).session(session);
           }
-          if (!paymentTransaction && !counterConfirmation) {
+          // An independent rider's negotiated cash job earns once staff have
+          // verified the full fee was remitted to ServicePay.
+          let remittanceVerified = false;
+          if (!paymentTransaction && !counterConfirmation &&
+              delivery.cashCollection?.verificationStatus === "VERIFIED" &&
+              delivery.cashCollection.remittedToCompany === true && delivery.paymentConfirmedBy) {
+            remittanceVerified = !!await User.exists({ _id: delivery.assignedRiderId,
+              riderType: "INDEPENDENT_RIDER", deliveryOfficeId: null }).session(session);
+          }
+          if (!paymentTransaction && !counterConfirmation && !remittanceVerified) {
             result.reason = "DELIVERY_PAYMENT_TRANSACTION_NOT_FOUND";
             return;
           }

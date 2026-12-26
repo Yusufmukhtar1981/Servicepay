@@ -10,6 +10,7 @@ const AppSettings = require("../models/appSettings.model");
 const LogisticsRoute = require("../models/logisticsRoute.model");
 const { DeliveryOffice } = require("../models/deliveryCenter.models");
 const deliveryPricingService = require("./deliveryPricing.service");
+const networkSettings = require("./riderNetwork.settings");
 const commissionControl = require("../config/commissionControl");
 const { validateProhibitedItemsDeclaration } = require("./prohibitedItemsCompliance.service");
 const {
@@ -132,7 +133,7 @@ async function requireActiveRider(req) {
   if (!userId) throw fail("Authentication is required.", 401, "UNAUTHORIZED");
   const rider = await User.findById(userId)
     .select(
-      "_id fullName phone email role status riderId vehicleType plateNumber riderState riderLga riderAddress availabilityStatus deliveryOfficeId branchId profileImage avatarUrl riderVerificationStatus transactionPinSet totalRiderEarnings pendingRiderSettlement settledRiderEarnings"
+      "_id fullName phone email role status riderType riderId vehicleType plateNumber riderState riderLga riderAddress availabilityStatus deliveryOfficeId branchId profileImage avatarUrl riderVerificationStatus transactionPinSet totalRiderEarnings pendingRiderSettlement settledRiderEarnings"
     )
     .lean();
   if (!rider) throw fail("Rider account not found.", 404, "RIDER_NOT_FOUND");
@@ -337,10 +338,24 @@ async function getRiderDashboardSummary(req) {
   };
 }
 
+// Approved independent riders work without a Delivery Office. Everyone else
+// keeps the office requirement.
+async function isIndependentOperator(rider) {
+  if (rider.riderType !== "INDEPENDENT_RIDER" || rider.deliveryOfficeId) return false;
+  if (String(rider.riderVerificationStatus || "").toUpperCase() !== "VERIFIED") {
+    throw fail("Head Office has not approved your rider account yet.", 403, "RIDER_NOT_APPROVED");
+  }
+  if (!(await networkSettings.read()).independentRidersEnabled) {
+    throw fail("Independent rider operations are switched off by Head Office.", 403, "INDEPENDENT_RIDERS_DISABLED");
+  }
+  return true;
+}
+
 async function getRiderDeliveryPricing(req) {
   const rider = await requireActiveRider(req);
   const { office } = await resolveRiderOfficeContext(rider);
   const localTariff = await deliveryPricingService.intraState();
+  const network = await networkSettings.read();
   const routes = await LogisticsRoute.find({ active: true })
     .select("_id originState destinationState basePrice pricePerKg expressMultiplier")
     .sort({ originState: 1, destinationState: 1 })
@@ -352,10 +367,14 @@ async function getRiderDeliveryPricing(req) {
     currency: "NGN",
     localStandardPrice: roundMoney(localTariff.price),
     localPriceVersion: localTariff.version || 0,
-    canOverridePrice: false,
+    canOverridePrice: network.offlineFlexiblePricing,
+    offlineMinFee: network.offlineMinFee,
+    offlineMaxFee: network.offlineMaxFee,
     officeState: office?.state || rider.riderState || "",
     officeName: office?.name || "",
-    allowRiderSelfAssign: office?.allowRiderSelfAssign === true,
+    allowRiderSelfAssign: office?.allowRiderSelfAssign === true ||
+      (rider.riderType === "INDEPENDENT_RIDER" && !rider.deliveryOfficeId),
+    independent: rider.riderType === "INDEPENDENT_RIDER" && !rider.deliveryOfficeId,
     interstateRoutes: routes.map((r) => ({
       id: r._id,
       originState: r.originState,
@@ -369,8 +388,9 @@ async function getRiderDeliveryPricing(req) {
 
 async function createRiderDeliveryOrder(req) {
   const rider = await requireActiveRider(req);
-  const { office, manager } = await resolveRiderOfficeContext(rider);
-  if (!office) {
+  const independent = await isIndependentOperator(rider);
+  const { office, manager } = independent ? { office: null, manager: null } : await resolveRiderOfficeContext(rider);
+  if (!office && !independent) {
     throw fail(
       "Your rider profile is not assigned to an active Delivery Office. Contact your Delivery Manager.",
       403,
@@ -414,7 +434,7 @@ async function createRiderDeliveryOrder(req) {
   const receiverPhone = cleanText(body.receiverPhone, 40);
   const pickupAddress = cleanText(body.pickupAddress, 300);
   const deliveryAddress = cleanText(body.deliveryAddress, 300);
-  const pickupState = cleanText(body.pickupState || office.state || rider.riderState || "", 80);
+  const pickupState = cleanText(body.pickupState || office?.state || rider.riderState || "", 80);
   const deliveryState = cleanText(body.deliveryState || pickupState, 80);
   const packageDescription = cleanText(body.packageDescription || body.packageName, 300);
   const packageCategory = cleanText(body.packageCategory || "GENERAL", 60).toUpperCase();
@@ -439,7 +459,10 @@ async function createRiderDeliveryOrder(req) {
     ? "EXPRESS"
     : "STANDARD";
 
-  // Authoritative centrally configured pricing — riders cannot arbitrarily change official prices
+  // The configured tariff is the reference price. An offline order may carry a
+  // negotiated fee within Head Office limits.
+  const network = await networkSettings.read();
+  const submitted = body.deliveryFee !== undefined && body.deliveryFee !== null && body.deliveryFee !== "";
   let officialFee = 0;
   if (deliveryScope === "INTERSTATE") {
     const route = await LogisticsRoute.findOne({
@@ -447,29 +470,34 @@ async function createRiderDeliveryOrder(req) {
       originState: new RegExp(`^${pickupState.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
       destinationState: new RegExp(`^${deliveryState.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"),
     }).lean();
-    if (!route) {
+    if (!route && !(network.offlineFlexiblePricing && submitted)) {
       throw fail(
         `No approved interstate route is configured from ${pickupState || "origin"} to ${deliveryState || "destination"}.`,
         400,
         "ROUTE_NOT_CONFIGURED"
       );
     }
-    const base = Number(route.basePrice || 0) + Number(route.pricePerKg || 0) * Math.max(1, packageWeight);
-    officialFee = roundMoney(serviceSpeed === "EXPRESS" ? base * Number(route.expressMultiplier || 1) : base);
+    if (route) {
+      const base = Number(route.basePrice || 0) + Number(route.pricePerKg || 0) * Math.max(1, packageWeight);
+      officialFee = roundMoney(serviceSpeed === "EXPRESS" ? base * Number(route.expressMultiplier || 1) : base);
+    }
   } else {
     const tariff = await deliveryPricingService.intraState();
     officialFee = roundMoney(tariff.price);
   }
 
-  if (body.deliveryFee !== undefined && body.deliveryFee !== null && body.deliveryFee !== "") {
-    const submittedFee = roundMoney(Number(body.deliveryFee));
-    if (Number.isFinite(submittedFee) && Math.abs(submittedFee - officialFee) > 0.01) {
+  const referenceFee = officialFee;
+  let priceSource = "STANDARD";
+  if (submitted && Math.abs(roundMoney(Number(body.deliveryFee)) - referenceFee) > 0.01) {
+    if (!network.offlineFlexiblePricing) {
       throw fail(
-        `Official delivery fee is ₦${officialFee.toLocaleString("en-NG", { minimumFractionDigits: 2 })}. Riders cannot change official prices without authorization.`,
+        `Official delivery fee is ₦${referenceFee.toLocaleString("en-NG", { minimumFractionDigits: 2 })}. Riders cannot change official prices without authorization.`,
         403,
         "PRICE_OVERRIDE_FORBIDDEN"
       );
     }
+    officialFee = networkSettings.offlineFee(body.deliveryFee, network);
+    priceSource = "NEGOTIATED";
   }
 
   const allowedMethods = ["CASH", "POS", "BANK_TRANSFER", "WALLET"];
@@ -493,13 +521,15 @@ async function createRiderDeliveryOrder(req) {
   const paymentStatus = "UNPAID";
 
   // Self-assignment policy check
-  const wantsSelfAssign = body.assignToSelf === true;
+  // An independent rider has no office to dispatch to, so the job is theirs
+  // unless they ask otherwise.
+  const wantsSelfAssign = independent ? body.assignToSelf !== false : body.assignToSelf === true;
   if (wantsSelfAssign && String(rider.availabilityStatus || "OFFLINE").toUpperCase() === "OFFLINE") {
     const error = new Error("Go online before assigning a new delivery to yourself.");
     error.status = 409;
     throw error;
   }
-  if (wantsSelfAssign && office.allowRiderSelfAssign !== true) {
+  if (wantsSelfAssign && office && office.allowRiderSelfAssign !== true) {
     throw fail(
       "Your office policy requires the Delivery Manager to assign deliveries. Uncheck self-assignment to submit this order for office dispatch.",
       403,
@@ -518,9 +548,9 @@ async function createRiderDeliveryOrder(req) {
     customerId: null,
     createdByRiderId: rider._id,
     riderIdempotencyKey: rawKey || undefined,
-    officeId: office._id,
-    branchId: office.branchId || rider.branchId || null,
-    officeSnapshot: {
+    officeId: office?._id || null,
+    branchId: office ? office.branchId || rider.branchId || null : null,
+    officeSnapshot: office ? {
       officeId: office._id,
       officeCode: office.officeCode || "",
       name: office.name || "",
@@ -528,7 +558,8 @@ async function createRiderDeliveryOrder(req) {
       lga: office.lga || "",
       address: office.address || "",
       contactPhone: office.contactPhone || "",
-    },
+    } : undefined,
+    priceBreakdown: { source: priceSource, referenceFee, agreedFee: officialFee, createdByRole: "DELIVERY_RIDER" },
     managerSnapshot: manager
       ? {
           managerId: manager._id,
@@ -548,7 +579,7 @@ async function createRiderDeliveryOrder(req) {
     deliveryAddress,
     pickupState,
     deliveryState,
-    pickupLga: cleanText(body.pickupLga || office.lga || "", 80),
+    pickupLga: cleanText(body.pickupLga || office?.lga || rider.riderLga || "", 80),
     deliveryLga: cleanText(body.deliveryLga || "", 80),
     packageName: packageDescription.slice(0, 120),
     packageDescription,
@@ -578,7 +609,7 @@ async function createRiderDeliveryOrder(req) {
     trackingHistory: [
       {
         status: wantsSelfAssign ? "ACCEPTED" : "PENDING",
-        note: `Order created by Rider ${rider.fullName || rider.riderId || rider._id} at ${office.name}${
+        note: `Order created by Rider ${rider.fullName || rider.riderId || rider._id}${office ? ` at ${office.name}` : " (Independent)"}${
           cashCollectedByRider ? " (Cash collected by rider — pending office remittance)" : ""
         }.`,
         updatedBy: rider._id,
@@ -592,11 +623,11 @@ async function createRiderDeliveryOrder(req) {
     action: "RIDER_ORDER_CREATED",
     entityType: "DELIVERY",
     entityId: doc._id,
-    officeId: office._id,
+    officeId: office?._id || null,
     details: {
       trackingNumber,
       createdByRiderId: rider._id,
-      officeName: office.name,
+      officeName: office?.name || "Independent",
       orderSource,
       deliveryScope,
       deliveryFee: officialFee,

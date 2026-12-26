@@ -11,7 +11,11 @@ const deliverySchema =
         type:
           mongoose.Schema.Types.ObjectId,
         ref: "User",
-        required: function () { return !this.counter; },
+        // Walk-in and offline orders are for people who may have no account.
+        required: function () {
+          return !this.counter && !["OFFLINE_OFFICE", "OFFLINE_PHONE", "OFFLINE_WALK_IN",
+            "RIDER_WALK_IN", "RIDER_OFFLINE"].includes(this.orderSource);
+        },
       },
       branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null, index: true },
       officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice", default: null, index: true },
@@ -337,6 +341,27 @@ const deliverySchema =
           ref: "User",
           default: null,
         },
+        verificationStatus: {
+          type: String,
+          enum: ["PENDING_VERIFICATION", "VERIFIED", "REJECTED"],
+          default: undefined,
+        },
+        declaredMethod: { type: String, default: undefined },
+        declaredReference: { type: String, default: undefined, trim: true },
+        declaredAt: { type: Date, default: undefined },
+        declaredByRiderId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: undefined },
+        rejectionReason: { type: String, default: undefined, trim: true },
+      },
+      // How the fee was agreed: standard tariff, surcharges or negotiation.
+      priceBreakdown: { type: mongoose.Schema.Types.Mixed, default: undefined },
+      // A Delivery Manager took this open order for an office.
+      marketplaceClaim: {
+        type: new mongoose.Schema({
+          officeId: { type: mongoose.Schema.Types.ObjectId, ref: "DeliveryOffice" },
+          managerId: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+          claimedAt: Date,
+        }, { _id: false }),
+        default: undefined,
       },
       deliveryScope: {
         type: String,
@@ -648,7 +673,7 @@ deliverySchema.methods.calculateCommission =
     };
   };
 
-deliverySchema.statics.STANDARD_DELIVERY_FEE = 2000;
+deliverySchema.statics.STANDARD_DELIVERY_FEE = 1500;
 deliverySchema.statics.STANDARD_RIDER_SHARE_RATE = 0.30;
 
 deliverySchema.plugin(require("../services/referralEvents.plugin"), { type: "DELIVERY" });

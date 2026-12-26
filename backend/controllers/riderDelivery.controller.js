@@ -149,6 +149,24 @@ const validateRiderAccount = (
 |
 */
 
+// Before acceptance only the area, category and fee are shown: never names,
+// phone numbers or street addresses.
+const openOrderPreview = (order) => {
+  const pickupArea = [order.pickupLga, order.pickupState].filter(Boolean).join(", ");
+  const destinationArea = [order.deliveryLga, order.deliveryState].filter(Boolean).join(", ");
+  return {
+    ...order, pickupArea, destinationArea, pickupAddress: pickupArea, deliveryAddress: destinationArea,
+    packageName: order.packageCategory || "Parcel", availableToClaim: true,
+  };
+};
+
+// Independent riders obey the Head Office marketplace switches.
+const mayTakeOpenOrders = async (rider) => {
+  if (rider.deliveryOfficeId || rider.riderType !== "INDEPENDENT_RIDER") return true;
+  const settings = await require("../services/riderNetwork.settings").read();
+  return settings.marketplaceEnabled && settings.independentRidersEnabled;
+};
+
 exports.getRiderDeliveries =
   async (req, res) => {
     try {
@@ -230,7 +248,8 @@ exports.getRiderDeliveries =
 
         rider.availabilityStatus === "ONLINE" &&
             rider.riderVerificationStatus === "VERIFIED" &&
-            (rider.branchId || rider.riderState)
+            (rider.branchId || rider.riderState) &&
+            (await mayTakeOpenOrders(rider))
           ? Delivery.find({
               ...(rider.branchId
                 ? { branchId: rider.branchId }
@@ -240,13 +259,14 @@ exports.getRiderDeliveries =
                   }),
               status: "PENDING",
               paymentStatus: "PAID",
+              marketplaceClaim: null,
               $or: [
                 { assignedRiderId: null },
                 { assignedRiderId: { $exists: false } },
               ],
             })
               .select(
-                "_id trackingNumber pickupState deliveryState pickupAddress deliveryAddress packageName packageDescription packageWeight deliveryFee createdAt"
+                "_id pickupState pickupLga deliveryState deliveryLga packageCategory packageWeight deliveryFee createdAt"
               )
               .sort({ createdAt: 1 })
               .limit(100)
@@ -296,10 +316,7 @@ exports.getRiderDeliveries =
 
         data: {
           deliveries,
-          availableDeliveries: availableDeliveries.map((delivery) => ({
-            ...delivery,
-            availableToClaim: true,
-          })),
+          availableDeliveries: availableDeliveries.map(openOrderPreview),
 
           summary: {
             totalAssigned,
@@ -313,10 +330,7 @@ exports.getRiderDeliveries =
         },
 
         deliveries,
-        availableDeliveries: availableDeliveries.map((delivery) => ({
-          ...delivery,
-          availableToClaim: true,
-        })),
+        availableDeliveries: availableDeliveries.map(openOrderPreview),
       });
     } catch (error) {
       console.error(
@@ -548,6 +562,9 @@ exports.acceptRiderDelivery =
               { statusCode: 409 }
             );
           }
+          if (!(await mayTakeOpenOrders(rider))) {
+            throw Object.assign(new Error("Open orders are not available to your rider account."), { statusCode: 403 });
+          }
           if (!rider.branchId && !rider.riderState) {
             throw Object.assign(
               new Error("A verified rider state or branch is required to claim an available delivery."),
@@ -566,6 +583,7 @@ exports.acceptRiderDelivery =
                   }),
               status: "PENDING",
               paymentStatus: "PAID",
+              marketplaceClaim: null,
               $or: [
                 { assignedRiderId: null },
                 { assignedRiderId: { $exists: false } },

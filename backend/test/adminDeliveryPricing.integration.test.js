@@ -88,19 +88,19 @@ test("intra-state edit is confirmed, versioned, audited and used by new counter 
   assert.equal(oldOrder.status, 201, JSON.stringify(oldOrder.body));
   const rejected = await admin("/pricing/intra-state", "PATCH", { price: 1500, expectedVersion: 0 });
   assert.equal(rejected.status, 400);
-  const changed = await admin("/pricing/intra-state", "PATCH", { price: 1500.50, expectedVersion: 0, confirmed: true });
+  const changed = await admin("/pricing/intra-state", "PATCH", { price: 1600.50, expectedVersion: 0, confirmed: true });
   assert.equal(changed.status, 200, JSON.stringify(changed.body));
   const fresh = await counterOrder(parcel(), "fixture-new-intra-order");
   assert.equal(fresh.status, 201, JSON.stringify(fresh.body));
-  assert.equal(fresh.body.order.total, 1500.50);
+  assert.equal(fresh.body.order.total, 1600.50);
   const original = await Delivery.findById(oldOrder.body.order.id || oldOrder.body.order._id);
-  assert.equal(original.deliveryFee, 2000);
-  assert.equal(original.counter.total, 2000);
+  assert.equal(original.deliveryFee, 1500);
+  assert.equal(original.counter.total, 1500);
   const publicPrice = await request(customer, "/api/delivery/pricing");
-  assert.equal(publicPrice.body.standardDeliveryFee, 1500.50);
+  assert.equal(publicPrice.body.standardDeliveryFee, 1600.50);
   assert.equal(publicPrice.body.version, 1);
   const log = await Audit.findOne({ "metadata.operation": "INTRA_STATE_PRICE_UPDATED" });
-  assert.equal(log.metadata.oldPrice, 2000); assert.equal(log.metadata.newPrice, 1500.50);
+  assert.equal(log.metadata.oldPrice, 1500); assert.equal(log.metadata.newPrice, 1600.50);
   assert.equal(String(log.actorId), String(head._id));
   const conflict = await admin("/pricing/intra-state", "PATCH", { price: 1600, expectedVersion: 0, confirmed: true });
   assert.equal(conflict.status, 409);
@@ -188,5 +188,5 @@ test("money input rejects fabricated, zero, negative and excess-precision prices
   for (const value of [0, -1, "1500", null, NaN, Infinity, 1.001, 10000001]) {
     assert.throws(() => pricing.validPrice(value));
   }
-  assert.equal(pricing.validPrice(1500.50), 1500.50);
+  assert.equal(pricing.validPrice(1600.50), 1600.50);
 });

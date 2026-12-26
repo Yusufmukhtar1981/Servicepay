@@ -752,6 +752,8 @@ const appSettingsSchema =
         default: undefined,
       },
       deliveryPriceAdmissionVersion: { type: Number, default: 0, select: false },
+      // Negotiated fee limits, independent riders, marketplace and surcharges.
+      riderNetwork: { type: mongoose.Schema.Types.Mixed, default: undefined },
 
       // DATA provider routing lives in the existing settings singleton so a
       // new collection is not required on collection-limited Atlas clusters.

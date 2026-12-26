@@ -17,6 +17,7 @@ const LogisticsRoute = require("../models/logisticsRoute.model");
 const commissionControl = require("../config/commissionControl");
 const adminDeliveryPricingService = require("./adminDeliveryPricing.service");
 const deliveryPricingService = require("./deliveryPricing.service");
+const networkSettings = require("./riderNetwork.settings");
 const riderAlertService = require("./riderDeliveryAlert.service");
 const {
   validateProhibitedItemsDeclaration,
@@ -450,6 +451,7 @@ async function createOfflineOrder(req) {
   if (!["CASH", "POS", "BANK_TRANSFER", "WALLET"].includes(paymentMethod)) {
     throw fail("Payment method must be CASH, POS, BANK_TRANSFER, or WALLET.");
   }
+  networkSettings.offlineFee(deliveryFee, await networkSettings.read());
 
   const prohibitedItemsDeclaration = validateProhibitedItemsDeclaration(b, {
     channel: orderSource || "DELIVERY_MANAGER_OFFLINE",
@@ -517,6 +519,7 @@ async function createOfflineOrder(req) {
   // Payment ALWAYS starts UNPAID on creation — requires explicit verification step!
   const order = await Delivery.create({
     customerId: mongoose.isValidObjectId(b.customerId) ? b.customerId : undefined,
+    priceBreakdown: { source: "NEGOTIATED", agreedFee: deliveryFee, createdByRole: req.user?.role || "STAFF" },
     prohibitedItemsDeclaration,
     branchId: branchDoc?._id || branchId || null,
     ...officeAttribution,
@@ -637,6 +640,12 @@ async function confirmOfflinePayment(req) {
   const now = new Date();
   order.paymentMethod = method;
   order.paymentStatus = "PAID";
+  if (order.cashCollection?.collectedByRider) {
+    order.cashCollection.verificationStatus = "VERIFIED";
+    order.cashCollection.remittedToCompany = true;
+    order.cashCollection.remittedAt = now;
+    order.cashCollection.remittedByStaffId = req.user._id;
+  }
   order.paymentReference = reference || `CASH-${order.trackingNumber}`;
   order.paymentConfirmedBy = req.user._id;
   order.paymentConfirmedAt = now;
@@ -673,6 +682,13 @@ async function confirmOfflinePayment(req) {
     summary: `Manually confirmed ${method} payment of NGN ${order.deliveryFee} for ${order.trackingNumber} (Ref: ${order.paymentReference})`,
     metadata: { trackingNumber: order.trackingNumber, method, reference: order.paymentReference, amount: order.deliveryFee },
   });
+
+  // A delivered job whose cash has now been verified can settle the rider's share.
+  if (order.status === "DELIVERED" && order.assignedRiderId) {
+    await require("./riderCommission.service")
+      .creditRiderCommissionIfEligible({ deliveryId: order._id })
+      .catch((error) => console.error("[DELIVERY_CENTER] rider earnings pending:", error.message));
+  }
 
   return order.toObject();
 }

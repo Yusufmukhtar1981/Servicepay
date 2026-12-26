@@ -28,4 +28,12 @@ async function intraState(session = null, { admit = false } = {}) {
     updatedAt: stored.updatedAt || null };
 }
 
-module.exports = { intraState, validPrice, fail };
+// The complete price of one online parcel, including configured surcharges.
+async function quote(parcel, session = null, options = {}) {
+  const network = require("./riderNetwork.settings");
+  const base = await intraState(session, options);
+  const settings = await network.read(session);
+  return { ...base, ...network.breakdown(base.price, settings, parcel) };
+}
+
+module.exports = { intraState, quote, validPrice, fail };

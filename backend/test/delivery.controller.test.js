@@ -217,10 +217,10 @@ test(
       savedDelivery.packageDescription,
       "Handle the documents with care."
     );
-    assert.equal(savedDelivery.deliveryFee, 2000);
+    assert.equal(savedDelivery.deliveryFee, 1500);
     assert.equal(savedDelivery.pricingType, "STANDARD");
-    assert.equal(savedDelivery.riderCommissionAmount, 600);
-    assert.equal(savedDelivery.servicepayProfit, 1400);
+    assert.equal(savedDelivery.riderCommissionAmount, 450);
+    assert.equal(savedDelivery.servicepayProfit, 1050);
     assert.equal(savedDelivery.paymentStatus, "PAID");
     assert.equal(
       savedDelivery.receiverName,
@@ -230,12 +230,12 @@ test(
     const updatedCustomer =
       await User.findById(customer._id).lean();
 
-    assert.equal(updatedCustomer.walletBalance, 3000);
+    assert.equal(updatedCustomer.walletBalance, 3500);
     assert.equal(
       await Transaction.countDocuments({
         customerId: customer._id,
         serviceType: "DELIVERY",
-        amount: 2000,
+        amount: 1500,
       }),
       1
     );
@@ -243,10 +243,10 @@ test(
       customerId: customer._id,
       serviceType: "DELIVERY",
     }).lean();
-    assert.equal(deliveryTransaction.amount, 2000);
-    assert.equal(deliveryTransaction.servicepayProfit, 1400);
-    assert.equal(deliveryTransaction.providerResponse.riderShare, 600);
-    assert.equal(deliveryTransaction.providerResponse.servicepayShare, 1400);
+    assert.equal(deliveryTransaction.amount, 1500);
+    assert.equal(deliveryTransaction.servicepayProfit, 1050);
+    assert.equal(deliveryTransaction.providerResponse.riderShare, 450);
+    assert.equal(deliveryTransaction.providerResponse.servicepayShare, 1050);
     assert.equal(
       deliveryTransaction.providerResponse.riderShare +
         deliveryTransaction.providerResponse.servicepayShare,
@@ -273,11 +273,11 @@ test("Delivery debits use spendable balance and never consume held funds", async
   });
   assert.equal(heldCreate.status, 201, JSON.stringify(heldCreate.body));
   const heldCreateWallet = await User.findById(heldCreateCustomer._id).lean();
-  assert.equal(heldCreateWallet.walletBalance, 8000);
+  assert.equal(heldCreateWallet.walletBalance, 8500);
   assert.equal(heldCreateWallet.walletHeldBalance, 4000);
 
   const insufficientCreateCustomer = await createCustomer({ walletBalance: 10000 });
-  insufficientCreateCustomer.walletHeldBalance = 8001;
+  insufficientCreateCustomer.walletHeldBalance = 8501;
   await insufficientCreateCustomer.save();
   const insufficientCreate = await call(deliveryController.createDelivery, {
     user: insufficientCreateCustomer,
@@ -292,10 +292,10 @@ test("Delivery debits use spendable balance and never consume held funds", async
     },
   });
   assert.equal(insufficientCreate.status, 400);
-  assert.equal(insufficientCreate.body.spendableBalance, 1999);
+  assert.equal(insufficientCreate.body.spendableBalance, 1499);
   const unchangedCreateWallet = await User.findById(insufficientCreateCustomer._id).lean();
   assert.equal(unchangedCreateWallet.walletBalance, 10000);
-  assert.equal(unchangedCreateWallet.walletHeldBalance, 8001);
+  assert.equal(unchangedCreateWallet.walletHeldBalance, 8501);
   assert.equal(await Delivery.countDocuments({ customerId: insufficientCreateCustomer._id }), 0);
   assert.equal(await Transaction.countDocuments({ customerId: insufficientCreateCustomer._id }), 0);
 
@@ -403,7 +403,7 @@ test("Admin payment edits cannot forge payment evidence or reopen paid deliverie
 
   const paidEdit = await call(adminController.updateDeliveryPrice, {
     params: { id: deliveryId },
-    body: { deliveryFee: 2000, adminNote: "Verified delivery details." },
+    body: { deliveryFee: 1500, adminNote: "Verified delivery details." },
   });
   assert.equal(paidEdit.status, 200, JSON.stringify(paidEdit.body));
   assert.equal((await Delivery.findById(deliveryId)).paymentStatus, "PAID");
@@ -423,7 +423,7 @@ test("Admin payment edits cannot forge payment evidence or reopen paid deliverie
   });
   assert.equal(paidReprice.status, 400);
   assert.equal(paidReprice.body.code, "PAID_DELIVERY_PRICE_LOCKED");
-  assert.equal((await Delivery.findById(deliveryId)).deliveryFee, 2000);
+  assert.equal((await Delivery.findById(deliveryId)).deliveryFee, 1500);
 
   const secondPayment = await call(deliveryController.payDeliveryFee, {
     user: customer,
@@ -431,7 +431,7 @@ test("Admin payment edits cannot forge payment evidence or reopen paid deliverie
   });
   assert.equal(secondPayment.status, 400);
   assert.match(secondPayment.body.message, /already been paid/i);
-  assert.equal((await User.findById(customer._id)).walletBalance, 3000);
+  assert.equal((await User.findById(customer._id)).walletBalance, 3500);
   assert.equal(await Transaction.countDocuments({ customerId: customer._id }), 1);
 
   const unpaidCustomer = await createCustomer();
@@ -1000,11 +1000,11 @@ test("delivery idempotency replays one paid order without a second debit", async
     await Transaction.countDocuments({
       customerId: customer._id,
       serviceType: "DELIVERY",
-      amount: 2000,
+      amount: 1500,
     }),
     1
   );
-  assert.equal((await User.findById(customer._id)).walletBalance, 3000);
+  assert.equal((await User.findById(customer._id)).walletBalance, 3500);
 
   const conflict = await call(deliveryController.createDelivery, {
     user: customer,
@@ -1012,7 +1012,7 @@ test("delivery idempotency replays one paid order without a second debit", async
   });
   assert.equal(conflict.status, 409);
   assert.equal(conflict.body.code, "DELIVERY_IDEMPOTENCY_KEY_REUSED");
-  assert.equal((await User.findById(customer._id)).walletBalance, 3000);
+  assert.equal((await User.findById(customer._id)).walletBalance, 3500);
 });
 
 test("concurrent delivery retries debit the customer wallet only once", async () => {
@@ -1037,11 +1037,11 @@ test("concurrent delivery retries debit the customer wallet only once", async ()
     await Transaction.countDocuments({
       customerId: customer._id,
       serviceType: "DELIVERY",
-      amount: 2000,
+      amount: 1500,
     }),
     1
   );
-  assert.equal((await User.findById(customer._id)).walletBalance, 3000);
+  assert.equal((await User.findById(customer._id)).walletBalance, 3500);
 });
 
 test(

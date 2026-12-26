@@ -195,6 +195,10 @@ exports.createDelivery = async (req, res) => {
         packageName: normalizedPackageName,
         packageDescription: String(packageDescription || "").trim(),
         packageWeight: parsedWeight,
+        // Omitted when absent, so retries from released apps keep the same key.
+        packageCategory: req.body.packageCategory || undefined,
+        pickupLga: req.body.pickupLga || undefined,
+        deliveryLga: req.body.deliveryLga || undefined,
       }))
       .digest("hex");
 
@@ -205,8 +209,16 @@ exports.createDelivery = async (req, res) => {
     if (existingRequest) return await returnExistingRequest(existingRequest);
 
     session.startTransaction();
-    const admittedPrice = await require("../services/deliveryPricing.service").intraState(session, { admit: true });
-    const deliveryFee = admittedPrice.price;
+    const admittedPrice = await require("../services/deliveryPricing.service").quote({
+      packageWeight: parsedWeight, packageCategory: req.body.packageCategory,
+      pickupLga: req.body.pickupLga, deliveryLga: req.body.deliveryLga,
+    }, session, { admit: true });
+    const deliveryFee = admittedPrice.total;
+    // A surcharge is only charged when the customer confirmed that exact total.
+    if ((admittedPrice.surcharge || req.body.quotedFee !== undefined) && Number(req.body.quotedFee) !== deliveryFee) {
+      throw Object.assign(new Error(`The price for this parcel is ₦${deliveryFee.toLocaleString("en-NG")}. Update the app or refresh, then confirm it.`),
+        { status: 409, code: "DELIVERY_PRICE_CHANGED", total: deliveryFee, items: admittedPrice.items });
+    }
     if (req.body.deliveryPriceVersion !== undefined &&
         req.body.deliveryPriceVersion !== admittedPrice.version) {
       throw Object.assign(new Error("Delivery pricing changed. Refresh and confirm the current price before submitting."),
@@ -415,6 +427,11 @@ exports.createDelivery = async (req, res) => {
             packageWeight:
               parsedWeight,
 
+            packageCategory: String(req.body.packageCategory || "GENERAL").trim().toUpperCase().slice(0, 60),
+            pickupLga: String(req.body.pickupLga || "").trim().slice(0, 80),
+            deliveryLga: String(req.body.deliveryLga || "").trim().slice(0, 80),
+            priceBreakdown: { source: "ONLINE", items: admittedPrice.items, agreedFee: deliveryFee },
+
             deliveryFee:
               deliveryFee,
 
@@ -598,7 +615,8 @@ exports.createDelivery = async (req, res) => {
 
     return res.status(error.status || 500).json({
       success: false,
-      ...(error.code === "DELIVERY_PRICE_CHANGED" ? { code: error.code } : {}),
+      ...(error.code === "DELIVERY_PRICE_CHANGED" ? { code: error.code,
+        ...(error.total ? { total: error.total, items: error.items } : {}) } : {}),
       message:
         error.status ? error.message : "Unable to create delivery request.",
       error:
