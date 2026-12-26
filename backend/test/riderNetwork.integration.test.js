@@ -183,6 +183,7 @@ test("Head Office assigns, transfers and removes offices with history; settings 
   const assigned = await api(head, "POST", `${path}/office`, { targetOfficeId: String(office._id), reason: "Joined" });
   assert.equal(assigned.status, 200, JSON.stringify(assigned.body));
   assert.equal(assigned.data.rider.officeName, "Kano Office");
+  assert.match(assigned.data.rider.managerName, /^DELIVERY_MANAGER/);
   const removed = await api(head, "DELETE", `${path}/office`, { reason: "Left" });
   assert.equal(removed.data.rider.riderType, "UNASSIGNED");
   assert.equal(removed.data.assignmentHistory.length, 1);

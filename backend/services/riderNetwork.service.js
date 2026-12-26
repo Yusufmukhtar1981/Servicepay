@@ -316,7 +316,13 @@ async function officesFor(riders) {
   const offices = await DeliveryOffice.find({ _id: { $in: ids } }).select("name officeCode state lga assignedManagerId").lean();
   const managers = await User.find({ _id: { $in: offices.map((o) => o.assignedManagerId).filter(Boolean) } }).select("fullName phone").lean();
   const managerById = new Map(managers.map((m) => [String(m._id), m]));
-  return new Map(offices.map((o) => [String(o._id), { ...o, managerName: managerById.get(String(o.assignedManagerId))?.fullName || "" }]));
+  // Offices without a named manager still show the active manager linked to them.
+  const linked = await User.find({ role: "DELIVERY_MANAGER", status: "ACTIVE", deliveryOfficeId: { $in: ids } })
+    .select("fullName deliveryOfficeId").lean();
+  const linkedByOffice = new Map(linked.map((m) => [String(m.deliveryOfficeId), m.fullName]));
+  return new Map(offices.map((o) => [String(o._id), {
+    ...o, managerName: managerById.get(String(o.assignedManagerId))?.fullName || linkedByOffice.get(String(o._id)) || "",
+  }]));
 }
 
 function present(rider, offices) {
